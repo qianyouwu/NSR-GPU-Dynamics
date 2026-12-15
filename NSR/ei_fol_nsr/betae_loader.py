@@ -336,7 +336,7 @@ def generate_synthetic_fol_benchmark(
         return src, _inv(r_inv)
 
     def _pick_neg_branch(avoid_node: int, pos_set: Set[int]) -> Optional[Tuple[int, Tuple[int, int]]]:
-        """Pick a negated branch (e_n, (r_n, -2)) that excludes at least one distractor in pos_set \ {avoid_node}."""
+        r"""Pick a negated branch (e_n, (r_n, -2)) that excludes at least one distractor in pos_set \ {avoid_node}."""
         cands = [x for x in pos_set if x != avoid_node]
         if cands:
             d = cands[int(rng.integers(len(cands)))]
