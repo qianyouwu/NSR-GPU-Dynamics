@@ -357,7 +357,7 @@ class PFCBasalGangliaRipple:
                                 continue
                             for r_new, r_conf in outs:
                                 sc_new = sc_prev * r_conf * decay
-                                if sc_new < 1e-4:
+                                if sc_new < 1e-8:
                                     continue
                                 cur_best = fwd_best.get(y, {}).get(r_new)
                                 if cur_best is not None and cur_best[0] >= sc_new:
@@ -413,7 +413,7 @@ class PFCBasalGangliaRipple:
                                     continue
                                 for r_new, r_conf in outs:
                                     sc_new = sc_after * r_conf * decay
-                                    if sc_new < 1e-4:
+                                    if sc_new < 1e-8:
                                         continue
                                     cur_best = rev_best.get(y, {}).get(r_new)
                                     if cur_best is not None and cur_best[0] >= sc_new:
@@ -493,7 +493,7 @@ class PFCBasalGangliaRipple:
                         continue
                     for r_out, r_conf in outs:
                         sc = sc_a * sc_b * r_conf * decay
-                        if sc < 1e-4:
+                        if sc < 1e-8:
                             continue
                         _consider(
                             r_out,
@@ -629,7 +629,7 @@ class PFCBasalGangliaRipple:
                             if not is_goal and not can_continue:
                                 continue
                             sc_new = sc_prev * r_conf * div2 * decay
-                            if sc_new < 1e-4:
+                            if sc_new < 1e-8:
                                 continue
                             for y in tgts:
                                 if y == h or y == x or y == prev_src:

@@ -228,8 +228,11 @@ class CA1ECPredictiveMap:
                 hom_cnt[r] = float(cnt)
                 lo = hi
 
-        # Batched inverse A_inv = A_all^-1 and T_rel = A_inv @ B_all (1 single GPU call!)
-        A_inv = torch.linalg.inv(A_all)
+        # Symmetrized float64 Cholesky inverse (immune to CUDA 13 MAGMA batched LU bug on T4 & higher precision!)
+        A_cpu64 = A_all.detach().to(device="cpu", dtype=torch.float64)
+        A_cpu64 = 0.5 * (A_cpu64 + A_cpu64.transpose(1, 2))
+        L_cpu64 = torch.linalg.cholesky(A_cpu64)
+        A_inv = torch.cholesky_inverse(L_cpu64).to(device=dev, dtype=torch.float32)
         T_rel = torch.bmm(A_inv, B_all)
         self.A_inv = A_inv
         self.T_rel = T_rel
