@@ -194,7 +194,7 @@ def main() -> None:
 
     for name in ds_list:
         print(f"\n==================== Corruption Stress Test: {name} ====================")
-        data = load_dataset(name)
+        data = load_dataset(name, None)
         N, M = int(data["N"]), int(data["M"])
         clean_train = data["train"]
         test_tr = data["test"]

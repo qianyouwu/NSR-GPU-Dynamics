@@ -111,7 +111,7 @@ def _load_any(name: str) -> Tuple[Dict[str, Any], Any]:
         data = load_large_dataset(name, eval_size=5000, seed=42)
         all_true = build_filter_known_complete(data, split="test")
         return data, all_true
-    data = load_dataset(name)
+    data = load_dataset(name, None)
     all_true = build_filter_known(data["train"], data["valid"], data["test"])
     return data, all_true
 
