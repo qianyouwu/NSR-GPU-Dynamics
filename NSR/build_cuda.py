@@ -22,10 +22,35 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TARGETS = {
     "dynamic": ("nsr_dynamic_scalable.cu", "libnsr_dynamic_scalable.so"),
+    "streaming": ("nsr_streaming_kernels.cu", "libnsr_streaming.so"),
     "scalable": ("nsr_scalable_kernels.cu", "libnsr_scalable.so"),
     "gpu": ("nsr_gpu_kernels.cu", "libnsr_gpu.so"),
     "kernels": ("nsr_kernels.cu", "libnsr_kernels.so"),
 }
+
+
+def detect_gpu_arch(default: str = "sm_86") -> str:
+    """Detect the active GPU compute capability (e.g. L4 -> sm_89, T4 -> sm_75, RTX 3060 -> sm_86)."""
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if proc.returncode == 0:
+            line = proc.stdout.strip().splitlines()[0].strip()
+            parts = line.split(".")
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                return f"sm_{parts[0]}{parts[1]}"
+    except Exception:
+        pass
+    try:
+        import torch
+        if torch.cuda.is_available():
+            major, minor = torch.cuda.get_device_capability(0)
+            return f"sm_{major}{minor}"
+    except Exception:
+        pass
+    return default
 
 
 def find_nvcc() -> str:
@@ -56,18 +81,20 @@ def main(argv: list[str]) -> int:
         for key, (src, lib) in TARGETS.items():
             print(f"{key:10s} {src} -> {lib}")
         return 0
-    arch = "sm_86"
+    arch: str | None = None
     names = [a for a in argv if not a.startswith("--")]
     if "--arch" in argv:
         arch = argv[argv.index("--arch") + 1]
         names = [a for a in names if a != arch]
+    if arch is None or arch == "auto":
+        arch = detect_gpu_arch("sm_86")
     if not names:
         names = list(TARGETS)
     for name in names:
         if name not in TARGETS:
             raise SystemExit(f"unknown target {name!r}; choose from {sorted(TARGETS)}")
         out = build(name, arch)
-        print(f"built {out.name} ({out.stat().st_size / 1e6:.2f} MB)")
+        print(f"built {out.name} for {arch} ({out.stat().st_size / 1e6:.2f} MB)")
     return 0
 
 
