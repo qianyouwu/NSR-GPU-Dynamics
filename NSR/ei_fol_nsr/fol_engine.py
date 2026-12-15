@@ -64,7 +64,13 @@ def parse_betae_query(q: Any) -> FOLNode:
         return FOLNode(kind="union", children=subs)
 
     # Projection / relation-chain form: (sub_or_entity, (r1, r2, ..., [optional -2]))
-    if len(q) == 2 and isinstance(q[1], tuple) and len(q[1]) > 0 and isinstance(q[1][0], (int, np.integer)):
+    # Every element of q[1] must be an integer (relation ID or -2); unlike a 2i branch (e2, (r2,))!
+    if (
+        len(q) == 2
+        and isinstance(q[1], tuple)
+        and len(q[1]) > 0
+        and all(isinstance(x, (int, np.integer)) for x in q[1])
+    ):
         base = parse_betae_query(q[0])
         rel_seq = q[1]
         node = base
