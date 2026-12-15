@@ -194,8 +194,10 @@ def run_betae_dataset(
     )
 
     # 3. Pure EI-NSR-FOL (standard transductive BetaE test protocol: train+valid observed W_ZZ, train-only rules)
+    # Reuse warm deductive cache from eng_pure_tr (deductive model weights are 100% identical!)
     print("\n--- Test Variant 3: EI-NSR-FOL Pure (standard transductive train+valid W_ZZ) ---")
     eng_pure_tv = NSRFOLEngine(model, cfg=best_cfg, extra_observed_triples=ds["valid"], use_deductive=True)
+    eng_pure_tv._ded_cache = eng_pure_tr._ded_cache
     test_results["ei_fol_pure_tv"] = eng_pure_tv.evaluate_fol_queries(
         ds["queries"]["test"], ds["easy_answers"]["test"], ds["hard_answers"]["test"],
         chunk_size=chunk_size, max_queries_per_type=max_test_per_type, verbose=True,

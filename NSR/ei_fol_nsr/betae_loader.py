@@ -115,8 +115,8 @@ def load_betae_dataset(
             if ":" in line:
                 k, v = line.split(":", 1)
                 stats[k.strip()] = int(v.strip())
-    N = int(stats["nentity"])
-    nrel_betae = int(stats["nrelation"])
+    N = int(stats.get("numentity", stats.get("nentity")))
+    nrel_betae = int(stats.get("numrelations", stats.get("nrelation")))
     if nrel_betae % 2 != 0:
         raise ValueError(f"Expected even nrelation in BetaE stats.txt, got {nrel_betae}")
     M = nrel_betae // 2
