@@ -34,6 +34,7 @@ TARGETS: dict[str, Tuple[str, str, Tuple[str, ...]]] = {
     "scalable": ("nsr_scalable_kernels.cu", "libnsr_scalable.so", ("-Xcompiler", "-fPIC")),
     "gpu": ("nsr_gpu_kernels.cu", "libnsr_gpu.so", ("-Xcompiler", "-fPIC")),
     "kernels": ("nsr_kernels.cu", "libnsr_kernels.so", ("-Xcompiler", "-fPIC,-fopenmp")),
+    "ei": ("nsr_ei_kernels.cu", "libnsr_ei.so", ("-Xcompiler", "-fPIC")),
 }
 
 # Desired multi-arch fatbin targets (filtered to those supported by the active nvcc):
