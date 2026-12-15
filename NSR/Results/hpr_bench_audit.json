@@ -1,0 +1,77 @@
+{
+  "device": "Tesla T4",
+  "contradiction_audit": {
+    "KINSHIP": {
+      "poison_10pct": {
+        "n_clean": 8544,
+        "n_bad": 854,
+        "n_audited": 9398,
+        "audit_sec": 4.156,
+        "AUROC": 0.892,
+        "AP": 0.5955,
+        "Precision_at_K": 54.57,
+        "poisoned_test_MRR": 0.7307,
+        "pruned_test_MRR": 0.7833
+      },
+      "poison_20pct": {
+        "n_clean": 8544,
+        "n_bad": 1708,
+        "n_audited": 10252,
+        "audit_sec": 5.013,
+        "AUROC": 0.8702,
+        "AP": 0.6163,
+        "Precision_at_K": 58.02,
+        "poisoned_test_MRR": 0.6878,
+        "pruned_test_MRR": 0.732
+      }
+    },
+    "WN18RR": {
+      "poison_10pct": {
+        "n_clean": 86835,
+        "n_bad": 8683,
+        "n_audited": 28683,
+        "audit_sec": 16.05,
+        "AUROC": 0.6822,
+        "AP": 0.5096,
+        "Precision_at_K": 37.77,
+        "poisoned_test_MRR": 0.4226,
+        "pruned_test_MRR": null
+      },
+      "poison_20pct": {
+        "n_clean": 86835,
+        "n_bad": 17367,
+        "n_audited": 30000,
+        "audit_sec": 17.565,
+        "AUROC": 0.6556,
+        "AP": 0.4971,
+        "Precision_at_K": 38.44,
+        "poisoned_test_MRR": 0.4122,
+        "pruned_test_MRR": null
+      }
+    },
+    "FB15K-237": {
+      "poison_10pct": {
+        "n_clean": 272115,
+        "n_bad": 27211,
+        "n_audited": 30000,
+        "audit_sec": 10.083,
+        "AUROC": 0.7743,
+        "AP": 0.6037,
+        "Precision_at_K": 46.1,
+        "poisoned_test_MRR": 0.3644,
+        "pruned_test_MRR": null
+      },
+      "poison_20pct": {
+        "n_clean": 272115,
+        "n_bad": 54423,
+        "n_audited": 30000,
+        "audit_sec": 10.392,
+        "AUROC": 0.7307,
+        "AP": 0.544,
+        "Precision_at_K": 41.26,
+        "poisoned_test_MRR": 0.3573,
+        "pruned_test_MRR": null
+      }
+    }
+  }
+}

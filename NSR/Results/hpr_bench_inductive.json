@@ -1,0 +1,195 @@
+{
+  "device": "Tesla T4",
+  "part_a_partial_inductive": {
+    "KINSHIP": {
+      "N": 104,
+      "M": 25,
+      "n_held_out_entities": 20,
+      "n_train_seen": 5555,
+      "n_support": 2092,
+      "n_ind_queries": 1267,
+      "inductive_project_sec": 0.1049,
+      "oracle_retrain_sec": 4.057,
+      "nsr_no_retrain": {
+        "MRR": 0.0328,
+        "Hits@1": 0.39,
+        "Hits@10": 4.74
+      },
+      "hpr_ripple_only": {
+        "MRR": 0.7081,
+        "Hits@1": 57.7743,
+        "Hits@3": 79.4791,
+        "Hits@10": 97.0008,
+        "TargetCov": 99.4475
+      },
+      "hpr_map_only": {
+        "MRR": 0.1879,
+        "Hits@1": 7.1034,
+        "Hits@3": 20.1263,
+        "Hits@10": 44.3567,
+        "TargetCov": 100.0
+      },
+      "hpr_full_inductive": {
+        "MRR": 0.714,
+        "Hits@1": 57.9321,
+        "Hits@3": 81.8469,
+        "Hits@10": 96.2904,
+        "TargetCov": 99.8421
+      },
+      "hpr_oracle_retrained": {
+        "MRR": 0.7192,
+        "Hits@1": 58.8792,
+        "Hits@3": 80.8998,
+        "Hits@10": 98.0268,
+        "TargetCov": 99.7632
+      },
+      "retention_vs_oracle_pct": 99.28
+    },
+    "WN18RR": {
+      "N": 40559,
+      "M": 11,
+      "n_held_out_entities": 6771,
+      "n_train_seen": 56586,
+      "n_support": 21174,
+      "n_ind_queries": 2000,
+      "inductive_project_sec": 0.2589,
+      "oracle_retrain_sec": 4.53,
+      "nsr_no_retrain": {
+        "MRR": 0.0003,
+        "Hits@1": 0.0,
+        "Hits@10": 0.1
+      },
+      "hpr_ripple_only": {
+        "MRR": 0.294,
+        "Hits@1": 28.45,
+        "Hits@3": 29.7,
+        "Hits@10": 30.9,
+        "TargetCov": 33.0
+      },
+      "hpr_map_only": {
+        "MRR": 0.1748,
+        "Hits@1": 10.45,
+        "Hits@3": 18.6,
+        "Hits@10": 32.55,
+        "TargetCov": 99.9
+      },
+      "hpr_full_inductive": {
+        "MRR": 0.3379,
+        "Hits@1": 30.65,
+        "Hits@3": 33.85,
+        "Hits@10": 40.55,
+        "TargetCov": 99.85
+      },
+      "hpr_oracle_retrained": {
+        "MRR": 0.332,
+        "Hits@1": 30.05,
+        "Hits@3": 33.45,
+        "Hits@10": 40.25,
+        "TargetCov": 99.9
+      },
+      "retention_vs_oracle_pct": 101.8
+    },
+    "FB15K-237": {
+      "N": 14505,
+      "M": 237,
+      "n_held_out_entities": 2828,
+      "n_train_seen": 179382,
+      "n_support": 64913,
+      "n_ind_queries": 2000,
+      "inductive_project_sec": 1.1178,
+      "oracle_retrain_sec": 7.956,
+      "nsr_no_retrain": {
+        "MRR": 0.0005,
+        "Hits@1": 0.0,
+        "Hits@10": 0.0
+      },
+      "hpr_ripple_only": {
+        "MRR": 0.3206,
+        "Hits@1": 23.7,
+        "Hits@3": 35.9,
+        "Hits@10": 47.7,
+        "TargetCov": 68.65
+      },
+      "hpr_map_only": {
+        "MRR": 0.3313,
+        "Hits@1": 22.2,
+        "Hits@3": 39.4,
+        "Hits@10": 53.55,
+        "TargetCov": 99.65
+      },
+      "hpr_full_inductive": {
+        "MRR": 0.4072,
+        "Hits@1": 29.15,
+        "Hits@3": 47.5,
+        "Hits@10": 62.6,
+        "TargetCov": 99.65
+      },
+      "hpr_oracle_retrained": {
+        "MRR": 0.4155,
+        "Hits@1": 31.5,
+        "Hits@3": 46.6,
+        "Hits@10": 61.05,
+        "TargetCov": 99.65
+      },
+      "retention_vs_oracle_pct": 97.99
+    }
+  },
+  "part_b_fully_inductive_disjoint": {
+    "KINSHIP_disjoint": {
+      "N_train_graph": 52,
+      "E_train_graph": 2649,
+      "N_test_graph": 52,
+      "E_test_support": 1980,
+      "E_test_queries": 661,
+      "entity_overlap_pct": 0.0,
+      "project_sec": 0.0167,
+      "hpr_full_zero_shot": {
+        "MRR": 0.8191,
+        "Hits@1": 72.6172,
+        "Hits@3": 89.1074,
+        "Hits@10": 98.6384,
+        "TargetCov": 99.6974
+      },
+      "hpr_ripple_only": {
+        "MRR": 0.8191,
+        "Hits@1": 72.6172,
+        "Hits@10": 98.6384,
+        "TargetCov": 99.2436
+      },
+      "hpr_role_sr_only": {
+        "MRR": 0.0793,
+        "Hits@1": 0.9077,
+        "Hits@10": 18.4569,
+        "TargetCov": 100.0
+      }
+    },
+    "WN18RR_disjoint_subgraphs": {
+      "N_train_graph": 3000,
+      "E_train_graph": 5962,
+      "N_test_graph": 2000,
+      "E_test_support": 2404,
+      "E_test_queries": 602,
+      "entity_overlap_pct": 0.0,
+      "project_sec": 0.0567,
+      "hpr_full_zero_shot": {
+        "MRR": 0.3835,
+        "Hits@1": 35.3821,
+        "Hits@3": 38.3721,
+        "Hits@10": 42.8571,
+        "TargetCov": 94.5183
+      },
+      "hpr_ripple_only": {
+        "MRR": 0.3249,
+        "Hits@1": 32.2259,
+        "Hits@10": 32.8904,
+        "TargetCov": 33.5548
+      },
+      "hpr_role_sr_only": {
+        "MRR": 0.3155,
+        "Hits@1": 25.5814,
+        "Hits@10": 41.8605,
+        "TargetCov": 94.5183
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "1_sherman_morrison_exactness": {
+    "max_diff_T": 7.748603820800781e-07,
+    "max_diff_Ainv": 2.980232238769531e-07,
+    "passed": true,
+    "sec": 1.735
+  },
+  "2_hat_matrix_loo_exactness": {
+    "max_diff_loo": 8.940696716308594e-08,
+    "passed": true,
+    "sec": 0.255
+  },
+  "3_ten_hop_compositional_ripple": {
+    "top_rel": 2,
+    "score": 0.0001,
+    "hops": 10,
+    "mode": "bidirectional_swr_collision",
+    "passed": true,
+    "sec": 0.028
+  },
+  "4_live_tolman_detour": {
+    "hops_before": 2,
+    "hops_after": 5,
+    "edit_ms": 0.6132,
+    "passed": true,
+    "sec": 0.026
+  },
+  "5_inductive_unseen_entities": {
+    "partial_inductive_mrr": 1.0,
+    "fully_inductive_mrr": 1.0,
+    "passed": true,
+    "sec": 0.308
+  },
+  "6_pc_contradiction_audit": {
+    "auroc": 0.9683,
+    "n_clean": 288,
+    "n_bad": 43,
+    "passed": true,
+    "sec": 0.182
+  }
+}

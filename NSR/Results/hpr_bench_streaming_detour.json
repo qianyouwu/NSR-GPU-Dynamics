@@ -1,0 +1,180 @@
+{
+  "device": "Tesla T4",
+  "part_a_real_kg_streaming": {
+    "NATIONS": {
+      "N": 14,
+      "M": 55,
+      "n_train": 1592,
+      "grid_dim": 12,
+      "init_sec": 1.775,
+      "n_updates": 392,
+      "median_ms": 0.4995,
+      "p95_ms": 0.5944,
+      "max_ms": 0.8925,
+      "insert_median_ms": 0.5032,
+      "delete_median_ms": 0.4962
+    },
+    "KINSHIP": {
+      "N": 104,
+      "M": 25,
+      "n_train": 8544,
+      "grid_dim": 102,
+      "init_sec": 0.193,
+      "n_updates": 400,
+      "median_ms": 0.5217,
+      "p95_ms": 0.8021,
+      "max_ms": 2.2389,
+      "insert_median_ms": 0.5092,
+      "delete_median_ms": 0.5295
+    },
+    "WN18RR": {
+      "N": 40559,
+      "M": 11,
+      "n_train": 86835,
+      "grid_dim": 192,
+      "init_sec": 1.558,
+      "n_updates": 400,
+      "median_ms": 0.8293,
+      "p95_ms": 0.9635,
+      "max_ms": 2.8982,
+      "insert_median_ms": 0.8299,
+      "delete_median_ms": 0.8289
+    },
+    "FB15K-237": {
+      "N": 14505,
+      "M": 237,
+      "n_train": 272115,
+      "grid_dim": 192,
+      "init_sec": 3.262,
+      "n_updates": 400,
+      "median_ms": 0.4945,
+      "p95_ms": 0.6012,
+      "max_ms": 0.9969,
+      "insert_median_ms": 0.4926,
+      "delete_median_ms": 0.496
+    },
+    "YAGO3-10": {
+      "N": 123143,
+      "M": 37,
+      "n_train": 1079040,
+      "grid_dim": 192,
+      "init_sec": 10.373,
+      "n_updates": 400,
+      "median_ms": 0.4862,
+      "p95_ms": 0.6213,
+      "max_ms": 0.9388,
+      "insert_median_ms": 0.4912,
+      "delete_median_ms": 0.4816
+    },
+    "CoDEx-L": {
+      "N": 77951,
+      "M": 69,
+      "n_train": 551193,
+      "init_sec": 6.558,
+      "n_updates": 400,
+      "median_ms": 0.503,
+      "p95_ms": 0.6058,
+      "max_ms": 0.7292
+    },
+    "Hetionet": {
+      "N": 45158,
+      "M": 24,
+      "n_train": 1800157,
+      "init_sec": 17.21,
+      "n_updates": 400,
+      "median_ms": 0.4839,
+      "p95_ms": 0.58,
+      "max_ms": 0.753
+    }
+  },
+  "part_b_tolman_detours": {
+    "n_worlds": 50,
+    "initial_2hop_shortcut_acc": 100.0,
+    "post_block_detour_reroute_acc": 100.0,
+    "new_shortcut_discovery_acc": 100.0,
+    "edit_median_ms": 0.5772,
+    "live_detour_query_median_ms": 0.1903,
+    "example_6hop_detour": {
+      "before_block_hops": 2,
+      "after_block_hops": 6,
+      "detour_trace": [
+        {
+          "from": 90,
+          "step_rel": 0,
+          "to": 94,
+          "inferred_rel": 0,
+          "score": 0.7071
+        },
+        {
+          "from": 94,
+          "step_rel": 0,
+          "to": 95,
+          "composed_from": [
+            0,
+            0
+          ],
+          "inferred_rel": 1,
+          "rule_conf": 0.1304,
+          "score": 0.0738
+        },
+        {
+          "from": 95,
+          "step_rel": 0,
+          "to": 96,
+          "composed_from": [
+            1,
+            0
+          ],
+          "inferred_rel": 1,
+          "rule_conf": 0.9783,
+          "score": 0.0577
+        },
+        {
+          "from": 96,
+          "step_rel": 0,
+          "to": 97,
+          "composed_from": [
+            1,
+            0
+          ],
+          "inferred_rel": 1,
+          "rule_conf": 0.9783,
+          "score": 0.0452
+        },
+        {
+          "from": 97,
+          "step_rel": 0,
+          "to": 98,
+          "composed_from": [
+            1,
+            0
+          ],
+          "inferred_rel": 1,
+          "rule_conf": 0.9783,
+          "score": 0.0354
+        },
+        {
+          "from": 98,
+          "step_rel": 0,
+          "to": 92,
+          "composed_from": [
+            1,
+            0
+          ],
+          "inferred_rel": 1,
+          "rule_conf": 0.9783,
+          "score": 0.0277
+        }
+      ]
+    }
+  },
+  "part_c_live_fact_editing": {
+    "n_cases": 100,
+    "pre_edit_3hop_acc": 100.0,
+    "stale_continent_retraction_acc": 100.0,
+    "new_continent_3hop_propagation_acc": 100.0,
+    "stale_language_retraction_acc": 100.0,
+    "new_language_3hop_propagation_acc": 100.0,
+    "atomic_edit_median_ms": 1.0266
+  }
+}

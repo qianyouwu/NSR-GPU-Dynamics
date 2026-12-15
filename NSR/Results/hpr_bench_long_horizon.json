@@ -1,0 +1,1163 @@
+{
+  "device": "Tesla T4",
+  "suite_1a_kinship_l2_to_l10": {
+    "N": 4825,
+    "M": 9,
+    "n_train_2hop": 17100,
+    "n_test_support": 3600,
+    "stream_test_chains_ms": 22.37,
+    "hpr_train_sec": 0.623,
+    "hpr_binary_rules": 508,
+    "hpr_rel_inference": {
+      "2": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0,
+        "ms_per_query": 0.48
+      },
+      "3": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0,
+        "ms_per_query": 0.37
+      },
+      "4": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0,
+        "ms_per_query": 0.68
+      },
+      "5": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0,
+        "ms_per_query": 0.64
+      },
+      "6": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0,
+        "ms_per_query": 0.84
+      },
+      "7": {
+        "n_queries": 50,
+        "Top1_Acc": 60.0,
+        "Coverage": 90.0,
+        "ms_per_query": 0.8
+      },
+      "8": {
+        "n_queries": 50,
+        "Top1_Acc": 28.0,
+        "Coverage": 54.0,
+        "ms_per_query": 0.72
+      },
+      "9": {
+        "n_queries": 50,
+        "Top1_Acc": 44.0,
+        "Coverage": 58.0,
+        "ms_per_query": 0.89
+      },
+      "10": {
+        "n_queries": 50,
+        "Top1_Acc": 36.0,
+        "Coverage": 60.0,
+        "ms_per_query": 1.24
+      }
+    },
+    "hpr_tail_inference": {
+      "2": {
+        "n_queries": 33,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "3": {
+        "n_queries": 22,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "4": {
+        "n_queries": 36,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "5": {
+        "n_queries": 29,
+        "MRR": 0.9828,
+        "Hits@1": 96.55
+      },
+      "6": {
+        "n_queries": 34,
+        "MRR": 0.9853,
+        "Hits@1": 97.06
+      },
+      "7": {
+        "n_queries": 33,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "8": {
+        "n_queries": 31,
+        "MRR": 0.9677,
+        "Hits@1": 93.55
+      },
+      "9": {
+        "n_queries": 37,
+        "MRR": 0.9595,
+        "Hits@1": 91.89
+      },
+      "10": {
+        "n_queries": 46,
+        "MRR": 0.9746,
+        "Hits@1": 95.65
+      }
+    },
+    "nsr_2hop": {
+      "train_sec": 0.024,
+      "per_len_tail": {
+        "2": {
+          "n_queries": 33,
+          "MRR": 0.5458,
+          "Hits@1": 54.55,
+          "Hits@10": 54.55
+        },
+        "3": {
+          "n_queries": 22,
+          "MRR": 0.0014,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "4": {
+          "n_queries": 36,
+          "MRR": 0.0009,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "5": {
+          "n_queries": 29,
+          "MRR": 0.0027,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "6": {
+          "n_queries": 34,
+          "MRR": 0.0017,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "7": {
+          "n_queries": 33,
+          "MRR": 0.0005,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "8": {
+          "n_queries": 31,
+          "MRR": 0.0017,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "9": {
+          "n_queries": 37,
+          "MRR": 0.0013,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "10": {
+          "n_queries": 46,
+          "MRR": 0.0022,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        }
+      }
+    },
+    "nsr_3hop": {
+      "train_sec": 0.036,
+      "per_len_tail": {
+        "2": {
+          "n_queries": 33,
+          "MRR": 0.5458,
+          "Hits@1": 54.55,
+          "Hits@10": 54.55
+        },
+        "3": {
+          "n_queries": 22,
+          "MRR": 0.0014,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "4": {
+          "n_queries": 36,
+          "MRR": 0.0009,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "5": {
+          "n_queries": 29,
+          "MRR": 0.0027,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "6": {
+          "n_queries": 34,
+          "MRR": 0.0017,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "7": {
+          "n_queries": 33,
+          "MRR": 0.0005,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "8": {
+          "n_queries": 31,
+          "MRR": 0.0017,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "9": {
+          "n_queries": 37,
+          "MRR": 0.0013,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "10": {
+          "n_queries": 46,
+          "MRR": 0.0022,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        }
+      }
+    },
+    "sample_traces": {
+      "4": {
+        "query": {
+          "h": 1325,
+          "t": 1329,
+          "true_rel": "first_cousin",
+          "pred_rel": "first_cousin_inv"
+        },
+        "score": 0.9494,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 1327,
+          "hops": 4,
+          "collision_rule": [
+            1,
+            10,
+            15,
+            0.6663
+          ],
+          "forward_steps": [
+            {
+              "from": 1325,
+              "step_rel": 0,
+              "to": 1326,
+              "inferred_rel": 0,
+              "score": 1.0
+            },
+            {
+              "from": 1326,
+              "step_rel": 0,
+              "to": 1327,
+              "composed_from": [
+                0,
+                0
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 1327,
+              "step_rel": 9,
+              "to": 1328,
+              "composed_to_tail": [
+                9,
+                9
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 1328,
+              "step_rel": 9,
+              "to": 1329,
+              "inferred_rel": 9,
+              "score": 1.0
+            }
+          ]
+        }
+      },
+      "6": {
+        "query": {
+          "h": 2075,
+          "t": 2081,
+          "true_rel": "great_aunt_uncle",
+          "pred_rel": "great_aunt_uncle"
+        },
+        "score": 0.8627,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 2079,
+          "hops": 6,
+          "collision_rule": [
+            2,
+            3,
+            5,
+            0.9975
+          ],
+          "forward_steps": [
+            {
+              "from": 2075,
+              "step_rel": 0,
+              "to": 2076,
+              "inferred_rel": 0,
+              "score": 1.0
+            },
+            {
+              "from": 2076,
+              "step_rel": 0,
+              "to": 2077,
+              "composed_from": [
+                0,
+                0
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 2077,
+              "step_rel": 0,
+              "to": 2078,
+              "composed_from": [
+                1,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9983,
+              "score": 0.7203
+            },
+            {
+              "from": 2078,
+              "step_rel": 0,
+              "to": 2079,
+              "composed_from": [
+                2,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9975,
+              "score": 0.6107
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 2079,
+              "step_rel": 0,
+              "to": 2080,
+              "composed_to_tail": [
+                0,
+                9
+              ],
+              "inferred_rel": 3,
+              "rule_conf": 0.9987,
+              "score": 0.8489
+            },
+            {
+              "from": 2080,
+              "step_rel": 9,
+              "to": 2081,
+              "inferred_rel": 9,
+              "score": 1.0
+            }
+          ]
+        }
+      },
+      "8": {
+        "query": {
+          "h": 3080,
+          "t": 3088,
+          "true_rel": "distant_cousin",
+          "pred_rel": "distant_cousin_inv"
+        },
+        "score": 0.4489,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 3083,
+          "hops": 8,
+          "collision_rule": [
+            2,
+            11,
+            17,
+            0.6265
+          ],
+          "forward_steps": [
+            {
+              "from": 3080,
+              "step_rel": 0,
+              "to": 3081,
+              "inferred_rel": 0,
+              "score": 1.0
+            },
+            {
+              "from": 3081,
+              "step_rel": 0,
+              "to": 3082,
+              "composed_from": [
+                0,
+                0
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 3082,
+              "step_rel": 0,
+              "to": 3083,
+              "composed_from": [
+                1,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9983,
+              "score": 0.7203
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 3083,
+              "step_rel": 9,
+              "to": 3084,
+              "composed_to_tail": [
+                9,
+                11
+              ],
+              "inferred_rel": 11,
+              "rule_conf": 0.9975,
+              "score": 0.5178
+            },
+            {
+              "from": 3084,
+              "step_rel": 9,
+              "to": 3085,
+              "composed_to_tail": [
+                9,
+                11
+              ],
+              "inferred_rel": 11,
+              "rule_conf": 0.9975,
+              "score": 0.6107
+            },
+            {
+              "from": 3085,
+              "step_rel": 9,
+              "to": 3086,
+              "composed_to_tail": [
+                9,
+                10
+              ],
+              "inferred_rel": 11,
+              "rule_conf": 0.9983,
+              "score": 0.7203
+            },
+            {
+              "from": 3086,
+              "step_rel": 9,
+              "to": 3087,
+              "composed_to_tail": [
+                9,
+                9
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 3087,
+              "step_rel": 9,
+              "to": 3088,
+              "inferred_rel": 9,
+              "score": 1.0
+            }
+          ]
+        }
+      },
+      "10": {
+        "query": {
+          "h": 4227,
+          "t": 4237,
+          "true_rel": "distant_cousin",
+          "pred_rel": "distant_cousin"
+        },
+        "score": 0.1395,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 4232,
+          "hops": 10,
+          "collision_rule": [
+            2,
+            14,
+            8,
+            0.9998
+          ],
+          "forward_steps": [
+            {
+              "from": 4227,
+              "step_rel": 0,
+              "to": 4228,
+              "inferred_rel": 0,
+              "score": 1.0
+            },
+            {
+              "from": 4228,
+              "step_rel": 0,
+              "to": 4229,
+              "composed_from": [
+                0,
+                0
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 4229,
+              "step_rel": 0,
+              "to": 4230,
+              "composed_from": [
+                1,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9983,
+              "score": 0.7203
+            },
+            {
+              "from": 4230,
+              "step_rel": 0,
+              "to": 4231,
+              "composed_from": [
+                2,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9975,
+              "score": 0.6107
+            },
+            {
+              "from": 4231,
+              "step_rel": 0,
+              "to": 4232,
+              "composed_from": [
+                2,
+                0
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9975,
+              "score": 0.5178
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 4232,
+              "step_rel": 0,
+              "to": 4233,
+              "composed_to_tail": [
+                0,
+                11
+              ],
+              "inferred_rel": 14,
+              "rule_conf": 0.4998,
+              "score": 0.2594
+            },
+            {
+              "from": 4233,
+              "step_rel": 9,
+              "to": 4234,
+              "composed_to_tail": [
+                9,
+                11
+              ],
+              "inferred_rel": 11,
+              "rule_conf": 0.9975,
+              "score": 0.6107
+            },
+            {
+              "from": 4234,
+              "step_rel": 9,
+              "to": 4235,
+              "composed_to_tail": [
+                9,
+                10
+              ],
+              "inferred_rel": 11,
+              "rule_conf": 0.9983,
+              "score": 0.7203
+            },
+            {
+              "from": 4235,
+              "step_rel": 9,
+              "to": 4236,
+              "composed_to_tail": [
+                9,
+                9
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9986,
+              "score": 0.8488
+            },
+            {
+              "from": 4236,
+              "step_rel": 9,
+              "to": 4237,
+              "inferred_rel": 9,
+              "score": 1.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "suite_1b_nonabelian_d6_l2_to_l10": {
+    "N": 11400,
+    "M": 11,
+    "n_train_2hop": 8250,
+    "n_test_support": 2700,
+    "hpr_train_sec": 0.275,
+    "hpr_binary_rules": 660,
+    "hpr_rel_inference": {
+      "2": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "3": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "4": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "5": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "6": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "7": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "8": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "9": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      },
+      "10": {
+        "n_queries": 50,
+        "Top1_Acc": 100.0,
+        "Coverage": 100.0
+      }
+    },
+    "hpr_tail_inference": {
+      "2": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "3": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "4": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "5": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "6": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "7": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "8": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "9": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      },
+      "10": {
+        "n_queries": 50,
+        "MRR": 1.0,
+        "Hits@1": 100.0
+      }
+    },
+    "nsr_2hop": {
+      "train_sec": 0.019,
+      "per_len_tail": {
+        "2": {
+          "n_queries": 50,
+          "MRR": 0.9,
+          "Hits@1": 90.0,
+          "Hits@10": 90.0
+        },
+        "3": {
+          "n_queries": 50,
+          "MRR": 0.0007,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "4": {
+          "n_queries": 50,
+          "MRR": 0.0008,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "5": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "6": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "7": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "8": {
+          "n_queries": 50,
+          "MRR": 0.0008,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "9": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "10": {
+          "n_queries": 50,
+          "MRR": 0.0007,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        }
+      }
+    },
+    "nsr_3hop": {
+      "train_sec": 0.022,
+      "per_len_tail": {
+        "2": {
+          "n_queries": 50,
+          "MRR": 0.9,
+          "Hits@1": 90.0,
+          "Hits@10": 90.0
+        },
+        "3": {
+          "n_queries": 50,
+          "MRR": 0.0007,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "4": {
+          "n_queries": 50,
+          "MRR": 0.0008,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "5": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "6": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "7": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "8": {
+          "n_queries": 50,
+          "MRR": 0.0008,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "9": {
+          "n_queries": 50,
+          "MRR": 0.0003,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        },
+        "10": {
+          "n_queries": 50,
+          "MRR": 0.0007,
+          "Hits@1": 0.0,
+          "Hits@10": 0.0
+        }
+      }
+    },
+    "sample_traces": {
+      "5": {
+        "query": {
+          "h": 8850,
+          "t": 8855,
+          "true_elem": "ref5",
+          "pred_elem": "ref5"
+        },
+        "score": 0.9712,
+        "trace": {
+          "mode": "forward_sweep",
+          "hops": 5,
+          "steps": [
+            {
+              "from": 8850,
+              "step_rel": 0,
+              "to": 8851,
+              "inferred_rel": 0,
+              "score": 1.0
+            },
+            {
+              "from": 8851,
+              "step_rel": 6,
+              "to": 8852,
+              "composed_from": [
+                0,
+                6
+              ],
+              "inferred_rel": 7,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 8852,
+              "step_rel": 6,
+              "to": 8853,
+              "composed_from": [
+                7,
+                6
+              ],
+              "inferred_rel": 0,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 8853,
+              "step_rel": 5,
+              "to": 8854,
+              "composed_from": [
+                0,
+                5
+              ],
+              "inferred_rel": 6,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 8854,
+              "step_rel": 1,
+              "to": 8855,
+              "composed_from": [
+                6,
+                1
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9615,
+              "score": 0.4462
+            }
+          ]
+        }
+      },
+      "8": {
+        "query": {
+          "h": 9900,
+          "t": 9908,
+          "true_elem": "ref2",
+          "pred_elem": "ref2"
+        },
+        "score": 0.5673,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 9904,
+          "hops": 8,
+          "collision_rule": [
+            0,
+            6,
+            7,
+            0.9615
+          ],
+          "forward_steps": [
+            {
+              "from": 9900,
+              "step_rel": 1,
+              "to": 9901,
+              "inferred_rel": 1,
+              "score": 1.0
+            },
+            {
+              "from": 9901,
+              "step_rel": 6,
+              "to": 9902,
+              "composed_from": [
+                1,
+                6
+              ],
+              "inferred_rel": 8,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 9902,
+              "step_rel": 1,
+              "to": 9903,
+              "composed_from": [
+                8,
+                1
+              ],
+              "inferred_rel": 6,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 9903,
+              "step_rel": 5,
+              "to": 9904,
+              "composed_from": [
+                6,
+                5
+              ],
+              "inferred_rel": 0,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 9904,
+              "step_rel": 5,
+              "to": 9905,
+              "composed_to_tail": [
+                5,
+                4
+              ],
+              "inferred_rel": 6,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 9905,
+              "step_rel": 0,
+              "to": 9906,
+              "composed_to_tail": [
+                0,
+                3
+              ],
+              "inferred_rel": 4,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 9906,
+              "step_rel": 1,
+              "to": 9907,
+              "composed_to_tail": [
+                1,
+                1
+              ],
+              "inferred_rel": 3,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 9907,
+              "step_rel": 1,
+              "to": 9908,
+              "inferred_rel": 1,
+              "score": 1.0
+            }
+          ]
+        }
+      },
+      "10": {
+        "query": {
+          "h": 10850,
+          "t": 10860,
+          "true_elem": "ref3",
+          "pred_elem": "ref3"
+        },
+        "score": 0.1627,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 10855,
+          "hops": 10,
+          "collision_rule": [
+            9,
+            0,
+            8,
+            0.9615
+          ],
+          "forward_steps": [
+            {
+              "from": 10850,
+              "step_rel": 1,
+              "to": 10851,
+              "inferred_rel": 1,
+              "score": 1.0
+            },
+            {
+              "from": 10851,
+              "step_rel": 1,
+              "to": 10852,
+              "composed_from": [
+                1,
+                1
+              ],
+              "inferred_rel": 3,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 10852,
+              "step_rel": 5,
+              "to": 10853,
+              "composed_from": [
+                3,
+                5
+              ],
+              "inferred_rel": 9,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 10853,
+              "step_rel": 6,
+              "to": 10854,
+              "composed_from": [
+                9,
+                6
+              ],
+              "inferred_rel": 2,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 10854,
+              "step_rel": 6,
+              "to": 10855,
+              "composed_from": [
+                2,
+                6
+              ],
+              "inferred_rel": 9,
+              "rule_conf": 0.9615,
+              "score": 0.4462
+            }
+          ],
+          "reverse_steps": [
+            {
+              "from": 10855,
+              "step_rel": 5,
+              "to": 10856,
+              "composed_to_tail": [
+                5,
+                10
+              ],
+              "inferred_rel": 0,
+              "rule_conf": 0.9615,
+              "score": 0.4462
+            },
+            {
+              "from": 10856,
+              "step_rel": 6,
+              "to": 10857,
+              "composed_to_tail": [
+                6,
+                1
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 10857,
+              "step_rel": 5,
+              "to": 10858,
+              "composed_to_tail": [
+                5,
+                9
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 10858,
+              "step_rel": 5,
+              "to": 10859,
+              "composed_to_tail": [
+                5,
+                1
+              ],
+              "inferred_rel": 9,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 10859,
+              "step_rel": 1,
+              "to": 10860,
+              "inferred_rel": 1,
+              "score": 1.0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

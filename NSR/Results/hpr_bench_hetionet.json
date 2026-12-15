@@ -1,0 +1,146 @@
+{
+  "device": "Tesla T4",
+  "datasets": {
+    "Hetionet": {
+      "aggregate": {
+        "MRR": {
+          "mean": 0.1667,
+          "std": 0.0027
+        },
+        "Hits@1": {
+          "mean": 11.7768,
+          "std": 0.3096
+        },
+        "Hits@3": {
+          "mean": 18.1093,
+          "std": 0.2263
+        },
+        "Hits@10": {
+          "mean": 26.0213,
+          "std": 0.3456
+        },
+        "TargetCov": {
+          "mean": 99.9013,
+          "std": 0.0468
+        },
+        "train_sec_mean": 25.332,
+        "eval_sec_mean": 3.443,
+        "peak_vram_gb_max": 0.938
+      },
+      "seeds": [
+        {
+          "seed": 42,
+          "N": 45158,
+          "M": 24,
+          "n_train": 1800157,
+          "n_test": 4390,
+          "grid_dim": 192,
+          "n_binary_rules": 252,
+          "peak_vram_gb": 0.938,
+          "timing": {
+            "ca3_encode_s": 13.098,
+            "ca1_ec_map_s": 4.124,
+            "wrr_ei_s": 0.316,
+            "pfc_algebra_s": 0.603,
+            "pc_consolidate_s": 7.45,
+            "total_train_s": 25.59
+          },
+          "metrics": {
+            "MR": 1860.5534,
+            "MRR": 0.1704,
+            "Hits@1": 12.2096,
+            "Hits@3": 18.2916,
+            "Hits@10": 26.2187,
+            "TargetCov": 99.9089,
+            "n_eval": 4390.0,
+            "eval_sec": 3.212
+          },
+          "W_pc_mean": [
+            2.072,
+            1.773,
+            1.119,
+            1.13,
+            0.532,
+            0.803,
+            -1.501
+          ]
+        },
+        {
+          "seed": 43,
+          "N": 45158,
+          "M": 24,
+          "n_train": 1800157,
+          "n_test": 4390,
+          "grid_dim": 192,
+          "n_binary_rules": 252,
+          "peak_vram_gb": 0.938,
+          "timing": {
+            "ca3_encode_s": 14.2,
+            "ca1_ec_map_s": 3.84,
+            "wrr_ei_s": 0.295,
+            "pfc_algebra_s": 0.567,
+            "pc_consolidate_s": 6.108,
+            "total_train_s": 25.01
+          },
+          "metrics": {
+            "MR": 1816.554,
+            "MRR": 0.1642,
+            "Hits@1": 11.6173,
+            "Hits@3": 17.7904,
+            "Hits@10": 25.5353,
+            "TargetCov": 99.9544,
+            "n_eval": 4390.0,
+            "eval_sec": 3.9437
+          },
+          "W_pc_mean": [
+            2.073,
+            1.775,
+            1.12,
+            1.129,
+            0.53,
+            0.804,
+            -1.502
+          ]
+        },
+        {
+          "seed": 44,
+          "N": 45158,
+          "M": 24,
+          "n_train": 1800157,
+          "n_test": 4390,
+          "grid_dim": 192,
+          "n_binary_rules": 252,
+          "peak_vram_gb": 0.938,
+          "timing": {
+            "ca3_encode_s": 13.676,
+            "ca1_ec_map_s": 3.853,
+            "wrr_ei_s": 0.305,
+            "pfc_algebra_s": 0.571,
+            "pc_consolidate_s": 6.99,
+            "total_train_s": 25.395
+          },
+          "metrics": {
+            "MR": 1831.0967,
+            "MRR": 0.1654,
+            "Hits@1": 11.5034,
+            "Hits@3": 18.246,
+            "Hits@10": 26.3098,
+            "TargetCov": 99.8405,
+            "n_eval": 4390.0,
+            "eval_sec": 3.1728
+          },
+          "W_pc_mean": [
+            2.077,
+            1.775,
+            1.12,
+            1.132,
+            0.531,
+            0.801,
+            -1.502
+          ]
+        }
+      ],
+      "ablations": {}
+    }
+  }
+}
