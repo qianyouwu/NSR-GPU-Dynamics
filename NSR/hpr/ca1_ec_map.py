@@ -199,9 +199,9 @@ class CA1ECPredictiveMap:
         lam = float(self.cfg.velocity_ridge)
         tri = self.ca3.d_triples_ext
 
-        eye_d = torch.eye(d, dtype=torch.float32, device=dev)
-        A_all = eye_d.unsqueeze(0).expand(K, d, d).clone() * lam
-        B_all = torch.zeros((K, d, d), dtype=torch.float32, device=dev)
+        eye_d = torch.eye(d, dtype=torch.float64, device="cpu")
+        A_all64 = eye_d.unsqueeze(0).expand(K, d, d).clone() * lam
+        B_all64 = torch.zeros((K, d, d), dtype=torch.float64, device="cpu")
         hom_sum = torch.zeros(K, dtype=torch.float32, device=dev)
         hom_cnt = torch.zeros(K, dtype=torch.float32, device=dev)
 
@@ -209,36 +209,44 @@ class CA1ECPredictiveMap:
             eh = tri[:, 0].to(torch.int64)
             er = tri[:, 1].to(torch.int64)
             et = tri[:, 2].to(torch.int64)
-            # Sort edges by relation r so each relation's H_r, Y_r is a contiguous GPU slice -> fast cuBLAS GEMM!
+            # Sort edges by relation r so each relation's H_r, Y_r is a contiguous GPU slice
             ord_r = torch.argsort(er)
             eh_s, er_s, et_s = eh[ord_r], er[ord_r], et[ord_r]
             counts = torch.bincount(er_s, minlength=K).cpu().tolist()
             Phi = self.Phi_grid
             Phi_sr = self.Phi_sr
             lo = 0
+            chunk_e = 65536
             for r in range(K):
                 cnt = counts[r]
                 if cnt == 0:
                     continue
                 hi = lo + cnt
-                Hr = Phi[eh_s[lo:hi]]  # [cnt, d]
-                Yr = Phi[et_s[lo:hi]]  # [cnt, d]
-                A_all[r].addmm_(Hr.t(), Hr)
-                B_all[r].addmm_(Hr.t(), Yr)
-                # Relation homophily: mean SR proximity between true (h, t) pairs of relation r
-                sr_sim = (Phi_sr[eh_s[lo:hi]] * Phi_sr[et_s[lo:hi]]).sum(dim=1).clamp(min=0.0)
-                hom_sum[r] = sr_sim.sum()
+                # Accumulate Gram matrices in float64 chunks -> exact SPD even on 1M+ edges per relation (Hetionet)!
+                Ar_acc = torch.zeros((d, d), dtype=torch.float64, device=dev)
+                Br_acc = torch.zeros((d, d), dtype=torch.float64, device=dev)
+                h_acc = torch.zeros((), dtype=torch.float32, device=dev)
+                for c0 in range(lo, hi, chunk_e):
+                    c1 = min(hi, c0 + chunk_e)
+                    Hr = Phi[eh_s[c0:c1]].to(torch.float64)
+                    Yr = Phi[et_s[c0:c1]].to(torch.float64)
+                    Ar_acc.addmm_(Hr.t(), Hr)
+                    Br_acc.addmm_(Hr.t(), Yr)
+                    sr_sim = (Phi_sr[eh_s[c0:c1]] * Phi_sr[et_s[c0:c1]]).sum(dim=1).clamp(min=0.0)
+                    h_acc += sr_sim.sum()
+                A_all64[r].add_(Ar_acc.cpu())
+                B_all64[r].add_(Br_acc.cpu())
+                hom_sum[r] = h_acc
                 hom_cnt[r] = float(cnt)
                 lo = hi
 
-        # Symmetrized float64 Cholesky inverse (immune to CUDA 13 MAGMA batched LU bug on T4 & higher precision!)
-        A_cpu64 = A_all.detach().to(device="cpu", dtype=torch.float64)
-        A_cpu64 = 0.5 * (A_cpu64 + A_cpu64.transpose(1, 2))
-        L_cpu64 = torch.linalg.cholesky(A_cpu64)
-        A_inv = torch.cholesky_inverse(L_cpu64).to(device=dev, dtype=torch.float32)
-        T_rel = torch.bmm(A_inv, B_all)
-        self.A_inv = A_inv
-        self.T_rel = T_rel
+        # Exact symmetrized float64 Cholesky inverse (guaranteed SPD with float64 Gram accumulation!)
+        A_all64 = 0.5 * (A_all64 + A_all64.transpose(1, 2))
+        L_cpu64 = torch.linalg.cholesky(A_all64)
+        A_inv64 = torch.cholesky_inverse(L_cpu64)
+        T_rel64 = torch.bmm(A_inv64, B_all64)
+        self.A_inv = A_inv64.to(device=dev, dtype=torch.float32)
+        self.T_rel = T_rel64.to(device=dev, dtype=torch.float32)
         self.rel_homophily = hom_sum / torch.clamp(hom_cnt, min=1.0)
 
     # ------------------------------------------------------------------

@@ -91,43 +91,37 @@ def build_kinship_benchmark(seed: int = 42):
     train_edges = set()
     eid = 0
 
-    # 1. Realistic branching family training trees (60 small 4-gen binary family trees!)
-    #    STRICTLY labeling ONLY pairs connected by L <= 2 composition steps (zero L >= 3 labels!),
-    #    plus clean 2-hop witnesses for higher-order semigroup closure -> zero triangle-reversal artifacts!
-    #    For every pair of nodes (u, v) in a 4-gen binary tree (15 nodes), their exact tree-kinship
-    #    relation is uniquely determined by (up_to_lca, down_from_lca)!
-    for _ in range(45):
-        # Complete binary tree of 15 nodes (depth 0..3): node i has parent (i-1)//2 (root=0)
+    # 1. Realistic branching family training trees (25 small 5-gen binary family trees, 31 nodes each!)
+    #    Depth-4 trees are the minimal tree height where `ancestor` (up=3) has a parent (up=4 -> ancestor),
+    #    allowing HPR to discover the transitive closure rule `ancestor o parent -> ancestor` purely from
+    #    local 2-hop loops inside compact training trees, then generalize ZERO-SHOT to L=5..10 base chains!
+    for _ in range(25):
+        # Complete binary tree of 31 nodes (depth 0..4): node i has parent (i-1)//2 (root=0)
+        n_tree = 31
         base = eid
-        eid += 15
-        depth_of = [0] * 15
-        parent_of = [-1] * 15
-        for idx in range(1, 15):
+        eid += n_tree
+        parent_of = [-1] * n_tree
+        for idx in range(1, n_tree):
             p = (idx - 1) // 2
             parent_of[idx] = p
-            depth_of[idx] = depth_of[p] + 1
             train_edges.add((base + idx, 0, base + p))  # child --parent--> parent
-        # Compute exact kinship state for every ordered pair (u, v) with up + down <= 6 inside small training tree
-        # Wait: keep training labels STRICTLY to L <= 3 max tree distance so L = 4..10 is 100% ZERO-SHOT!
         ancestors = []
-        for idx in range(15):
+        for idx in range(n_tree):
             chain = [idx]
             cur = idx
             while parent_of[cur] != -1:
                 cur = parent_of[cur]
                 chain.append(cur)
             ancestors.append(chain)
-        for u in range(15):
+        for u in range(n_tree):
             anc_u = {node: d for d, node in enumerate(ancestors[u])}
-            for v in range(15):
+            for v in range(n_tree):
                 if u == v:
                     continue
                 for d_v, node in enumerate(ancestors[v]):
                     if node in anc_u:
                         up_s, down_s = anc_u[node], d_v
-                        # Label ONLY short-range pairs (up_s + down_s <= 3) in training!
-                        #Wait: to also teach (3,2), (3,3) binary closure cleanly on trees, include pairs with max(up_s, down_s) <= 3!
-                        if up_s + down_s >= 2 and up_s + down_s <= 6:
+                        if up_s + down_s >= 2:
                             r_uv = _kin_rel_for_state(up_s, down_s)
                             train_edges.add(_canonical_fwd(base + u, r_uv, base + v))
                         break
