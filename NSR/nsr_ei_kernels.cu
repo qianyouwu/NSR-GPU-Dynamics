@@ -445,27 +445,43 @@ __global__ void ei_query_2hop_shunting_kernel(
             }
         } else {
             // Exact per-rule conductance accumulation in warp shared HT, then saturate + Noisy-OR flush!
+            // If any intermediate node x has deg2 >= 48 (hub) or shared HT fills, spill directly to global
+            // so we NEVER spin linearly on a full 128-slot shared-memory table!
             for (int32_t s = lane; s < kWarpHTCap; s += 32) {
                 w_keys[s] = -1;
                 w_vals[s] = 0.0f;
             }
             __syncwarp();
+            int32_t sm_overflow = 0;
 
             for (int32_t xi = xb; xi < xe; ++xi) {
                 const int32_t x = ent_rel_tgts[xi];
                 int32_t tb, te;
                 if (!ei_lookup_ent_rel_warp(lane, x, rj, ent_rel_indptr, ent_rel_ids, ent_rel_tgt_indptr, tb, te))
                     continue;
-                const float pw = f1 * ei_divisive_factor(te - tb, deg_gamma, deg_rho2);
-                for (int32_t ti = tb + lane; ti < te; ti += 32) {
-                    const int32_t t = ent_rel_tgts[ti];
-                    if (t != h) {
-                        if (!ei_ht_add_smem(w_keys, w_vals, t, pw)) {
-                            // Overflow fallback for extreme hub rules: emit directly with per-path weight
-                            const float delta = ei_noisy_or_delta(conf * pw, beta_shunt);
-                            ei_ht_add_global(c_keys, c_vals, cap_mask, t, delta);
+                const int32_t deg2 = te - tb;
+                const float pw = f1 * ei_divisive_factor(deg2, deg_gamma, deg_rho2);
+                if (sm_overflow || deg2 >= 48) {
+                    const float delta = ei_noisy_or_delta(conf * pw, beta_shunt);
+                    if (delta > 0.0f) {
+                        for (int32_t ti = tb + lane; ti < te; ti += 32) {
+                            const int32_t t = ent_rel_tgts[ti];
+                            if (t != h) ei_ht_add_global(c_keys, c_vals, cap_mask, t, delta);
                         }
                     }
+                } else {
+                    int32_t my_ov = 0;
+                    for (int32_t ti = tb + lane; ti < te; ti += 32) {
+                        const int32_t t = ent_rel_tgts[ti];
+                        if (t != h) {
+                            if (!ei_ht_add_smem(w_keys, w_vals, t, pw)) {
+                                my_ov = 1;
+                                const float delta = ei_noisy_or_delta(conf * pw, beta_shunt);
+                                ei_ht_add_global(c_keys, c_vals, cap_mask, t, delta);
+                            }
+                        }
+                    }
+                    if (__any_sync(0xFFFFFFFFu, my_ov)) sm_overflow = 1;
                 }
             }
             __syncwarp();
