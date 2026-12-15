@@ -56,7 +56,7 @@ __device__ __forceinline__ void ei_ht_add_global(
 ) {
     if (delta <= 0.0f) return;
     uint32_t slot = ei_hash_u32((uint32_t)key) & cap_mask;
-    const uint32_t max_probes = cap_mask + 1u;
+    const uint32_t max_probes = (cap_mask + 1u < 64u) ? (cap_mask + 1u) : 64u;
     for (uint32_t p = 0; p < max_probes; ++p) {
         int32_t prev = keys[slot];
         if (prev == key) {
@@ -83,7 +83,7 @@ __device__ __forceinline__ void ei_ht_max_global(
 ) {
     if (val <= 0.0f) return;
     uint32_t slot = ei_hash_u32((uint32_t)key) & cap_mask;
-    const uint32_t max_probes = cap_mask + 1u;
+    const uint32_t max_probes = (cap_mask + 1u < 64u) ? (cap_mask + 1u) : 64u;
     for (uint32_t p = 0; p < max_probes; ++p) {
         int32_t prev = keys[slot];
         if (prev == key) {
