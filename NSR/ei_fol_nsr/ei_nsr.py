@@ -213,10 +213,20 @@ class EINSRModel:
             if use_walks_for_3hop:
                 self.base.register_hop_miner(3, self.base._learn_lhop_walks_from_erz_gpu)
             self.base.learn_multihop_C_layer(max_hop=eff_max_hop)
+        # Mirror exact mathematical dual rules for inverse consequents rk in [M..2M-1]:
+        # (r_1 o ... o r_L => r_k)  <=>  (r_L^-1 o ... o r_1^-1 => r_k^-1)
+        # Required because base return_hop only populates forward r_k < M, while
+        # FOL queries and LOO bidirectional audits query both forward and inverse relations!
+        self._mirror_inverse_c_rules()
         torch.cuda.synchronize(dev)
         t4 = time.perf_counter()
 
-        # Pre-warm WTA-verified CSRs on GPU
+        # Pre-warm WTA-verified CSRs on GPU (including newly mirrored inverse rules!)
+        self.base._wta_csr_frac = None
+        self.base._d_wta_rk_indptr = None
+        self.base._wta_verified_rules_cache.clear()
+        self.base._d_wta_multihop_csr.clear()
+        self.base._wta_multihop_cache.clear()
         self.base._ensure_wta_verified_csr_gpu(1.0)
         for L in range(3, eff_max_hop + 1):
             if L in self.base._multihop_rules_by_rk:
@@ -251,6 +261,53 @@ class EINSRModel:
                 f"conj_rules={self.n_conj_rules:,} excl_pairs={self.n_excl_pairs:,}"
             )
         return self
+
+    def _mirror_inverse_c_rules(self) -> None:
+        """Populate exact dual inverse compositional rules for rk in [M..2M-1].
+
+        By bidirectional triple encoding (Paper Eq. 3), every closed loop for
+        (r_1 o ... o r_L => r_k) is bijectively a closed loop for the dual rule
+        (r_L^-1 o ... o r_1^-1 => r_k^-1) with identical hits, support, and confidence.
+        """
+        M = self.M
+
+        def _inv_arr(a: np.ndarray) -> np.ndarray:
+            return np.where(a < M, a + M, a - M).astype(np.int32, copy=False)
+
+        # 2-hop rules: (ri, rj => rk)  <=>  (rj^-1, ri^-1 => rk + M)
+        for rk in range(M):
+            rk_inv = rk + M
+            pack = self.base._rules_by_rk.get(rk)
+            if pack is None or len(pack[0]) == 0:
+                continue
+            existing_inv = self.base._rules_by_rk.get(rk_inv)
+            if existing_inv is not None and len(existing_inv[0]) > 0:
+                continue
+            ri_np, rj_np, cf_np = pack
+            self.base._rules_by_rk[rk_inv] = (
+                np.ascontiguousarray(_inv_arr(rj_np), dtype=np.int32),
+                np.ascontiguousarray(_inv_arr(ri_np), dtype=np.int32),
+                np.ascontiguousarray(cf_np, dtype=np.float32),
+            )
+
+        # L-hop rules (L >= 3): (r_0..r_{L-1} => rk)  <=>  (r_{L-1}^-1..r_0^-1 => rk + M)
+        for L, by_rk in self.base._multihop_rules_by_rk.items():
+            for rk in range(M):
+                rk_inv = rk + M
+                pack = by_rk.get(rk)
+                if pack is None or len(pack[0]) == 0:
+                    continue
+                existing_inv = by_rk.get(rk_inv)
+                if existing_inv is not None and len(existing_inv[0]) > 0:
+                    continue
+                bodies, confs, hits, sups = pack
+                dual_bodies = np.ascontiguousarray(_inv_arr(bodies[:, ::-1]), dtype=np.int32)
+                by_rk[rk_inv] = (
+                    dual_bodies,
+                    np.ascontiguousarray(confs, dtype=np.float32),
+                    np.ascontiguousarray(hits, dtype=np.int64),
+                    np.ascontiguousarray(sups, dtype=np.int64),
+                )
 
     def _build_wrr_pos_csr_gpu(self) -> None:
         """Pack positive W_RR (above T_thresh, off-diagonal) into GPU CSR indexed by query rk."""
