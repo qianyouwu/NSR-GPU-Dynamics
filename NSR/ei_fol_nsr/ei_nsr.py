@@ -607,14 +607,47 @@ class EINSRModel:
         ratio = O_pk / torch.clamp(mu_pk, min=1e-9)
 
         tau_e = float(cfg.excl_min_expected)
-        w_neg = torch.clamp(1.0 - ratio, min=0.0) * (1.0 - torch.exp(-mu_pk / max(1e-6, tau_e)))
-        valid = (mu_pk >= tau_e) & (ratio <= float(cfg.excl_max_ratio)) & (w_neg >= float(cfg.excl_min_weight))
-        valid.fill_diagonal_(False)
-        # Also never inhibit a relation that has positive excitatory W_RR+!
-        w_pos_mask = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev)
-        valid &= ~w_pos_mask
+        # Rule 1: Exact eligible-pair negative correlation (anti-Hebbian depression)
+        w_stat = torch.clamp(1.0 - ratio, min=0.0) * (1.0 - torch.exp(-mu_pk / max(1e-6, tau_e)))
+        valid_stat = (mu_pk >= tau_e) & (ratio <= float(cfg.excl_max_ratio)) & (w_stat >= float(cfg.excl_min_weight))
+        w_neg = torch.where(valid_stat, w_stat, torch.zeros_like(w_stat))
 
-        w_neg = torch.where(valid, w_neg, torch.zeros_like(w_neg))
+        # Rule 2: Strict structural antisymmetry (r vs r^-1 on same-type hierarchies, e.g. hypernym, parent_of)
+        sc_f = single_cnt.to(torch.float32)
+        if self._d_mu_head is not None and self._d_mu_tail is not None:
+            ht_sim = (self._d_mu_head * self._d_mu_tail).sum(dim=1).clamp(min=0.0)
+        else:
+            ht_sim = torch.ones(K, dtype=torch.float32, device=dev)
+        for r in range(M):
+            r_inv = r + M
+            cnt_r = float(sc_f[r].item())
+            o_sym = float(O_pk[r, r_inv].item())
+            if cnt_r >= max(5.0, tau_e * 2.0) and (o_sym / cnt_r) <= 0.01 and float(ht_sim[r].item()) >= 0.25:
+                w_asym = float((1.0 - o_sym / cnt_r) * (1.0 - math.exp(-cnt_r / max(1.0, tau_e * 2.0))))
+                if w_asym > float(w_neg[r, r_inv].item()):
+                    w_neg[r, r_inv] = w_asym
+                if w_asym > float(w_neg[r_inv, r].item()):
+                    w_neg[r_inv, r] = w_asym
+
+        # Rule 3: Shared-super-relation partition exclusion (e.g. male_parent & female_parent both imply parent,
+        # yet never co-occur on the same (h, t) pair!)
+        # cond_sup[p, s] = P(s | p) = O_pk[p, s] / single_cnt[p]
+        cond_sup = O_pk / torch.clamp(sc_f[:, None], min=1.0)
+        cond_sup.fill_diagonal_(0.0)
+        is_sub = cond_sup >= 0.50  # [K, K]: p => s
+        shared_super = (is_sub.to(torch.float32) @ is_sub.to(torch.float32).t()) > 0.0  # [K, K]
+        min_cnt_pk = torch.minimum(sc_f[:, None], sc_f[None, :])
+        part_ratio = O_pk / torch.clamp(min_cnt_pk, min=1.0)
+        valid_part = shared_super & (min_cnt_pk >= max(3.0, tau_e)) & (part_ratio <= 0.02)
+        valid_part.fill_diagonal_(False)
+        w_part = torch.clamp(1.0 - part_ratio, min=0.0) * (1.0 - torch.exp(-min_cnt_pk / max(1.0, tau_e)))
+        w_neg = torch.where(valid_part, torch.maximum(w_neg, w_part), w_neg)
+
+        w_neg.fill_diagonal_(0.0)
+        # Never inhibit a relation that has positive excitatory W_RR+!
+        w_pos_mask = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev)
+        w_neg = torch.where(w_pos_mask, torch.zeros_like(w_neg), w_neg)
+        w_neg = torch.where(w_neg >= float(cfg.excl_min_weight), w_neg, torch.zeros_like(w_neg))
         self.W_RR_neg = w_neg.cpu().numpy().astype(np.float32)
 
         # Pack columns rk into CSR: for query rk, list mutually exclusive rp with W_RR_neg[rp, rk] > 0
