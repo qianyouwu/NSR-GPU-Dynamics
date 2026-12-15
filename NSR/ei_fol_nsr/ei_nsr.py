@@ -212,7 +212,7 @@ class EINSRModel:
         if eff_max_hop >= 3:
             if use_walks_for_3hop:
                 self.base.register_hop_miner(3, self.base._learn_lhop_walks_from_erz_gpu)
-            self.base.learn_multihop_C_layer(max_hop=eff_max_hop, verbose=verbose)
+            self.base.learn_multihop_C_layer(max_hop=eff_max_hop)
         torch.cuda.synchronize(dev)
         t4 = time.perf_counter()
 
