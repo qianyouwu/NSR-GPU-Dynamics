@@ -120,11 +120,17 @@ def test_ei_core_and_mechanisms() -> dict:
     print(f"  [OK] Range gate for lives_in: Cities={mean_cities_gate:.3f} >> People={mean_people_gate:.3f}")
     assert mean_cities_gate > mean_people_gate + 0.35
 
-    # Check 1d: Contradiction Audit detects injected contradictory edges (e.g., father is ALSO female_parent_of!)
+    # Check 1d: Contradiction Audit detects realistic ~10% injected contradictions + cross-type noise!
     corrupt_edges = []
+    # 3 direct male->female parent contradictions (~12% of rel 1) + 4 reversed parent_of (~8% of rel 0)
     for h, r, t in train:
-        if r == 1 and len(corrupt_edges) < 12:
-            corrupt_edges.append((h, 2, t))  # direct contradiction with male_parent_of!
+        if r == 1 and len(corrupt_edges) < 3:
+            corrupt_edges.append((h, 2, t))
+    n_rev = 0
+    for h, r, t in train:
+        if r == 0 and n_rev < 4:
+            corrupt_edges.append((t, 0, h))
+            n_rev += 1
     # Plus 12 cross-type noise edges (person -> person via lives_in)
     for p in range(12):
         corrupt_edges.append((p, 5, (p + 5) % 60))

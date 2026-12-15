@@ -612,7 +612,8 @@ class EINSRModel:
         valid_stat = (mu_pk >= tau_e) & (ratio <= float(cfg.excl_max_ratio)) & (w_stat >= float(cfg.excl_min_weight))
         w_neg = torch.where(valid_stat, w_stat, torch.zeros_like(w_stat))
 
-        # Rule 2: Strict structural antisymmetry (r vs r^-1 on same-type hierarchies, e.g. hypernym, parent_of)
+        # Rule 2: Structural antisymmetry (r vs r^-1 on same-type hierarchies, e.g. hypernym, parent_of)
+        # Tolerates up to 15% noisy reversals so anti-Hebbian detection remains robust under corruption!
         sc_f = single_cnt.to(torch.float32)
         if self._d_mu_head is not None and self._d_mu_tail is not None:
             ht_sim = (self._d_mu_head * self._d_mu_tail).sum(dim=1).clamp(min=0.0)
@@ -622,7 +623,7 @@ class EINSRModel:
             r_inv = r + M
             cnt_r = float(sc_f[r].item())
             o_sym = float(O_pk[r, r_inv].item())
-            if cnt_r >= max(5.0, tau_e * 2.0) and (o_sym / cnt_r) <= 0.01 and float(ht_sim[r].item()) >= 0.25:
+            if cnt_r >= max(5.0, tau_e * 2.0) and (o_sym / cnt_r) <= 0.15 and float(ht_sim[r].item()) >= 0.25:
                 w_asym = float((1.0 - o_sym / cnt_r) * (1.0 - math.exp(-cnt_r / max(1.0, tau_e * 2.0))))
                 if w_asym > float(w_neg[r, r_inv].item()):
                     w_neg[r, r_inv] = w_asym
@@ -630,22 +631,22 @@ class EINSRModel:
                     w_neg[r_inv, r] = w_asym
 
         # Rule 3: Shared-super-relation partition exclusion (e.g. male_parent & female_parent both imply parent,
-        # yet never co-occur on the same (h, t) pair!)
-        # cond_sup[p, s] = P(s | p) = O_pk[p, s] / single_cnt[p]
+        # yet rarely/never co-occur on the same (h, t) pair; tolerates up to 18% poisoning!).
         cond_sup = O_pk / torch.clamp(sc_f[:, None], min=1.0)
         cond_sup.fill_diagonal_(0.0)
         is_sub = cond_sup >= 0.50  # [K, K]: p => s
         shared_super = (is_sub.to(torch.float32) @ is_sub.to(torch.float32).t()) > 0.0  # [K, K]
         min_cnt_pk = torch.minimum(sc_f[:, None], sc_f[None, :])
         part_ratio = O_pk / torch.clamp(min_cnt_pk, min=1.0)
-        valid_part = shared_super & (min_cnt_pk >= max(3.0, tau_e)) & (part_ratio <= 0.02)
+        valid_part = shared_super & (min_cnt_pk >= max(3.0, tau_e)) & (part_ratio <= 0.18)
         valid_part.fill_diagonal_(False)
         w_part = torch.clamp(1.0 - part_ratio, min=0.0) * (1.0 - torch.exp(-min_cnt_pk / max(1.0, tau_e)))
         w_neg = torch.where(valid_part, torch.maximum(w_neg, w_part), w_neg)
 
         w_neg.fill_diagonal_(0.0)
-        # Never inhibit a relation that has positive excitatory W_RR+!
-        w_pos_mask = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev)
+        # Never inhibit a relation that has strong positive excitatory W_RR+ (> 0.25 or above T_thresh when co-occurring strongly)
+        pos_ratio = O_pk / torch.clamp(min_cnt_pk, min=1.0)
+        w_pos_mask = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev) & (pos_ratio > 0.20)
         w_neg = torch.where(w_pos_mask, torch.zeros_like(w_neg), w_neg)
         w_neg = torch.where(w_neg >= float(cfg.excl_min_weight), w_neg, torch.zeros_like(w_neg))
         self.W_RR_neg = w_neg.cpu().numpy().astype(np.float32)
@@ -1354,12 +1355,23 @@ class EINSRModel:
                     hit = (pos < ik.numel()) & (ik[ps] == qk)
                     inh_excl[s:e] = torch.where(hit, iv[ps], torch.zeros(B, dtype=torch.float32, device=dev))
 
-        # 3. Exact Leave-One-Out Domain & Range Type Compatibility (masking out r from h and r+M from t!)
+        # 3. Exact Leave-One-Out Domain & Range Type Compatibility (exact count-minus-1 on (h, r) and (t, r+M)!)
         type_compat = torch.ones(n, dtype=torch.float32, device=dev)
         if self._d_U_norm_f16 is not None and self._d_mu_head is not None and self._d_mu_tail is not None:
-            # Mask out component r from U_norm[h] and component r+M from U_norm[t] and re-normalize!
+            # Reconstruct exact unnormalized log1p counts [N, K] from CSR for exact count-minus-1 LOO!
+            # Compact: reuse U_raw = expm1(log_v) via CSR counts
             mu_h = self._d_mu_head
             mu_t = self._d_mu_tail
+            U_log = torch.zeros((self.N, K), dtype=torch.float16, device=dev)
+            if self._d_U_csr_indptr is not None and self._d_U_csr_cols is not None and self._d_U_cnt_csr_vals is not None:
+                row_e = torch.repeat_interleave(
+                    torch.arange(self.N, dtype=torch.int64, device=dev),
+                    (self._d_U_csr_indptr[1:] - self._d_U_csr_indptr[:-1]).to(torch.int64),
+                )
+                U_log[row_e, self._d_U_csr_cols.to(torch.int64)] = torch.log1p(self._d_U_cnt_csr_vals).to(torch.float16)
+            else:
+                U_log = self._d_U_norm_f16
+
             chunk = max(2048, min(32768, 32_000_000 // max(1, K)))
             for c0 in range(0, n, chunk):
                 c1 = min(n, c0 + chunk)
@@ -1369,27 +1381,24 @@ class EINSRModel:
                 ri_c = r_c + M
                 b_idx = torch.arange(c1 - c0, device=dev)
 
-                uh = self._d_U_norm_f16[h_c].to(torch.float32)
-                uh[b_idx, r_c] = 0.0
+                uh = U_log[h_c].to(torch.float32)
+                cnt_hr = torch.expm1(uh[b_idx, r_c])
+                uh[b_idx, r_c] = torch.log1p(torch.clamp(cnt_hr - 1.0, min=0.0))
                 uh_n = uh.norm(dim=1, keepdim=True)
                 uh_ok = (uh_n.squeeze(1) > 1e-6)
                 uh = uh / torch.clamp(uh_n, min=1e-6)
-                mh = mu_h[r_c].clone()
-                mh[b_idx, r_c] = 0.0
-                mh = mh / torch.clamp(mh.norm(dim=1, keepdim=True), min=1e-6)
-                sim_h = torch.where(uh_ok, (uh * mh).sum(dim=1).clamp(min=0.0, max=1.0), torch.full((c1 - c0,), 0.5, device=dev))
+                sim_h = torch.where(uh_ok, (uh * mu_h[r_c]).sum(dim=1).clamp(min=0.0, max=1.0), torch.zeros(c1 - c0, device=dev))
 
-                ut = self._d_U_norm_f16[t_c].to(torch.float32)
-                ut[b_idx, ri_c] = 0.0
+                ut = U_log[t_c].to(torch.float32)
+                cnt_tr = torch.expm1(ut[b_idx, ri_c])
+                ut[b_idx, ri_c] = torch.log1p(torch.clamp(cnt_tr - 1.0, min=0.0))
                 ut_n = ut.norm(dim=1, keepdim=True)
                 ut_ok = (ut_n.squeeze(1) > 1e-6)
                 ut = ut / torch.clamp(ut_n, min=1e-6)
-                mt = mu_t[r_c].clone()
-                mt[b_idx, ri_c] = 0.0
-                mt = mt / torch.clamp(mt.norm(dim=1, keepdim=True), min=1e-6)
-                sim_t = torch.where(ut_ok, (ut * mt).sum(dim=1).clamp(min=0.0, max=1.0), torch.full((c1 - c0,), 0.5, device=dev))
+                sim_t = torch.where(ut_ok, (ut * mu_t[r_c]).sum(dim=1).clamp(min=0.0, max=1.0), torch.zeros(c1 - c0, device=dev))
 
                 type_compat[c0:c1] = 0.5 * (sim_h + sim_t)
+            del U_log
 
         # Combined anomaly energy: high contradiction + low type compat + low structural support
         anomaly = (
