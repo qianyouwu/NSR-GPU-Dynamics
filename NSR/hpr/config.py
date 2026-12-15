@@ -44,8 +44,8 @@ class HPRConfig:
     ripple_hop_decay: float = 0.80    # Geometric confidence attenuation per recursive step
 
     # --- Subsystem 4: Cortical Predictive-Coding Local Consolidation (Zero Backprop!) ---
-    pc_epochs: int = 4                # Local 3-factor error consolidation passes
-    pc_lr: float = 0.15               # Local Hebbian error-modulated learning rate
+    pc_epochs: int = 24               # Local 3-factor error consolidation passes (<0.03s on cached LOO features!)
+    pc_lr: float = 0.45               # Local Hebbian error-modulated learning rate
     pc_homeo_reg: float = 0.05        # Homeostatic shrinkage toward biological prior weights
     pc_max_train_samples: int = 20000 # Subsample for fast <0.5s consolidation on huge graphs
     pc_n_hard_neg: int = 16           # Active hard-negative competitors per triple

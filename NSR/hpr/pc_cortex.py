@@ -124,6 +124,34 @@ class PredictiveCodingCortex:
             b_idx = torch.arange(B, device=dev)
             c_grid[b_idx, t64] = loo_score
 
+        # Exact Scale-0 Leave-One-Out adjustment for c_role on (h_b, r_b, t_loo_b) so low-degree
+        # entities don't get in-sample self-edge leakage during PC consolidation or contradiction auditing!
+        if (
+            t_loo_batch is not None
+            and self.ca1_ec.Psi_role is not None
+            and self.ca1_ec.mu_tail_role is not None
+            and self.ca1_ec.role_spec is not None
+        ):
+            r64 = r_batch.to(torch.int64)
+            t64 = t_loo_batch.to(torch.int64)
+            M = self.ca3.M
+            r_inv = torch.where(r64 < M, r64 + M, r64 - M)
+            # Count deg(t_b, r_inv_b) via live CA3 (B <= 128 -> < 0.05 ms)
+            t_cpu = t64.cpu().tolist()
+            ri_cpu = r_inv.cpu().tolist()
+            cnts = torch.tensor(
+                [max(1, len(self.ca3.neighbors(t_i, ri_i))) for t_i, ri_i in zip(t_cpu, ri_cpu)],
+                dtype=torch.float32,
+                device=dev,
+            )
+            # Exact fractional drop in Scale-0 log(1 + deg) when removing 1 edge
+            drop_frac = (torch.log1p(cnts) - torch.log(cnts)) / torch.clamp(torch.log1p(cnts), min=1e-6)
+            psi_val = self.ca1_ec.Psi_role[t64, r_inv].to(torch.float32)
+            mu_val = self.ca1_ec.mu_tail_role[r64, r_inv].to(torch.float32)
+            self_contrib = self.ca1_ec.role_spec[r64] * psi_val * mu_val * drop_frac
+            b_idx = torch.arange(B, device=dev)
+            c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_contrib, min=0.0)
+
         chans = [c_wrr, c_rip2, c_rip3, c_grid, c_sr, c_role, c_inh]
         if ablation_mask is not None:
             for i, m in enumerate(ablation_mask):
@@ -254,7 +282,7 @@ class PredictiveCodingCortex:
         # Local 3-factor prediction-error plasticity passes (strictly pre x post x error; ZERO backprop!)
         rel_counts = torch.bincount(R_all, minlength=self.K).clamp(min=1).to(torch.float32)
         for ep in range(int(cfg.pc_epochs)):
-            lr = lr_base / (1.0 + 0.35 * ep)
+            lr = lr_base / (1.0 + 0.08 * ep)
             W_r = self.W_pc[R_all]  # [n_s, 7]
             v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)  # [n_s, 1]
             v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)   # [n_s, k_neg]
