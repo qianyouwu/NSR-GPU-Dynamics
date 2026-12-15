@@ -520,11 +520,13 @@ class EINSRModel:
     # 2b. Anti-Hebbian Mutual-Exclusion Interneurons W_RR^-
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def learn_inhibitory_wrr(self) -> "EINSRModel":
+    def learn_inhibitory_wrr(self, *, max_ratio: Optional[float] = None) -> "EINSRModel":
         """Learn anti-Hebbian mutual exclusion W_RR^-(rp, rk) on type-eligible (h, t) pairs."""
         dev = self.device
         N, M, K = self.N, self.M, self.K
         cfg = self.ei_cfg
+        eff_max_ratio = float(cfg.excl_max_ratio if max_ratio is None else max_ratio)
+        strict_mode = (eff_max_ratio <= 0.05)
         if len(self._triples_np) == 0:
             self._set_empty_wrr_neg_gpu()
             return self
@@ -609,44 +611,45 @@ class EINSRModel:
         tau_e = float(cfg.excl_min_expected)
         # Rule 1: Exact eligible-pair negative correlation (anti-Hebbian depression)
         w_stat = torch.clamp(1.0 - ratio, min=0.0) * (1.0 - torch.exp(-mu_pk / max(1e-6, tau_e)))
-        valid_stat = (mu_pk >= tau_e) & (ratio <= float(cfg.excl_max_ratio)) & (w_stat >= float(cfg.excl_min_weight))
+        valid_stat = (mu_pk >= tau_e) & (ratio <= eff_max_ratio) & (w_stat >= float(cfg.excl_min_weight))
         w_neg = torch.where(valid_stat, w_stat, torch.zeros_like(w_stat))
 
         # Rule 2: Structural antisymmetry (r vs r^-1 on same-type hierarchies, e.g. hypernym, parent_of)
-        # Tolerates up to 15% noisy reversals so anti-Hebbian detection remains robust under corruption!
         sc_f = single_cnt.to(torch.float32)
         if self._d_mu_head is not None and self._d_mu_tail is not None:
             ht_sim = (self._d_mu_head * self._d_mu_tail).sum(dim=1).clamp(min=0.0)
         else:
             ht_sim = torch.ones(K, dtype=torch.float32, device=dev)
+        asym_tol = 0.01 if strict_mode else min(0.15, eff_max_ratio)
         for r in range(M):
             r_inv = r + M
             cnt_r = float(sc_f[r].item())
             o_sym = float(O_pk[r, r_inv].item())
-            if cnt_r >= max(5.0, tau_e * 2.0) and (o_sym / cnt_r) <= 0.15 and float(ht_sim[r].item()) >= 0.25:
+            if cnt_r >= max(5.0, tau_e * 2.0) and (o_sym / cnt_r) <= asym_tol and float(ht_sim[r].item()) >= 0.25:
                 w_asym = float((1.0 - o_sym / cnt_r) * (1.0 - math.exp(-cnt_r / max(1.0, tau_e * 2.0))))
                 if w_asym > float(w_neg[r, r_inv].item()):
                     w_neg[r, r_inv] = w_asym
                 if w_asym > float(w_neg[r_inv, r].item()):
                     w_neg[r_inv, r] = w_asym
 
-        # Rule 3: Shared-super-relation partition exclusion (e.g. male_parent & female_parent both imply parent,
-        # yet rarely/never co-occur on the same (h, t) pair; tolerates up to 18% poisoning!).
+        # Rule 3: Shared-super-relation partition exclusion (e.g. male_parent & female_parent both imply parent)
         cond_sup = O_pk / torch.clamp(sc_f[:, None], min=1.0)
         cond_sup.fill_diagonal_(0.0)
         is_sub = cond_sup >= 0.50  # [K, K]: p => s
         shared_super = (is_sub.to(torch.float32) @ is_sub.to(torch.float32).t()) > 0.0  # [K, K]
         min_cnt_pk = torch.minimum(sc_f[:, None], sc_f[None, :])
         part_ratio = O_pk / torch.clamp(min_cnt_pk, min=1.0)
-        valid_part = shared_super & (min_cnt_pk >= max(3.0, tau_e)) & (part_ratio <= 0.18)
+        part_tol = 0.02 if strict_mode else eff_max_ratio
+        valid_part = shared_super & (min_cnt_pk >= max(3.0, tau_e)) & (part_ratio <= part_tol)
         valid_part.fill_diagonal_(False)
         w_part = torch.clamp(1.0 - part_ratio, min=0.0) * (1.0 - torch.exp(-min_cnt_pk / max(1.0, tau_e)))
         w_neg = torch.where(valid_part, torch.maximum(w_neg, w_part), w_neg)
 
         w_neg.fill_diagonal_(0.0)
-        # Never inhibit a relation that has strong positive excitatory W_RR+ (> 0.25 or above T_thresh when co-occurring strongly)
+        # Never inhibit a positively correlated excitatory W_RR+ pair!
         pos_ratio = O_pk / torch.clamp(min_cnt_pk, min=1.0)
-        w_pos_mask = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev) & (pos_ratio > 0.20)
+        w_pos_raw = torch.from_numpy((self.base.W_RR > max(1e-6, float(self.nsr_cfg.T_thresh)))).to(dev)
+        w_pos_mask = w_pos_raw if strict_mode else (w_pos_raw & (pos_ratio > max(0.20, eff_max_ratio)))
         w_neg = torch.where(w_pos_mask, torch.zeros_like(w_neg), w_neg)
         w_neg = torch.where(w_neg >= float(cfg.excl_min_weight), w_neg, torch.zeros_like(w_neg))
         self.W_RR_neg = w_neg.cpu().numpy().astype(np.float32)
@@ -1317,43 +1320,50 @@ class EINSRModel:
                 out_buf[s:e] = torch.where(hit, vals[pos_safe].to(torch.float32), torch.zeros(B, dtype=torch.float32, device=dev))
         supp_loo = 0.5 * (supp_fwd + supp_rev)
 
-        # 2. Anti-Hebbian contradiction energy I^-(e)
+        # 2. Anti-Hebbian contradiction energy I^-(e) using corruption-tolerant margin
         inh_excl = torch.zeros(n, dtype=torch.float32, device=dev)
-        if c.enable_anti_hebbian and self.n_excl_pairs > 0:
-            lib = _get_ei_lib()
-            er_ip = self.base._d_erz_ent_rel_indptr.data_ptr()
-            er_id = self.base._d_erz_ent_rel_ids.data_ptr()
-            er_tip = self.base._d_erz_ent_rel_tgt_indptr.data_ptr()
-            er_tg = self.base._d_erz_ent_rel_tgts.data_ptr()
-            cap = _next_pow2(int(c.ht_cap))
-            for s in range(0, n, batch_size):
-                e = min(n, s + batch_size)
-                B = e - s
-                cap, _, _, b_keys, b_vals, out_b, out_e, out_v, out_cnt = self._get_arenas(B, cap)
-                rc = lib.launch_ei_query_1hop_shunting(
-                    B, cap,
-                    d_h[s:e].data_ptr(), d_r[s:e].data_ptr(),
-                    0, 0.0, 0.0, 0.0, 0.0,
-                    0, 0, 0,
-                    self._d_wrr_neg_indptr.data_ptr(),
-                    self._d_wrr_neg_rp.data_ptr(),
-                    self._d_wrr_neg_val.data_ptr(),
-                    er_ip, er_id, er_tip, er_tg,
-                    0, 0, b_keys.data_ptr(), b_vals.data_ptr(),
-                )
-                if rc != 0:
-                    b_keys.fill_(-1); b_vals.zero_()
-                    raise RuntimeError(f"audit inh kernel failed: {rc}")
-                ib, ie, iv = self._compact_arena(B, cap, b_keys, b_vals, out_b, out_e, out_v, out_cnt)
-                if ib.numel() > 0:
-                    ik = (ib.to(torch.int64) << 32) | ie.to(torch.int64)
-                    ord_i = torch.argsort(ik)
-                    ik, iv = ik[ord_i], iv[ord_i]
-                    qk = (torch.arange(B, dtype=torch.int64, device=dev) << 32) | d_t[s:e].to(torch.int64)
-                    pos = torch.searchsorted(ik, qk)
-                    ps = torch.clamp(pos, max=ik.numel() - 1)
-                    hit = (pos < ik.numel()) & (ik[ps] == qk)
-                    inh_excl[s:e] = torch.where(hit, iv[ps], torch.zeros(B, dtype=torch.float32, device=dev))
+        if c.enable_anti_hebbian:
+            # Temporarily compute corruption-tolerant W_RR^- for auditing, then restore strict inference W_RR^-
+            saved_neg = (self.W_RR_neg.copy(), self._d_wrr_neg_indptr, self._d_wrr_neg_rp, self._d_wrr_neg_val, self.n_excl_pairs)
+            self.learn_inhibitory_wrr(max_ratio=float(c.excl_audit_max_ratio))
+            try:
+                if self.n_excl_pairs > 0:
+                    lib = _get_ei_lib()
+                    er_ip = self.base._d_erz_ent_rel_indptr.data_ptr()
+                    er_id = self.base._d_erz_ent_rel_ids.data_ptr()
+                    er_tip = self.base._d_erz_ent_rel_tgt_indptr.data_ptr()
+                    er_tg = self.base._d_erz_ent_rel_tgts.data_ptr()
+                    cap = _next_pow2(int(c.ht_cap))
+                    for s in range(0, n, batch_size):
+                        e = min(n, s + batch_size)
+                        B = e - s
+                        cap, _, _, b_keys, b_vals, out_b, out_e, out_v, out_cnt = self._get_arenas(B, cap)
+                        rc = lib.launch_ei_query_1hop_shunting(
+                            B, cap,
+                            d_h[s:e].data_ptr(), d_r[s:e].data_ptr(),
+                            0, 0.0, 0.0, 0.0, 0.0,
+                            0, 0, 0,
+                            self._d_wrr_neg_indptr.data_ptr(),
+                            self._d_wrr_neg_rp.data_ptr(),
+                            self._d_wrr_neg_val.data_ptr(),
+                            er_ip, er_id, er_tip, er_tg,
+                            0, 0, b_keys.data_ptr(), b_vals.data_ptr(),
+                        )
+                        if rc != 0:
+                            b_keys.fill_(-1); b_vals.zero_()
+                            raise RuntimeError(f"audit inh kernel failed: {rc}")
+                        ib, ie, iv = self._compact_arena(B, cap, b_keys, b_vals, out_b, out_e, out_v, out_cnt)
+                        if ib.numel() > 0:
+                            ik = (ib.to(torch.int64) << 32) | ie.to(torch.int64)
+                            ord_i = torch.argsort(ik)
+                            ik, iv = ik[ord_i], iv[ord_i]
+                            qk = (torch.arange(B, dtype=torch.int64, device=dev) << 32) | d_t[s:e].to(torch.int64)
+                            pos = torch.searchsorted(ik, qk)
+                            ps = torch.clamp(pos, max=ik.numel() - 1)
+                            hit = (pos < ik.numel()) & (ik[ps] == qk)
+                            inh_excl[s:e] = torch.where(hit, iv[ps], torch.zeros(B, dtype=torch.float32, device=dev))
+            finally:
+                self.W_RR_neg, self._d_wrr_neg_indptr, self._d_wrr_neg_rp, self._d_wrr_neg_val, self.n_excl_pairs = saved_neg
 
         # 3. Exact Leave-One-Out Domain & Range Type Compatibility (exact count-minus-1 on (h, r) and (t, r+M)!)
         type_compat = torch.ones(n, dtype=torch.float32, device=dev)

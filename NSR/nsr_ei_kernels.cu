@@ -387,8 +387,9 @@ __global__ void ei_query_2hop_shunting_kernel(
         const float conf = r2_conf[r_idx];
         const float f1 = ei_divisive_factor(deg1, deg_gamma, deg_rho1);
 
-        // Fast exact path when deg1 == 1 (all targets t are unique!) or per_rule_sat_mode == 0
-        if (deg1 == 1 || per_rule_sat_mode == 0) {
+        // Fast exact path when deg1 == 1 (all targets t are unique!), per_rule_sat_mode == 0,
+        // or high fanout deg1 > 16 (avoids 128-slot shared-memory table saturation on hub graphs like Hetionet).
+        if (deg1 == 1 || per_rule_sat_mode == 0 || deg1 > 16) {
             if (deg1 < 8) {
                 for (int32_t xi = xb; xi < xe; ++xi) {
                     const int32_t x = ent_rel_tgts[xi];
@@ -687,9 +688,11 @@ __global__ void ei_query_ca3_resonance_kernel(
     const int32_t warp_in_block = threadIdx.x >> 5;
     const int32_t lane = threadIdx.x & 31;
     const int32_t num_warps = blockDim.x >> 5;
+    const int32_t global_warp = (int32_t)blockIdx.y * num_warps + warp_in_block;
+    const int32_t total_warps = (int32_t)gridDim.y * num_warps;
 
-    // Distribute h's incident relations across warps
-    for (int32_t ri_pos = rel_lo + warp_in_block; ri_pos < rel_hi; ri_pos += num_warps) {
+    // Distribute h's incident relations across warps (multi-block split for high-degree hubs)
+    for (int32_t ri_pos = rel_lo + global_warp; ri_pos < rel_hi; ri_pos += total_warps) {
         const int32_t r = ent_rel_ids[ri_pos];
         const int32_t r_inv = (r < M) ? (r + M) : (r - M);
         const int32_t vb = ent_rel_tgt_indptr[ri_pos];
@@ -940,7 +943,8 @@ int launch_ei_query_ca3_resonance(
     void* out_vals
 ) {
     if (B <= 0) return 0;
-    ei_query_ca3_resonance_kernel<<<B, 128>>>(
+    dim3 grid(B, 2);
+    ei_query_ca3_resonance_kernel<<<grid, 256>>>(
         B, M, (uint32_t)ht_cap, max_v_fanout,
         (const int32_t*)q_h, (const int32_t*)q_r,
         (const float*)ent_deg_sqrt,

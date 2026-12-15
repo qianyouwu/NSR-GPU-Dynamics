@@ -203,11 +203,13 @@ def main() -> None:
                     p25, p32 = e2i["person25"], e2i["person32"]
                     ip, en, vl = model.query_batch_ei_tensors_gpu([h_c5], [r_c5], cfg=ablation_cfgs["ei_full_pure"])
                     sc_map = dict(zip(en.cpu().tolist(), vl.cpu().tolist()))
+                    known_c5 = set(all_true.get((h_c5, r_c5), ())) - {p25}
+                    filt_rank = 1 + sum(1 for k, v in sc_map.items() if k not in known_c5 and v > sc_map.get(p25, 0.0))
                     kinship_c5_case = {
                         "query": "(person80, term16, ?)",
                         "person25_score": float(sc_map.get(p25, 0.0)),
                         "person32_score": float(sc_map.get(p32, 0.0)),
-                        "person25_rank_among_all": 1 + sum(1 for k, v in sc_map.items() if v > sc_map.get(p25, 0.0)),
+                        "person25_filtered_rank": int(filt_rank),
                         "explanation_person25": model.explain_link(
                             h_c5, r_c5, p25, entity_names=data["entities"], relation_names=data["relations"]
                         ),
@@ -215,7 +217,7 @@ def main() -> None:
                     print(
                         f"  [Appendix C.5 Check] (person80, term16, ?): "
                         f"person25={kinship_c5_case['person25_score']:.4f} vs person32={kinship_c5_case['person32_score']:.4f} "
-                        f"(rank={kinship_c5_case['person25_rank_among_all']})"
+                        f"(filtered_rank={kinship_c5_case['person25_filtered_rank']})"
                     )
 
             per_seed.append(seed_rec)

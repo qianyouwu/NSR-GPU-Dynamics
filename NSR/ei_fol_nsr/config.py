@@ -30,19 +30,19 @@ class EIFOLConfig:
 
     # Compartmental Carandini-Heeger divisive normalization: phi / (sigma_L + max_t phi)
     use_compartment_norm: bool = True
-    sigma_1hop: float = 0.25
-    sigma_conj: float = 0.35
+    sigma_1hop: float = 0.05
+    sigma_conj: float = 0.15
     sigma_2hop: float = 0.50
     sigma_3hop: float = 0.50
     sigma_ca3: float = 0.15
 
-    # Somatic compartment gains
-    w_1hop: float = 1.00
-    w_conj: float = 0.45
-    w_2hop: float = 0.85
-    w_3hop: float = 0.55
+    # Somatic compartment gains (proximal 1-hop basal outranks distal multi-hop apical tuft)
+    w_1hop: float = 1.50
+    w_conj: float = 0.50
+    w_2hop: float = 0.80
+    w_3hop: float = 0.45
     w_ca3: float = 0.00  # Off by default (Pure Path + E/I mode); set >0 in CA3 ablation!
-    ca3_max_fanout: int = 256
+    ca3_max_fanout: int = 128
 
     # --- Pillar 2a: Parallel Conjunctive Dendritic Rules L_C^AND ---
     enable_conjunctive: bool = True
@@ -56,9 +56,10 @@ class EIFOLConfig:
     # --- Pillar 2b: Anti-Hebbian Mutual-Exclusion Interneurons W_RR^- ---
     enable_anti_hebbian: bool = True
     excl_min_expected: float = 5.0
-    excl_max_ratio: float = 0.10
+    excl_max_ratio: float = 0.01        # Strict zero/near-zero co-occurrence for clean inference
+    excl_audit_max_ratio: float = 0.18  # Corruption-tolerant margin during contradiction auditing
     excl_strength_lambda: float = 1.50
-    excl_min_weight: float = 0.20
+    excl_min_weight: float = 0.25
 
     # --- Pillar 2c: Top-Down Target-Range Inhibitory Interneurons L_I^range ---
     enable_range_gate: bool = True
