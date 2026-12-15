@@ -92,8 +92,8 @@ def build_kinship_benchmark(seed: int = 42):
     eid = 0
 
     # 1. Exhaustive 2-hop composition witnesses on clean 3-node triangles (x --r1--> y --r2--> z, x --r3--> z)!
-    #    Every pair of states (u1, d1) o (u2, d2) that is valid on a tree (d1 == 0 OR u2 == 0)
-    #    gets 18 distinct 3-node witness triangles so HPR AND NSR both see rich 2-hop training statistics!
+    #    Every pair of states (u1, d1) o (u2, d2) valid on a tree (d1 == 0 OR u2 == 0)
+    #    gets 40 distinct 3-node witness triangles -> strictly L <= 2 training!
     valid_states = list(STATE_TO_REL.keys())
     for (u1, d1) in valid_states:
         for (u2, d2) in valid_states:
@@ -106,18 +106,14 @@ def build_kinship_benchmark(seed: int = 42):
             r1 = STATE_TO_REL[(u1, d1)]
             r2 = STATE_TO_REL[(u2, d2)]
             r3 = STATE_TO_REL[(u3, d3)]
-            for _ in range(18):
+            for _ in range(40):
                 a, b, c = eid, eid + 1, eid + 2
                 eid += 3
                 train_edges.add(_canonical_fwd(a, r1, b))
                 train_edges.add(_canonical_fwd(b, r2, c))
                 train_edges.add(_canonical_fwd(a, r3, c))
-                # Also add distractor sibling/child branch on b so graph isn't trivial degree-1!
-                d_node = eid
-                eid += 1
-                train_edges.add((d_node, 0, b))
 
-    # 2. Build unseen test family trees for L = 2, 3, 4, 5, 6, 7, 8, 9, 10!
+    # 2. Build completely UNSEEN test family trees for L = 2, 3, 4, 5, 6, 7, 8, 9, 10!
     #    Each test family has ONLY base 1-hop `parent` edges (NO shortcut edges!) plus realistic side branches.
     test_by_len: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
     test_support_edges: List[Tuple[int, int, int]] = []
@@ -125,16 +121,13 @@ def build_kinship_benchmark(seed: int = 42):
 
     for L in range(2, 11):
         for _ in range(n_per_len):
-            # Pick random split (up, down) with up + down == L
             up = int(rng.integers(0, L + 1))
             down = L - up
-            # Construct path: h -> p_1 -> ... -> lca -> c_1 -> ... -> t
             nodes = list(range(eid, eid + L + 1))
             eid += L + 1
             for i in range(up):
-                test_support_edges.append((nodes[i], 0, nodes[i + 1]))  # nodes[i] --parent--> nodes[i+1]
+                test_support_edges.append((nodes[i], 0, nodes[i + 1]))
             for j in range(down):
-                # nodes[up + j + 1] --parent--> nodes[up + j]  (so nodes[up+j] --child--> nodes[up+j+1])
                 test_support_edges.append((nodes[up + j + 1], 0, nodes[up + j]))
             # Add 2 distractor side branches along the tree so tail prediction has genuine distractors!
             for _br in range(2):
@@ -149,8 +142,7 @@ def build_kinship_benchmark(seed: int = 42):
             r_true = _kin_rel_for_state(up, down)
             test_by_len[L].append((nodes[0], r_true, nodes[-1]))
 
-    all_train = sorted(train_edges | set(test_support_edges))
-    return eid, KIN_M, all_train, test_by_len
+    return eid, KIN_M, sorted(train_edges), sorted(set(test_support_edges)), test_by_len
 
 
 # ----------------------------------------------------------------------
@@ -244,8 +236,7 @@ def build_d6_benchmark(seed: int = 123):
             test_by_len[L].append((nodes[0], _d6_elem_to_rel(prod), nodes[-1]))
             cnt += 1
 
-    all_train = sorted(train_edges | set(test_support))
-    return eid, D6_M, all_train, test_by_len
+    return eid, D6_M, sorted(train_edges), sorted(set(test_support)), test_by_len
 
 
 def _eval_nsr_tail_by_len(N: int, M: int, train: List[Tuple[int, int, int]], test_by_len: Dict[int, List[Tuple[int, int, int]]], hops: int = 2) -> Dict[str, Any]:
@@ -257,9 +248,10 @@ def _eval_nsr_tail_by_len(N: int, M: int, train: List[Tuple[int, int, int]], tes
         C_min_support=2,
         C_rule_threshold=0.05,
         C_dense_memory_limit_bytes=1,
-        C_use_3hop=(hops >= 3),
-        C_3hop_min_support=2,
-        C_3hop_rule_threshold=0.05,
+        C_max_hop=int(hops),
+        C_multihop_min_hits=2,
+        C_multihop_min_support=2,
+        C_multihop_rule_threshold=0.05,
     )
     t0 = time.perf_counter()
     model = D.NSRDynamicERZC(N, M, cfg)
@@ -299,8 +291,8 @@ def _eval_nsr_tail_by_len(N: int, M: int, train: List[Tuple[int, int, int]], tes
 
 def run_suite_kinship() -> Dict[str, Any]:
     print("\n=== Suite 1A: CLUTRR-Style Kinship Semigroup (L = 2..10 Hops, 2-Hop Training Only) ===", flush=True)
-    N, M, train, test_by_len = build_kinship_benchmark(seed=42)
-    print(f"  Graph: N={N:,}, M={M} (K={2*M}), |train|={len(train):,}", flush=True)
+    N, M, train_only, test_support, test_by_len = build_kinship_benchmark(seed=42)
+    print(f"  Graph: N={N:,}, M={M} (K={2*M}), |train_2hop|={len(train_only):,}, |test_chains|={len(test_support):,}", flush=True)
 
     cfg = HPRConfig(
         grid_dim=64,
@@ -310,7 +302,14 @@ def run_suite_kinship() -> Dict[str, Any]:
         ripple_hop_decay=0.85,
         pc_epochs=0,
     )
-    hpr = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=False, verbose=True)
+    # Train HPR STRICTLY on 2-hop training witnesses (zero test chains seen during training!)
+    hpr = HPRModel(N, M, cfg).fit(train_only, seed=42, consolidate_pc=False, verbose=True)
+    # Stream unseen L=2..10 test chains into live CA3 with ZERO retraining!
+    t_ins0 = time.perf_counter()
+    for e in test_support:
+        hpr.stream_insert(*e, update_grid_op=False)
+    stream_ms = (time.perf_counter() - t_ins0) * 1000.0
+    print(f"  Streamed {len(test_support):,} unseen test-chain edges into CA3 in {stream_ms:.2f} ms (0 ms rule retrain)", flush=True)
 
     hpr_rel_acc: Dict[str, Dict[str, Any]] = {}
     hpr_tail_acc: Dict[str, Dict[str, Any]] = {}
@@ -366,10 +365,11 @@ def run_suite_kinship() -> Dict[str, Any]:
             flush=True,
         )
 
-    # Head-to-head Original NSR baselines (2-hop & 3-hop)
+    # Head-to-head Original NSR baselines (2-hop & 3-hop) given BOTH train_only + test_support!
     print("  Running Original NSR (2-hop & 3-hop) on exact same L=2..10 queries...", flush=True)
-    nsr2 = _eval_nsr_tail_by_len(N, M, train, test_by_len, hops=2)
-    nsr3 = _eval_nsr_tail_by_len(N, M, train, test_by_len, hops=3)
+    combined_for_nsr = sorted(set(train_only) | set(test_support))
+    nsr2 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, hops=2)
+    nsr3 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, hops=3)
     for L in range(2, 11):
         sL = str(L)
         m2 = nsr2["per_len_tail"].get(sL, {}).get("MRR", 0.0)
@@ -380,7 +380,9 @@ def run_suite_kinship() -> Dict[str, Any]:
     return {
         "N": N,
         "M": M,
-        "n_train": len(train),
+        "n_train_2hop": len(train_only),
+        "n_test_support": len(test_support),
+        "stream_test_chains_ms": round(stream_ms, 2),
         "hpr_train_sec": round(hpr.timing["total_train_s"], 3),
         "hpr_binary_rules": int(hpr.pfc_bg.n_binary_rules),
         "hpr_rel_inference": hpr_rel_acc,
@@ -393,8 +395,8 @@ def run_suite_kinship() -> Dict[str, Any]:
 
 def run_suite_d6() -> Dict[str, Any]:
     print("\n=== Suite 1B: Non-Abelian Dihedral Group D_6 (L = 2..10 Hops, 2-Hop Training Only) ===", flush=True)
-    N, M, train, test_by_len = build_d6_benchmark(seed=123)
-    print(f"  Graph: N={N:,}, M={M} (K={2*M}), |train|={len(train):,}", flush=True)
+    N, M, train_only, test_support, test_by_len = build_d6_benchmark(seed=123)
+    print(f"  Graph: N={N:,}, M={M} (K={2*M}), |train_2hop|={len(train_only):,}, |test_chains|={len(test_support):,}", flush=True)
 
     cfg = HPRConfig(
         grid_dim=64,
@@ -404,7 +406,9 @@ def run_suite_d6() -> Dict[str, Any]:
         ripple_hop_decay=0.85,
         pc_epochs=0,
     )
-    hpr = HPRModel(N, M, cfg).fit(train, seed=123, consolidate_pc=False, verbose=True)
+    hpr = HPRModel(N, M, cfg).fit(train_only, seed=123, consolidate_pc=False, verbose=True)
+    for e in test_support:
+        hpr.stream_insert(*e, update_grid_op=False)
 
     hpr_rel_acc: Dict[str, Dict[str, Any]] = {}
     hpr_tail_acc: Dict[str, Dict[str, Any]] = {}
@@ -452,12 +456,20 @@ def run_suite_d6() -> Dict[str, Any]:
             flush=True,
         )
 
-    nsr2 = _eval_nsr_tail_by_len(N, M, train, test_by_len, hops=2)
-    nsr3 = _eval_nsr_tail_by_len(N, M, train, test_by_len, hops=3)
+    combined_for_nsr = sorted(set(train_only) | set(test_support))
+    nsr2 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, hops=2)
+    nsr3 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, hops=3)
+    for L in range(2, 11):
+        sL = str(L)
+        m2 = nsr2["per_len_tail"].get(sL, {}).get("MRR", 0.0)
+        m3 = nsr3["per_len_tail"].get(sL, {}).get("MRR", 0.0)
+        mh = hpr_tail_acc[sL]["MRR"]
+        print(f"    D_6 Tail MRR @ L={L:2d}: HPR={mh:.4f} | NSR-2hop={m2:.4f} | NSR-3hop={m3:.4f}", flush=True)
     return {
         "N": N,
         "M": M,
-        "n_train": len(train),
+        "n_train_2hop": len(train_only),
+        "n_test_support": len(test_support),
         "hpr_train_sec": round(hpr.timing["total_train_s"], 3),
         "hpr_binary_rules": int(hpr.pfc_bg.n_binary_rules),
         "hpr_rel_inference": hpr_rel_acc,
