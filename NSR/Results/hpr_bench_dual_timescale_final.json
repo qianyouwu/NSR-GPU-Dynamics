@@ -8919,47 +8919,131 @@
   },
   "part_3_equal_edge_and_degree_matched_6wave": {
     "sub_3a_peripheral_vs_hub_equal_edge": {
-      "protocol_note": "fixed_entity_replay_stream_reporting_both_known_all_and_cur_support_only",
+      "protocol_note": "fixed_entity_replay_stream_peripheral_low_deg_vs_hub_high_deg_exact_4000_edges_per_wave",
       "k_edges_per_wave_exact": 4000,
+      "code_provenance": {
+        "git_sha": "b7f6af7c642f7abcff4b29ee484730038994172f",
+        "git_dirty": true,
+        "script_path": "NSR/hpr/bench_dual_timescale_final.py",
+        "script_sha256": "88a5b21b9e8076e2c6a7e5b7d1e546e1400d2bc1225a553735be2c358815ab83"
+      },
       "calibration_seed100": {
-        "tau_dk": 0.030967,
+        "pool_hashes": {
+          "base_sha256": "9106893d26addcd7eeeae0aec0cfa32d544bcb8a32aa62ef66ad7f193a2492aa",
+          "benign_pool_sha256": "968f8087877acf9983a06d9e508508e60a84f4f7db93b3ea6587792546c90dc3",
+          "shock_pool_sha256": "2d3a272a5084b1a6da1220beaeaeaa272753f494df8800ba584be84c1ab180fb"
+        },
+        "wave_stats": [
+          {
+            "wave": 1,
+            "is_shock": false,
+            "dk_residual": 0.015035,
+            "n_edges": 4000,
+            "raw_deg_mean": 52.572,
+            "raw_deg_min": 11,
+            "raw_deg_max": 312,
+            "deg_norm_mass_mean": 0.822684
+          },
+          {
+            "wave": 2,
+            "is_shock": true,
+            "dk_residual": 0.055554,
+            "n_edges": 4000,
+            "raw_deg_mean": 4.1057,
+            "raw_deg_min": 0,
+            "raw_deg_max": 7,
+            "deg_norm_mass_mean": 1.275109
+          },
+          {
+            "wave": 3,
+            "is_shock": false,
+            "dk_residual": 0.01221,
+            "n_edges": 4000,
+            "raw_deg_mean": 51.2448,
+            "raw_deg_min": 11,
+            "raw_deg_max": 312,
+            "deg_norm_mass_mean": 0.824778
+          },
+          {
+            "wave": 4,
+            "is_shock": true,
+            "dk_residual": 0.046058,
+            "n_edges": 4000,
+            "raw_deg_mean": 4.0907,
+            "raw_deg_min": 0,
+            "raw_deg_max": 7,
+            "deg_norm_mass_mean": 1.275351
+          },
+          {
+            "wave": 5,
+            "is_shock": false,
+            "dk_residual": 0.011106,
+            "n_edges": 4000,
+            "raw_deg_mean": 52.545,
+            "raw_deg_min": 11,
+            "raw_deg_max": 313,
+            "deg_norm_mass_mean": 0.827867
+          },
+          {
+            "wave": 6,
+            "is_shock": true,
+            "dk_residual": 0.041386,
+            "n_edges": 4000,
+            "raw_deg_mean": 4.0847,
+            "raw_deg_min": 0,
+            "raw_deg_max": 7,
+            "deg_norm_mass_mean": 1.275808
+          }
+        ],
+        "tau_dk": 0.02821,
+        "dk_high_is_shock": true,
         "val_benign_dk": [
-          0.021639,
-          0.016969,
-          0.014321
+          0.015035,
+          0.01221,
+          0.011106
         ],
         "val_shock_dk": [
-          0.053358,
-          0.043425,
-          0.040295
+          0.055554,
+          0.046058,
+          0.041386
         ],
-        "tau_deg": 24.972,
-        "deg_high_is_shock": true,
+        "tau_deg": 27.675,
+        "deg_high_is_shock": false,
         "val_benign_deg": [
-          22.85,
-          22.92,
-          23.57
+          52.572,
+          51.2448,
+          52.545
         ],
         "val_shock_deg": [
-          26.44,
-          26.37,
-          27.31
+          4.1057,
+          4.0907,
+          4.0847
         ],
-        "tau_mass": 1.04718,
-        "mass_high_is_shock": true
+        "tau_mass": 1.05149,
+        "mass_high_is_shock": true,
+        "val_benign_mass": [
+          0.822684,
+          0.824778,
+          0.827867
+        ],
+        "val_shock_mass": [
+          1.275109,
+          1.275351,
+          1.275808
+        ]
       },
       "aggregate_3seeds": {
         "dk_residual_plus_guard": {
-          "mean_6wave_MRR_known_all": 0.373,
-          "std_6wave_MRR_known_all": 0.0091,
-          "final_wave6_MRR_known_all": 0.4248,
-          "mean_6wave_MRR_cur_support_only": 0.3539,
-          "mean_triggers_of_6": 3.33,
-          "sum_residual_only": 10,
+          "mean_6wave_MRR_known_all": 0.3653,
+          "std_6wave_MRR_known_all": 0.0132,
+          "final_wave6_MRR_known_all": 0.4135,
+          "mean_6wave_MRR_cur_support_only": 0.3445,
+          "mean_triggers_of_6": 3.0,
+          "sum_residual_only": 9,
           "sum_guard_only": 0,
           "sum_both": 0,
-          "mean_event_F1": 0.841,
-          "mean_adapt_sec": 1.127,
+          "mean_event_F1": 1.0,
+          "mean_adapt_sec": 0.921,
           "triggered_waves_per_seed": [
             [
               2,
@@ -8969,10 +9053,9 @@
             [
               1,
               4,
-              6
+              5
             ],
             [
-              2,
               3,
               4,
               6
@@ -8980,16 +9063,16 @@
           ]
         },
         "dk_residual_only": {
-          "mean_6wave_MRR_known_all": 0.373,
-          "std_6wave_MRR_known_all": 0.0091,
-          "final_wave6_MRR_known_all": 0.4248,
-          "mean_6wave_MRR_cur_support_only": 0.3539,
-          "mean_triggers_of_6": 3.33,
-          "sum_residual_only": 10,
+          "mean_6wave_MRR_known_all": 0.3653,
+          "std_6wave_MRR_known_all": 0.0132,
+          "final_wave6_MRR_known_all": 0.4135,
+          "mean_6wave_MRR_cur_support_only": 0.3445,
+          "mean_triggers_of_6": 3.0,
+          "sum_residual_only": 9,
           "sum_guard_only": 0,
           "sum_both": 0,
-          "mean_event_F1": 0.841,
-          "mean_adapt_sec": 1.086,
+          "mean_event_F1": 1.0,
+          "mean_adapt_sec": 1.037,
           "triggered_waves_per_seed": [
             [
               2,
@@ -8999,10 +9082,9 @@
             [
               1,
               4,
-              6
+              5
             ],
             [
-              2,
               3,
               4,
               6
@@ -9010,16 +9092,16 @@
           ]
         },
         "endpoint_degree": {
-          "mean_6wave_MRR_known_all": 0.3715,
-          "std_6wave_MRR_known_all": 0.0081,
-          "final_wave6_MRR_known_all": 0.4248,
-          "mean_6wave_MRR_cur_support_only": 0.3527,
-          "mean_triggers_of_6": 2.33,
+          "mean_6wave_MRR_known_all": 0.3653,
+          "std_6wave_MRR_known_all": 0.0132,
+          "final_wave6_MRR_known_all": 0.4135,
+          "mean_6wave_MRR_cur_support_only": 0.3445,
+          "mean_triggers_of_6": 3.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
-          "mean_event_F1": 0.667,
-          "mean_adapt_sec": 0.701,
+          "mean_event_F1": 1.0,
+          "mean_adapt_sec": 0.746,
           "triggered_waves_per_seed": [
             [
               2,
@@ -9027,7 +9109,9 @@
               6
             ],
             [
-              6
+              1,
+              4,
+              5
             ],
             [
               3,
@@ -9037,16 +9121,16 @@
           ]
         },
         "deg_norm_edge_mass": {
-          "mean_6wave_MRR_known_all": 0.3723,
-          "std_6wave_MRR_known_all": 0.0094,
-          "final_wave6_MRR_known_all": 0.4231,
-          "mean_6wave_MRR_cur_support_only": 0.3532,
+          "mean_6wave_MRR_known_all": 0.3653,
+          "std_6wave_MRR_known_all": 0.0132,
+          "final_wave6_MRR_known_all": 0.4135,
+          "mean_6wave_MRR_cur_support_only": 0.3445,
           "mean_triggers_of_6": 3.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
           "mean_event_F1": 1.0,
-          "mean_adapt_sec": 0.837,
+          "mean_adapt_sec": 0.799,
           "triggered_waves_per_seed": [
             [
               2,
@@ -9066,16 +9150,16 @@
           ]
         },
         "edge_count_every_8000": {
-          "mean_6wave_MRR_known_all": 0.3733,
-          "std_6wave_MRR_known_all": 0.01,
-          "final_wave6_MRR_known_all": 0.4248,
-          "mean_6wave_MRR_cur_support_only": 0.3545,
+          "mean_6wave_MRR_known_all": 0.3657,
+          "std_6wave_MRR_known_all": 0.014,
+          "final_wave6_MRR_known_all": 0.4141,
+          "mean_6wave_MRR_cur_support_only": 0.3449,
           "mean_triggers_of_6": 3.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
           "mean_event_F1": 0.667,
-          "mean_adapt_sec": 0.811,
+          "mean_adapt_sec": 0.857,
           "triggered_waves_per_seed": [
             [
               2,
@@ -9095,16 +9179,16 @@
           ]
         },
         "random_matched": {
-          "mean_6wave_MRR_known_all": 0.3723,
-          "std_6wave_MRR_known_all": 0.0076,
-          "final_wave6_MRR_known_all": 0.4228,
-          "mean_6wave_MRR_cur_support_only": 0.3531,
-          "mean_triggers_of_6": 3.33,
+          "mean_6wave_MRR_known_all": 0.3647,
+          "std_6wave_MRR_known_all": 0.0132,
+          "final_wave6_MRR_known_all": 0.4106,
+          "mean_6wave_MRR_cur_support_only": 0.344,
+          "mean_triggers_of_6": 3.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
-          "mean_event_F1": 0.413,
-          "mean_adapt_sec": 0.885,
+          "mean_event_F1": 0.333,
+          "mean_adapt_sec": 0.931,
           "triggered_waves_per_seed": [
             [
               1,
@@ -9119,22 +9203,21 @@
             [
               1,
               2,
-              3,
-              6
+              4
             ]
           ]
         },
         "no_refresh": {
-          "mean_6wave_MRR_known_all": 0.3665,
-          "std_6wave_MRR_known_all": 0.0104,
-          "final_wave6_MRR_known_all": 0.4093,
-          "mean_6wave_MRR_cur_support_only": 0.3475,
+          "mean_6wave_MRR_known_all": 0.3594,
+          "std_6wave_MRR_known_all": 0.0122,
+          "final_wave6_MRR_known_all": 0.401,
+          "mean_6wave_MRR_cur_support_only": 0.3373,
           "mean_triggers_of_6": 0.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
           "mean_event_F1": 0.0,
-          "mean_adapt_sec": 0.602,
+          "mean_adapt_sec": 0.5,
           "triggered_waves_per_seed": [
             [],
             [],
@@ -9142,16 +9225,16 @@
           ]
         },
         "always_6of6": {
-          "mean_6wave_MRR_known_all": 0.3745,
-          "std_6wave_MRR_known_all": 0.0097,
-          "final_wave6_MRR_known_all": 0.4248,
-          "mean_6wave_MRR_cur_support_only": 0.3552,
+          "mean_6wave_MRR_known_all": 0.3664,
+          "std_6wave_MRR_known_all": 0.0133,
+          "final_wave6_MRR_known_all": 0.4141,
+          "mean_6wave_MRR_cur_support_only": 0.3461,
           "mean_triggers_of_6": 6.0,
           "sum_residual_only": 0,
           "sum_guard_only": 0,
           "sum_both": 0,
           "mean_event_F1": 0.667,
-          "mean_adapt_sec": 1.311,
+          "mean_adapt_sec": 1.418,
           "triggered_waves_per_seed": [
             [
               1,
@@ -9184,246 +9267,492 @@
         "dk_guard_minus_edge_count_every_8000": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": -0.00038,
+            "mean_diff": -0.00041,
             "std_diff": 0.00086,
-            "ci95_lo": -0.00251,
-            "ci95_hi": 0.00175,
+            "ci95_lo": -0.00255,
+            "ci95_hi": 0.00172,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              -0.00136,
-              0.00022
+              -0.0014,
+              0.00016
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": 0.1746,
-            "std_diff": 0.16726,
-            "ci95_lo": -0.2409,
-            "ci95_hi": 0.5901,
+            "mean_diff": 0.33333,
+            "std_diff": 0.33335,
+            "ci95_lo": -0.49476,
+            "ci95_hi": 1.16143,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              0.3334,
-              0.1904
+              0.6667,
+              0.3333
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": 0.31593,
-            "std_diff": 0.15667,
-            "ci95_lo": -0.07326,
-            "ci95_hi": 0.70513,
+            "mean_diff": 0.0637,
+            "std_diff": 0.19405,
+            "ci95_lo": -0.41836,
+            "ci95_hi": 0.54576,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.1447,
-              0.4521,
-              0.351
+              0.0966,
+              -0.1447,
+              0.2392
+            ]
+          }
+        },
+        "dk_residual_only_minus_edge_count_every_8000": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00041,
+            "std_diff": 0.00086,
+            "ci95_lo": -0.00255,
+            "ci95_hi": 0.00172,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -0.0014,
+              0.00016
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.33333,
+            "std_diff": 0.33335,
+            "ci95_lo": -0.49476,
+            "ci95_hi": 1.16143,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.6667,
+              0.3333
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.1799,
+            "std_diff": 0.24102,
+            "ci95_lo": -0.41883,
+            "ci95_hi": 0.77863,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.4356,
+              -0.0431,
+              0.1472
             ]
           }
         },
         "dk_guard_minus_endpoint_degree": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": 0.00146,
-            "std_diff": 0.00139,
-            "ci95_lo": -0.00198,
-            "ci95_hi": 0.00491,
+            "mean_diff": -0.0,
+            "std_diff": 1e-05,
+            "ci95_lo": -2e-05,
+            "ci95_hi": 1e-05,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              0.00276,
-              0.00163
+              -1e-05,
+              0.0
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": 0.1746,
-            "std_diff": 0.43212,
-            "ci95_lo": -0.89886,
-            "ci95_hi": 1.24806,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              0.6667,
-              -0.1429
+              0.0,
+              0.0
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": 0.42633,
-            "std_diff": 0.32013,
-            "ci95_lo": -0.36892,
-            "ci95_hi": 1.22158,
+            "mean_diff": 0.17537,
+            "std_diff": 0.07742,
+            "ci95_lo": -0.01697,
+            "ci95_hi": 0.3677,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.129,
-              0.7652,
-              0.3848
+              0.1586,
+              0.1077,
+              0.2598
+            ]
+          }
+        },
+        "dk_residual_only_minus_endpoint_degree": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.0,
+            "std_diff": 1e-05,
+            "ci95_lo": -2e-05,
+            "ci95_hi": 1e-05,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -1e-05,
+              0.0
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.29157,
+            "std_diff": 0.17963,
+            "ci95_lo": -0.15467,
+            "ci95_hi": 0.7378,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.4976,
+              0.2093,
+              0.1678
             ]
           }
         },
         "dk_guard_minus_deg_norm_edge_mass": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": 0.00068,
-            "std_diff": 0.00085,
-            "ci95_lo": -0.00143,
-            "ci95_hi": 0.00279,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              0.0004,
-              0.00163
+              0.0,
+              0.0
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": -0.15873,
-            "std_diff": 0.16721,
-            "ci95_lo": -0.57412,
-            "ci95_hi": 0.25665,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.0,
-              -0.3333,
-              -0.1429
+              0.0,
+              0.0
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": 0.28977,
-            "std_diff": 0.19379,
-            "ci95_lo": -0.19163,
-            "ci95_hi": 0.77116,
+            "mean_diff": 0.12157,
+            "std_diff": 0.10098,
+            "ci95_lo": -0.12929,
+            "ci95_hi": 0.37243,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.0683,
-              0.4282,
-              0.3728
+              0.08,
+              0.048,
+              0.2367
+            ]
+          }
+        },
+        "dk_residual_only_minus_deg_norm_edge_mass": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.0,
+            "std_diff": 0.0,
+            "ci95_lo": 0.0,
+            "ci95_hi": 0.0,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.23777,
+            "std_diff": 0.15697,
+            "ci95_lo": -0.15218,
+            "ci95_hi": 0.62771,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.419,
+              0.1496,
+              0.1447
             ]
           }
         },
         "dk_guard_minus_random_matched": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": 0.00069,
-            "std_diff": 0.00153,
-            "ci95_lo": -0.00312,
-            "ci95_hi": 0.00449,
+            "mean_diff": 0.00052,
+            "std_diff": 0.00015,
+            "ci95_lo": 0.00015,
+            "ci95_hi": 0.0009,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              8e-05,
-              0.00243,
-              -0.00045
+              0.00037,
+              0.00053,
+              0.00067
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": 0.4286,
-            "std_diff": 0.20758,
-            "ci95_lo": -0.08705,
-            "ci95_hi": 0.94425,
+            "mean_diff": 0.6667,
+            "std_diff": 0.0,
+            "ci95_lo": 0.6667,
+            "ci95_hi": 0.6667,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.6667,
-              0.3334,
-              0.2857
+              0.6667,
+              0.6667
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": 0.24243,
-            "std_diff": 0.174,
-            "ci95_lo": -0.18982,
-            "ci95_hi": 0.67469,
+            "mean_diff": -0.0098,
+            "std_diff": 0.13798,
+            "ci95_lo": -0.35257,
+            "ci95_hi": 0.33297,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.1874,
-              0.4373,
-              0.1026
+              -0.0648,
+              -0.1118,
+              0.1472
+            ]
+          }
+        },
+        "dk_residual_only_minus_random_matched": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00052,
+            "std_diff": 0.00015,
+            "ci95_lo": 0.00015,
+            "ci95_hi": 0.0009,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.00037,
+              0.00053,
+              0.00067
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.6667,
+            "std_diff": 0.0,
+            "ci95_lo": 0.6667,
+            "ci95_hi": 0.6667,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.6667,
+              0.6667,
+              0.6667
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.1064,
+            "std_diff": 0.14895,
+            "ci95_lo": -0.26362,
+            "ci95_hi": 0.47642,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.2742,
+              -0.0102,
+              0.0552
             ]
           }
         },
         "dk_guard_minus_no_refresh": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": 0.00644,
-            "std_diff": 0.00247,
-            "ci95_lo": 0.0003,
-            "ci95_hi": 0.01258,
+            "mean_diff": 0.00589,
+            "std_diff": 0.00134,
+            "ci95_lo": 0.00255,
+            "ci95_hi": 0.00923,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.00466,
-              0.00539,
-              0.00926
+              0.00681,
+              0.00652,
+              0.00435
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": 0.84127,
-            "std_diff": 0.16721,
-            "ci95_lo": 0.42588,
-            "ci95_hi": 1.25665,
+            "mean_diff": 1.0,
+            "std_diff": 0.0,
+            "ci95_lo": 1.0,
+            "ci95_hi": 1.0,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               1.0,
-              0.6667,
-              0.8571
+              1.0,
+              1.0
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": 0.5255,
-            "std_diff": 0.12901,
-            "ci95_lo": 0.20501,
-            "ci95_hi": 0.84599,
+            "mean_diff": 0.4213,
+            "std_diff": 0.21,
+            "ci95_lo": -0.10038,
+            "ci95_hi": 0.94298,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              0.4004,
-              0.6581,
-              0.518
+              0.6099,
+              0.195,
+              0.459
+            ]
+          }
+        },
+        "dk_residual_only_minus_no_refresh": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00589,
+            "std_diff": 0.00134,
+            "ci95_lo": 0.00255,
+            "ci95_hi": 0.00923,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.00681,
+              0.00652,
+              0.00435
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 1.0,
+            "std_diff": 0.0,
+            "ci95_lo": 1.0,
+            "ci95_hi": 1.0,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.5375,
+            "std_diff": 0.35802,
+            "ci95_lo": -0.35187,
+            "ci95_hi": 1.42687,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.9489,
+              0.2966,
+              0.367
             ]
           }
         },
         "dk_guard_minus_always_6of6": {
           "mean_6wave_MRR_known_all": {
             "n_seeds": 3,
-            "mean_diff": -0.00153,
-            "std_diff": 0.00071,
-            "ci95_lo": -0.00329,
-            "ci95_hi": 0.00022,
+            "mean_diff": -0.00117,
+            "std_diff": 0.00073,
+            "ci95_lo": -0.00298,
+            "ci95_hi": 0.00064,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              -0.00173,
-              -0.00212,
-              -0.00075
+              -0.00034,
+              -0.0017,
+              -0.00147
             ]
           },
           "event_f1": {
             "n_seeds": 3,
-            "mean_diff": 0.17457,
-            "std_diff": 0.16721,
-            "ci95_lo": -0.24082,
-            "ci95_hi": 0.58995,
+            "mean_diff": 0.3333,
+            "std_diff": 0.0,
+            "ci95_lo": 0.3333,
+            "ci95_hi": 0.3333,
             "t_crit": 4.3027,
             "per_seed_diffs": [
               0.3333,
-              0.0,
-              0.1904
+              0.3333,
+              0.3333
             ]
           },
           "adapt_sec": {
             "n_seeds": 3,
-            "mean_diff": -0.1843,
-            "std_diff": 0.25511,
-            "ci95_lo": -0.81804,
-            "ci95_hi": 0.44944,
+            "mean_diff": -0.49687,
+            "std_diff": 0.30928,
+            "ci95_lo": -1.26516,
+            "ci95_hi": 0.27142,
             "t_crit": 4.3027,
             "per_seed_diffs": [
-              -0.4452,
-              0.0646,
-              -0.1723
+              -0.7803,
+              -0.5433,
+              -0.167
+            ]
+          }
+        },
+        "dk_residual_only_minus_always_6of6": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00117,
+            "std_diff": 0.00073,
+            "ci95_lo": -0.00298,
+            "ci95_hi": 0.00064,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.00034,
+              -0.0017,
+              -0.00147
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.3333,
+            "std_diff": 0.0,
+            "ci95_lo": 0.3333,
+            "ci95_hi": 0.3333,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.3333,
+              0.3333,
+              0.3333
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": -0.38067,
+            "std_diff": 0.10537,
+            "ci95_lo": -0.64241,
+            "ci95_hi": -0.11892,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.4413,
+              -0.4417,
+              -0.259
             ]
           }
         }
@@ -9449,11 +9778,72 @@
             "no_refresh",
             "always_6of6"
           ],
+          "pool_hashes": {
+            "base_sha256": "d2789cdf3e79a35883c5807d917a19dacabe62df35f68f4fe7240afd62a29818",
+            "benign_pool_sha256": "b21c5b7f0832f6231371b5474e835b3e95189cb391819145bbae0446e6c7522d",
+            "shock_pool_sha256": "b7039af8ce95240bcdac0c4113b28d77d78601ec390cc5de4af540f857c34f35"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 50.432,
+              "raw_deg_min": 11,
+              "raw_deg_max": 311,
+              "deg_norm_mass_mean": 0.821361
+            },
+            {
+              "wave": 2,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.044,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.27912
+            },
+            {
+              "wave": 3,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 52.5297,
+              "raw_deg_min": 11,
+              "raw_deg_max": 313,
+              "deg_norm_mass_mean": 0.822478
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0637,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.275238
+            },
+            {
+              "wave": 5,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 52.9282,
+              "raw_deg_min": 11,
+              "raw_deg_max": 318,
+              "deg_norm_mass_mean": 0.81593
+            },
+            {
+              "wave": 6,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.025,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.278396
+            }
+          ],
           "policies": {
             "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.36831,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35007,
+              "mean_6wave_MRR_known_all": 0.36472,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34623,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9464,21 +9854,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.9872,
-              "eval_sec": 15.3805,
+              "adapt_sec": 0.8541,
+              "eval_sec": 9.2089,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33935,
-                0.35825,
-                0.37674,
-                0.39768,
-                0.41812
+                0.30463,
+                0.33478,
+                0.35224,
+                0.38064,
+                0.39773,
+                0.41833
               ]
             },
             "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.36831,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35007,
+              "mean_6wave_MRR_known_all": 0.36472,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34623,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9489,21 +9879,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 1.3884,
-              "eval_sec": 15.5567,
+              "adapt_sec": 1.1931,
+              "eval_sec": 8.0541,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33935,
-                0.35825,
-                0.37674,
-                0.39768,
-                0.41812
+                0.30463,
+                0.33478,
+                0.35224,
+                0.38064,
+                0.39773,
+                0.41833
               ]
             },
             "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.36831,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35007,
+              "mean_6wave_MRR_known_all": 0.36472,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34623,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9514,21 +9904,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.8582,
-              "eval_sec": 15.0793,
+              "adapt_sec": 0.6955,
+              "eval_sec": 4.6108,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33935,
-                0.35825,
-                0.37674,
-                0.39768,
-                0.41812
+                0.30463,
+                0.33478,
+                0.35224,
+                0.38064,
+                0.39773,
+                0.41833
               ]
             },
             "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.36831,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35007,
+              "mean_6wave_MRR_known_all": 0.36472,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34623,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9539,21 +9929,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.9189,
-              "eval_sec": 13.7232,
+              "adapt_sec": 0.7741,
+              "eval_sec": 10.9044,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33935,
-                0.35825,
-                0.37674,
-                0.39768,
-                0.41812
+                0.30463,
+                0.33478,
+                0.35224,
+                0.38064,
+                0.39773,
+                0.41833
               ]
             },
             "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.36831,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35007,
+              "mean_6wave_MRR_known_all": 0.36472,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34623,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9564,21 +9954,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.8425,
-              "eval_sec": 15.1613,
+              "adapt_sec": 0.7575,
+              "eval_sec": 8.6147,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33935,
-                0.35825,
-                0.37674,
-                0.39768,
-                0.41812
+                0.30463,
+                0.33478,
+                0.35224,
+                0.38064,
+                0.39773,
+                0.41833
               ]
             },
             "random_matched": {
-              "mean_6wave_MRR_known_all": 0.36823,
-              "final_wave6_MRR_known_all": 0.41197,
-              "mean_6wave_MRR_cur_support_only": 0.34906,
+              "mean_6wave_MRR_known_all": 0.36435,
+              "final_wave6_MRR_known_all": 0.41377,
+              "mean_6wave_MRR_cur_support_only": 0.34612,
               "n_triggers": 3,
               "triggered_waves": [
                 1,
@@ -9589,42 +9979,42 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.3333,
-              "adapt_sec": 0.7998,
-              "eval_sec": 11.2631,
+              "adapt_sec": 0.9189,
+              "eval_sec": 10.5636,
               "wave_MRR_known_all": [
-                0.32264,
-                0.33935,
-                0.35983,
-                0.37779,
-                0.39782,
-                0.41197
+                0.30468,
+                0.33478,
+                0.35406,
+                0.3818,
+                0.39704,
+                0.41377
               ]
             },
             "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.36365,
-              "final_wave6_MRR_known_all": 0.40371,
-              "mean_6wave_MRR_cur_support_only": 0.34431,
+              "mean_6wave_MRR_known_all": 0.35791,
+              "final_wave6_MRR_known_all": 0.40411,
+              "mean_6wave_MRR_cur_support_only": 0.33731,
               "n_triggers": 0,
               "triggered_waves": [],
               "n_residual_only": 0,
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.0,
-              "adapt_sec": 0.5868,
-              "eval_sec": 8.8171,
+              "adapt_sec": 0.2442,
+              "eval_sec": 8.2942,
               "wave_MRR_known_all": [
-                0.31972,
-                0.33795,
-                0.35603,
-                0.37207,
-                0.39244,
-                0.40371
+                0.30463,
+                0.33088,
+                0.34662,
+                0.37395,
+                0.38728,
+                0.40411
               ]
             },
             "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.37004,
-              "final_wave6_MRR_known_all": 0.41812,
-              "mean_6wave_MRR_cur_support_only": 0.35118,
+              "mean_6wave_MRR_known_all": 0.36506,
+              "final_wave6_MRR_known_all": 0.41833,
+              "mean_6wave_MRR_cur_support_only": 0.34763,
               "n_triggers": 6,
               "triggered_waves": [
                 1,
@@ -9638,15 +10028,15 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.6667,
-              "adapt_sec": 1.4324,
-              "eval_sec": 9.9245,
+              "adapt_sec": 1.6344,
+              "eval_sec": 8.2244,
               "wave_MRR_known_all": [
-                0.32264,
-                0.33935,
-                0.35983,
-                0.37674,
-                0.40358,
-                0.41812
+                0.30468,
+                0.33478,
+                0.35406,
+                0.38064,
+                0.3979,
+                0.41833
               ]
             }
           }
@@ -9671,59 +10061,97 @@
             "always_6of6",
             "dk_residual_only"
           ],
+          "pool_hashes": {
+            "base_sha256": "5b0cebb0f78cc06b628101b6830b192bffdfdb8742fde3196b351fc280df120c",
+            "benign_pool_sha256": "19a48bf5859628c70fc5a27987b44bee936713870f308c4ce8b1fc765a16d070",
+            "shock_pool_sha256": "155f34a7fa65dba69bdb456b0428c93d3a7e5c483d67164feaf64820c0746500"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0675,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.278062
+            },
+            {
+              "wave": 2,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 50.582,
+              "raw_deg_min": 11,
+              "raw_deg_max": 322,
+              "deg_norm_mass_mean": 0.825006
+            },
+            {
+              "wave": 3,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 51.7015,
+              "raw_deg_min": 11,
+              "raw_deg_max": 319,
+              "deg_norm_mass_mean": 0.82428
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0518,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.282125
+            },
+            {
+              "wave": 5,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0542,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.279322
+            },
+            {
+              "wave": 6,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 52.7355,
+              "raw_deg_min": 11,
+              "raw_deg_max": 319,
+              "deg_norm_mass_mean": 0.81638
+            }
+          ],
           "policies": {
             "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.38346,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.3639,
+              "mean_6wave_MRR_known_all": 0.37869,
+              "final_wave6_MRR_known_all": 0.42101,
+              "mean_6wave_MRR_cur_support_only": 0.35778,
               "n_triggers": 3,
               "triggered_waves": [
                 1,
                 4,
-                6
+                5
               ],
               "n_residual_only": 3,
               "n_guard_only": 0,
               "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.2793,
-              "eval_sec": 14.4573,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8662,
+              "eval_sec": 4.1771,
               "wave_MRR_known_all": [
-                0.33371,
-                0.34858,
-                0.36344,
-                0.39724,
-                0.41891,
-                0.43886
+                0.34082,
+                0.35124,
+                0.35869,
+                0.38734,
+                0.41306,
+                0.42101
               ]
             },
             "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.3807,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.36192,
-              "n_triggers": 1,
-              "triggered_waves": [
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 0.5141,
-              "eval_sec": 15.0787,
-              "wave_MRR_known_all": [
-                0.33393,
-                0.34997,
-                0.36351,
-                0.38822,
-                0.40968,
-                0.43886
-              ]
-            },
-            "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.38306,
-              "final_wave6_MRR_known_all": 0.43357,
-              "mean_6wave_MRR_cur_support_only": 0.36339,
+              "mean_6wave_MRR_known_all": 0.3787,
+              "final_wave6_MRR_known_all": 0.42101,
+              "mean_6wave_MRR_cur_support_only": 0.35774,
               "n_triggers": 3,
               "triggered_waves": [
                 1,
@@ -9734,21 +10162,46 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.8511,
-              "eval_sec": 15.3914,
+              "adapt_sec": 0.7585,
+              "eval_sec": 4.2141,
               "wave_MRR_known_all": [
-                0.33371,
-                0.34858,
-                0.36344,
-                0.39724,
-                0.4218,
-                0.43357
+                0.34082,
+                0.35124,
+                0.35875,
+                0.38734,
+                0.41306,
+                0.42101
+              ]
+            },
+            "deg_norm_edge_mass": {
+              "mean_6wave_MRR_known_all": 0.37869,
+              "final_wave6_MRR_known_all": 0.42101,
+              "mean_6wave_MRR_cur_support_only": 0.35773,
+              "n_triggers": 3,
+              "triggered_waves": [
+                1,
+                4,
+                5
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8182,
+              "eval_sec": 10.4338,
+              "wave_MRR_known_all": [
+                0.34082,
+                0.35124,
+                0.35869,
+                0.38734,
+                0.41306,
+                0.42101
               ]
             },
             "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.38482,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.36583,
+              "mean_6wave_MRR_known_all": 0.38009,
+              "final_wave6_MRR_known_all": 0.42287,
+              "mean_6wave_MRR_cur_support_only": 0.35922,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9759,21 +10212,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.3333,
-              "adapt_sec": 0.8272,
-              "eval_sec": 14.466,
+              "adapt_sec": 1.0109,
+              "eval_sec": 14.1353,
               "wave_MRR_known_all": [
-                0.33393,
-                0.35505,
-                0.36495,
-                0.39724,
-                0.41891,
-                0.43886
+                0.33925,
+                0.35513,
+                0.36361,
+                0.38734,
+                0.41231,
+                0.42287
               ]
             },
             "random_matched": {
-              "mean_6wave_MRR_known_all": 0.38103,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.3618,
+              "mean_6wave_MRR_known_all": 0.37816,
+              "final_wave6_MRR_known_all": 0.42287,
+              "mean_6wave_MRR_cur_support_only": 0.35747,
               "n_triggers": 3,
               "triggered_waves": [
                 1,
@@ -9784,42 +10237,42 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.3333,
-              "adapt_sec": 0.842,
-              "eval_sec": 14.567,
+              "adapt_sec": 0.978,
+              "eval_sec": 14.4893,
               "wave_MRR_known_all": [
-                0.33371,
-                0.34858,
-                0.36683,
-                0.38667,
-                0.41151,
-                0.43886
+                0.34082,
+                0.35124,
+                0.36314,
+                0.38279,
+                0.4081,
+                0.42287
               ]
             },
             "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.37807,
-              "final_wave6_MRR_known_all": 0.42311,
-              "mean_6wave_MRR_cur_support_only": 0.35902,
+              "mean_6wave_MRR_known_all": 0.37217,
+              "final_wave6_MRR_known_all": 0.40919,
+              "mean_6wave_MRR_cur_support_only": 0.35034,
               "n_triggers": 0,
               "triggered_waves": [],
               "n_residual_only": 0,
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.0,
-              "adapt_sec": 0.6212,
-              "eval_sec": 12.2149,
+              "adapt_sec": 0.6712,
+              "eval_sec": 14.2991,
               "wave_MRR_known_all": [
-                0.33393,
-                0.34997,
-                0.36351,
-                0.38822,
-                0.40968,
-                0.42311
+                0.33925,
+                0.35045,
+                0.35767,
+                0.37733,
+                0.39913,
+                0.40919
               ]
             },
             "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.38558,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.36644,
+              "mean_6wave_MRR_known_all": 0.38039,
+              "final_wave6_MRR_known_all": 0.42287,
+              "mean_6wave_MRR_cur_support_only": 0.35966,
               "n_triggers": 6,
               "triggered_waves": [
                 1,
@@ -9833,40 +10286,40 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.6667,
-              "adapt_sec": 1.2147,
-              "eval_sec": 7.4326,
+              "adapt_sec": 1.4095,
+              "eval_sec": 14.8066,
               "wave_MRR_known_all": [
-                0.33371,
-                0.35505,
-                0.36683,
-                0.39724,
-                0.4218,
-                0.43886
+                0.34082,
+                0.35513,
+                0.36314,
+                0.38734,
+                0.41306,
+                0.42287
               ]
             },
             "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.38346,
-              "final_wave6_MRR_known_all": 0.43886,
-              "mean_6wave_MRR_cur_support_only": 0.3639,
+              "mean_6wave_MRR_known_all": 0.37869,
+              "final_wave6_MRR_known_all": 0.42101,
+              "mean_6wave_MRR_cur_support_only": 0.35773,
               "n_triggers": 3,
               "triggered_waves": [
                 1,
                 4,
-                6
+                5
               ],
               "n_residual_only": 3,
               "n_guard_only": 0,
               "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 0.8801,
-              "eval_sec": 9.6817,
+              "event_f1": 1.0,
+              "adapt_sec": 0.9678,
+              "eval_sec": 15.0236,
               "wave_MRR_known_all": [
-                0.33371,
-                0.34858,
-                0.36344,
-                0.39724,
-                0.41891,
-                0.43886
+                0.34082,
+                0.35124,
+                0.35866,
+                0.38734,
+                0.41306,
+                0.42101
               ]
             }
           }
@@ -9891,11 +10344,1770 @@
             "dk_residual_only",
             "endpoint_degree"
           ],
+          "pool_hashes": {
+            "base_sha256": "7c4dc4c26bceec4eac4b20e940157333a71e4f4f5a5698cf981beefad5590adf",
+            "benign_pool_sha256": "ab61006f8e473fc05aedcf0508e0cb0cdb3362cf66d97a00b5565712ef0284a1",
+            "shock_pool_sha256": "8061de18a4e3800f3e6809097f1e463dce3ef9baec8c1b2eb34112d5b407790a"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 52.1052,
+              "raw_deg_min": 11,
+              "raw_deg_max": 316,
+              "deg_norm_mass_mean": 0.829383
+            },
+            {
+              "wave": 2,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 50.9498,
+              "raw_deg_min": 11,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 0.824011
+            },
+            {
+              "wave": 3,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.078,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.273718
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0377,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.278898
+            },
+            {
+              "wave": 5,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 52.3865,
+              "raw_deg_min": 11,
+              "raw_deg_max": 353,
+              "deg_norm_mass_mean": 0.826616
+            },
+            {
+              "wave": 6,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 4.0835,
+              "raw_deg_min": 0,
+              "raw_deg_max": 7,
+              "deg_norm_mass_mean": 1.27473
+            }
+          ],
           "policies": {
             "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.36712,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34772,
+              "mean_6wave_MRR_known_all": 0.35234,
+              "final_wave6_MRR_known_all": 0.40118,
+              "mean_6wave_MRR_cur_support_only": 0.32947,
+              "n_triggers": 3,
+              "triggered_waves": [
+                3,
+                4,
+                6
+              ],
+              "n_residual_only": 3,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 1.0426,
+              "eval_sec": 12.4701,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.317,
+                0.34527,
+                0.36952,
+                0.37776,
+                0.40118
+              ]
+            },
+            "deg_norm_edge_mass": {
+              "mean_6wave_MRR_known_all": 0.35234,
+              "final_wave6_MRR_known_all": 0.4012,
+              "mean_6wave_MRR_cur_support_only": 0.32947,
+              "n_triggers": 3,
+              "triggered_waves": [
+                3,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8059,
+              "eval_sec": 13.868,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.317,
+                0.34527,
+                0.36952,
+                0.37776,
+                0.4012
+              ]
+            },
+            "edge_count_every_8000": {
+              "mean_6wave_MRR_known_all": 0.35218,
+              "final_wave6_MRR_known_all": 0.4012,
+              "mean_6wave_MRR_cur_support_only": 0.32916,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.6667,
+              "adapt_sec": 0.8034,
+              "eval_sec": 11.763,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.31926,
+                0.34209,
+                0.36952,
+                0.37776,
+                0.4012
+              ]
+            },
+            "random_matched": {
+              "mean_6wave_MRR_known_all": 0.35167,
+              "final_wave6_MRR_known_all": 0.39511,
+              "mean_6wave_MRR_cur_support_only": 0.32836,
+              "n_triggers": 3,
+              "triggered_waves": [
+                1,
+                2,
+                4
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.3333,
+              "adapt_sec": 0.8954,
+              "eval_sec": 14.1923,
+              "wave_MRR_known_all": [
+                0.3063,
+                0.31926,
+                0.34209,
+                0.36952,
+                0.37776,
+                0.39511
+              ]
+            },
+            "no_refresh": {
+              "mean_6wave_MRR_known_all": 0.34799,
+              "final_wave6_MRR_known_all": 0.38956,
+              "mean_6wave_MRR_cur_support_only": 0.32433,
+              "n_triggers": 0,
+              "triggered_waves": [],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.0,
+              "adapt_sec": 0.5836,
+              "eval_sec": 9.6496,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.317,
+                0.34198,
+                0.36469,
+                0.37146,
+                0.38956
+              ]
+            },
+            "always_6of6": {
+              "mean_6wave_MRR_known_all": 0.35381,
+              "final_wave6_MRR_known_all": 0.4012,
+              "mean_6wave_MRR_cur_support_only": 0.33096,
+              "n_triggers": 6,
+              "triggered_waves": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.6667,
+              "adapt_sec": 1.2096,
+              "eval_sec": 8.927,
+              "wave_MRR_known_all": [
+                0.3063,
+                0.31926,
+                0.34527,
+                0.36952,
+                0.3813,
+                0.4012
+              ]
+            },
+            "dk_residual_only": {
+              "mean_6wave_MRR_known_all": 0.35234,
+              "final_wave6_MRR_known_all": 0.4012,
+              "mean_6wave_MRR_cur_support_only": 0.32947,
+              "n_triggers": 3,
+              "triggered_waves": [
+                3,
+                4,
+                6
+              ],
+              "n_residual_only": 3,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.9506,
+              "eval_sec": 9.9431,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.317,
+                0.34527,
+                0.36952,
+                0.37776,
+                0.4012
+              ]
+            },
+            "endpoint_degree": {
+              "mean_6wave_MRR_known_all": 0.35234,
+              "final_wave6_MRR_known_all": 0.4012,
+              "mean_6wave_MRR_cur_support_only": 0.32947,
+              "n_triggers": 3,
+              "triggered_waves": [
+                3,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.7828,
+              "eval_sec": 9.595,
+              "wave_MRR_known_all": [
+                0.30328,
+                0.317,
+                0.34527,
+                0.36952,
+                0.37776,
+                0.4012
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "sub_3b_degree_matched_spectral_bridge": {
+      "protocol_note": "fixed_entity_replay_stream_degree_quantile_stratified_spectral_bridge_using_endogenous_Phi_grid",
+      "k_edges_per_wave_exact": 4000,
+      "code_provenance": {
+        "git_sha": "b7f6af7c642f7abcff4b29ee484730038994172f",
+        "git_dirty": true,
+        "script_path": "NSR/hpr/bench_dual_timescale_final.py",
+        "script_sha256": "88a5b21b9e8076e2c6a7e5b7d1e546e1400d2bc1225a553735be2c358815ab83"
+      },
+      "calibration_seed100": {
+        "pool_hashes": {
+          "base_sha256": "9106893d26addcd7eeeae0aec0cfa32d544bcb8a32aa62ef66ad7f193a2492aa",
+          "benign_pool_sha256": "c6a57264168b3e92777b37b9b8fe8eb3cfc5081983c5c277abe50d960f3da255",
+          "shock_pool_sha256": "5c68e2492a33246edbb72ef03cec5c083fed30146b03157f2fcf6d2b475e2882"
+        },
+        "wave_stats": [
+          {
+            "wave": 1,
+            "is_shock": false,
+            "dk_residual": 0.019423,
+            "n_edges": 4000,
+            "raw_deg_mean": 23.2045,
+            "raw_deg_min": 0,
+            "raw_deg_max": 312,
+            "deg_norm_mass_mean": 0.970433
+          },
+          {
+            "wave": 2,
+            "is_shock": true,
+            "dk_residual": 0.050862,
+            "n_edges": 4000,
+            "raw_deg_mean": 25.248,
+            "raw_deg_min": 0,
+            "raw_deg_max": 311,
+            "deg_norm_mass_mean": 1.091474
+          },
+          {
+            "wave": 3,
+            "is_shock": false,
+            "dk_residual": 0.017551,
+            "n_edges": 4000,
+            "raw_deg_mean": 23.3275,
+            "raw_deg_min": 0,
+            "raw_deg_max": 313,
+            "deg_norm_mass_mean": 0.976108
+          },
+          {
+            "wave": 4,
+            "is_shock": true,
+            "dk_residual": 0.04318,
+            "n_edges": 4000,
+            "raw_deg_mean": 24.0975,
+            "raw_deg_min": 0,
+            "raw_deg_max": 311,
+            "deg_norm_mass_mean": 1.097094
+          },
+          {
+            "wave": 5,
+            "is_shock": false,
+            "dk_residual": 0.01607,
+            "n_edges": 4000,
+            "raw_deg_mean": 24.0508,
+            "raw_deg_min": 0,
+            "raw_deg_max": 312,
+            "deg_norm_mass_mean": 0.970506
+          },
+          {
+            "wave": 6,
+            "is_shock": true,
+            "dk_residual": 0.037582,
+            "n_edges": 4000,
+            "raw_deg_mean": 24.1642,
+            "raw_deg_min": 0,
+            "raw_deg_max": 311,
+            "deg_norm_mass_mean": 1.090227
+          }
+        ],
+        "tau_dk": 0.028503,
+        "dk_high_is_shock": true,
+        "val_benign_dk": [
+          0.019423,
+          0.017551,
+          0.01607
+        ],
+        "val_shock_dk": [
+          0.050862,
+          0.04318,
+          0.037582
+        ],
+        "tau_deg": 24.074,
+        "deg_high_is_shock": true,
+        "val_benign_deg": [
+          23.2045,
+          23.3275,
+          24.0508
+        ],
+        "val_shock_deg": [
+          25.248,
+          24.0975,
+          24.1642
+        ],
+        "tau_mass": 1.03317,
+        "mass_high_is_shock": true,
+        "val_benign_mass": [
+          0.970433,
+          0.976108,
+          0.970506
+        ],
+        "val_shock_mass": [
+          1.091474,
+          1.097094,
+          1.090227
+        ]
+      },
+      "aggregate_3seeds": {
+        "dk_residual_plus_guard": {
+          "mean_6wave_MRR_known_all": 0.3552,
+          "std_6wave_MRR_known_all": 0.0167,
+          "final_wave6_MRR_known_all": 0.4018,
+          "mean_6wave_MRR_cur_support_only": 0.3399,
+          "mean_triggers_of_6": 3.67,
+          "sum_residual_only": 11,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.905,
+          "mean_adapt_sec": 1.217,
+          "triggered_waves_per_seed": [
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              1,
+              3,
+              4,
+              5
+            ],
+            [
+              2,
+              3,
+              4,
+              6
+            ]
+          ]
+        },
+        "dk_residual_only": {
+          "mean_6wave_MRR_known_all": 0.3552,
+          "std_6wave_MRR_known_all": 0.0167,
+          "final_wave6_MRR_known_all": 0.4018,
+          "mean_6wave_MRR_cur_support_only": 0.3399,
+          "mean_triggers_of_6": 3.67,
+          "sum_residual_only": 11,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.905,
+          "mean_adapt_sec": 1.026,
+          "triggered_waves_per_seed": [
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              1,
+              3,
+              4,
+              5
+            ],
+            [
+              2,
+              3,
+              4,
+              6
+            ]
+          ]
+        },
+        "endpoint_degree": {
+          "mean_6wave_MRR_known_all": 0.3547,
+          "std_6wave_MRR_known_all": 0.0163,
+          "final_wave6_MRR_known_all": 0.4014,
+          "mean_6wave_MRR_cur_support_only": 0.3393,
+          "mean_triggers_of_6": 2.67,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.933,
+          "mean_adapt_sec": 0.847,
+          "triggered_waves_per_seed": [
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              1,
+              4
+            ],
+            [
+              3,
+              4,
+              6
+            ]
+          ]
+        },
+        "deg_norm_edge_mass": {
+          "mean_6wave_MRR_known_all": 0.3546,
+          "std_6wave_MRR_known_all": 0.0162,
+          "final_wave6_MRR_known_all": 0.4018,
+          "mean_6wave_MRR_cur_support_only": 0.3392,
+          "mean_triggers_of_6": 3.0,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 1.0,
+          "mean_adapt_sec": 0.797,
+          "triggered_waves_per_seed": [
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              1,
+              4,
+              5
+            ],
+            [
+              3,
+              4,
+              6
+            ]
+          ]
+        },
+        "edge_count_every_8000": {
+          "mean_6wave_MRR_known_all": 0.3552,
+          "std_6wave_MRR_known_all": 0.0172,
+          "final_wave6_MRR_known_all": 0.4013,
+          "mean_6wave_MRR_cur_support_only": 0.3399,
+          "mean_triggers_of_6": 3.0,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.667,
+          "mean_adapt_sec": 1.059,
+          "triggered_waves_per_seed": [
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              2,
+              4,
+              6
+            ],
+            [
+              2,
+              4,
+              6
+            ]
+          ]
+        },
+        "random_matched": {
+          "mean_6wave_MRR_known_all": 0.3554,
+          "std_6wave_MRR_known_all": 0.0162,
+          "final_wave6_MRR_known_all": 0.4011,
+          "mean_6wave_MRR_cur_support_only": 0.3405,
+          "mean_triggers_of_6": 3.67,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.397,
+          "mean_adapt_sec": 1.006,
+          "triggered_waves_per_seed": [
+            [
+              1,
+              2,
+              3
+            ],
+            [
+              1,
+              2,
+              3,
+              6
+            ],
+            [
+              1,
+              2,
+              3,
+              6
+            ]
+          ]
+        },
+        "no_refresh": {
+          "mean_6wave_MRR_known_all": 0.3496,
+          "std_6wave_MRR_known_all": 0.0163,
+          "final_wave6_MRR_known_all": 0.3911,
+          "mean_6wave_MRR_cur_support_only": 0.3348,
+          "mean_triggers_of_6": 0.0,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.0,
+          "mean_adapt_sec": 0.359,
+          "triggered_waves_per_seed": [
+            [],
+            [],
+            []
+          ]
+        },
+        "always_6of6": {
+          "mean_6wave_MRR_known_all": 0.356,
+          "std_6wave_MRR_known_all": 0.0164,
+          "final_wave6_MRR_known_all": 0.4013,
+          "mean_6wave_MRR_cur_support_only": 0.3407,
+          "mean_triggers_of_6": 6.0,
+          "sum_residual_only": 0,
+          "sum_guard_only": 0,
+          "sum_both": 0,
+          "mean_event_F1": 0.667,
+          "mean_adapt_sec": 1.343,
+          "triggered_waves_per_seed": [
+            [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          ]
+        }
+      },
+      "paired_t_ci": {
+        "dk_guard_minus_edge_count_every_8000": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 4e-05,
+            "std_diff": 0.00054,
+            "ci95_lo": -0.0013,
+            "ci95_hi": 0.00138,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -0.00048,
+              0.0006
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.23807,
+            "std_diff": 0.26513,
+            "ci95_lo": -0.42057,
+            "ci95_hi": 0.8967,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.5238,
+              0.1904
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.1577,
+            "std_diff": 0.50248,
+            "ci95_lo": -1.09054,
+            "ci95_hi": 1.40594,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.3381,
+              0.6666,
+              0.1446
+            ]
+          }
+        },
+        "dk_residual_only_minus_edge_count_every_8000": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 4e-05,
+            "std_diff": 0.00054,
+            "ci95_lo": -0.0013,
+            "ci95_hi": 0.00138,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -0.00048,
+              0.0006
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.23807,
+            "std_diff": 0.26513,
+            "ci95_lo": -0.42057,
+            "ci95_hi": 0.8967,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.5238,
+              0.1904
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": -0.03347,
+            "std_diff": 0.31785,
+            "ci95_lo": -0.82305,
+            "ci95_hi": 0.75612,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.3843,
+              0.2353,
+              0.0486
+            ]
+          }
+        },
+        "dk_guard_minus_endpoint_degree": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00055,
+            "std_diff": 0.00051,
+            "ci95_lo": -0.00072,
+            "ci95_hi": 0.00181,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.00101,
+              0.00063
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": -0.0286,
+            "std_diff": 0.10302,
+            "ci95_lo": -0.28452,
+            "ci95_hi": 0.22732,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.0571,
+              -0.1429
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.36977,
+            "std_diff": 0.47499,
+            "ci95_lo": -0.81019,
+            "ci95_hi": 1.54972,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.1682,
+              0.9123,
+              0.0288
+            ]
+          }
+        },
+        "dk_residual_only_minus_endpoint_degree": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00055,
+            "std_diff": 0.00051,
+            "ci95_lo": -0.00072,
+            "ci95_hi": 0.00181,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.00101,
+              0.00063
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": -0.0286,
+            "std_diff": 0.10302,
+            "ci95_lo": -0.28452,
+            "ci95_hi": 0.22732,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.0571,
+              -0.1429
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.1786,
+            "std_diff": 0.27845,
+            "ci95_lo": -0.51311,
+            "ci95_hi": 0.87031,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.122,
+              0.481,
+              -0.0672
+            ]
+          }
+        },
+        "dk_guard_minus_deg_norm_edge_mass": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00061,
+            "std_diff": 0.0006,
+            "ci95_lo": -0.00087,
+            "ci95_hi": 0.00209,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.00119,
+              0.00063
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": -0.09527,
+            "std_diff": 0.0825,
+            "ci95_lo": -0.30022,
+            "ci95_hi": 0.10969,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -0.1429,
+              -0.1429
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.4203,
+            "std_diff": 0.25922,
+            "ci95_lo": -0.22365,
+            "ci95_hi": 1.06425,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.1309,
+              0.6312,
+              0.4988
+            ]
+          }
+        },
+        "dk_residual_only_minus_deg_norm_edge_mass": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00061,
+            "std_diff": 0.0006,
+            "ci95_lo": -0.00087,
+            "ci95_hi": 0.00209,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              0.00119,
+              0.00063
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": -0.09527,
+            "std_diff": 0.0825,
+            "ci95_lo": -0.30022,
+            "ci95_hi": 0.10969,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0,
+              -0.1429,
+              -0.1429
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.22913,
+            "std_diff": 0.16105,
+            "ci95_lo": -0.17095,
+            "ci95_hi": 0.62921,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0847,
+              0.1999,
+              0.4028
+            ]
+          }
+        },
+        "dk_guard_minus_random_matched": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00022,
+            "std_diff": 0.0007,
+            "ci95_lo": -0.00196,
+            "ci95_hi": 0.00152,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.00097,
+              0.00042,
+              -0.00011
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.50793,
+            "std_diff": 0.19827,
+            "ci95_lo": 0.0154,
+            "ci95_hi": 1.00047,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.6667,
+              0.5714,
+              0.2857
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.2108,
+            "std_diff": 0.15497,
+            "ci95_lo": -0.17417,
+            "ci95_hi": 0.59577,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0544,
+              0.2137,
+              0.3643
+            ]
+          }
+        },
+        "dk_residual_only_minus_random_matched": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00022,
+            "std_diff": 0.0007,
+            "ci95_lo": -0.00196,
+            "ci95_hi": 0.00152,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.00097,
+              0.00042,
+              -0.00011
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.50793,
+            "std_diff": 0.19827,
+            "ci95_lo": 0.0154,
+            "ci95_hi": 1.00047,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.6667,
+              0.5714,
+              0.2857
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.01963,
+            "std_diff": 0.24315,
+            "ci95_lo": -0.5844,
+            "ci95_hi": 0.62366,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.0082,
+              -0.2176,
+              0.2683
+            ]
+          }
+        },
+        "dk_guard_minus_no_refresh": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00566,
+            "std_diff": 0.00107,
+            "ci95_lo": 0.00299,
+            "ci95_hi": 0.00832,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.00442,
+              0.0062,
+              0.00635
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.90473,
+            "std_diff": 0.0825,
+            "ci95_lo": 0.69978,
+            "ci95_hi": 1.10969,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              1.0,
+              0.8571,
+              0.8571
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.85817,
+            "std_diff": 0.19969,
+            "ci95_lo": 0.36209,
+            "ci95_hi": 1.35424,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.6323,
+              0.9309,
+              1.0113
+            ]
+          }
+        },
+        "dk_residual_only_minus_no_refresh": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": 0.00566,
+            "std_diff": 0.00107,
+            "ci95_lo": 0.00299,
+            "ci95_hi": 0.00832,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.00442,
+              0.0062,
+              0.00635
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.90473,
+            "std_diff": 0.0825,
+            "ci95_lo": 0.69978,
+            "ci95_hi": 1.10969,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              1.0,
+              0.8571,
+              0.8571
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": 0.667,
+            "std_diff": 0.21934,
+            "ci95_lo": 0.12212,
+            "ci95_hi": 1.21188,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.5861,
+              0.4996,
+              0.9153
+            ]
+          }
+        },
+        "dk_guard_minus_always_6of6": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00073,
+            "std_diff": 0.0006,
+            "ci95_lo": -0.00221,
+            "ci95_hi": 0.00074,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.00142,
+              -0.00041,
+              -0.00037
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.23803,
+            "std_diff": 0.0825,
+            "ci95_lo": 0.03308,
+            "ci95_hi": 0.44299,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.3333,
+              0.1904,
+              0.1904
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": -0.12573,
+            "std_diff": 0.40193,
+            "ci95_lo": -1.1242,
+            "ci95_hi": 0.87273,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.5152,
+              0.2876,
+              -0.1496
+            ]
+          }
+        },
+        "dk_residual_only_minus_always_6of6": {
+          "mean_6wave_MRR_known_all": {
+            "n_seeds": 3,
+            "mean_diff": -0.00073,
+            "std_diff": 0.0006,
+            "ci95_lo": -0.00221,
+            "ci95_hi": 0.00074,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.00142,
+              -0.00041,
+              -0.00037
+            ]
+          },
+          "event_f1": {
+            "n_seeds": 3,
+            "mean_diff": 0.23803,
+            "std_diff": 0.0825,
+            "ci95_lo": 0.03308,
+            "ci95_hi": 0.44299,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              0.3333,
+              0.1904,
+              0.1904
+            ]
+          },
+          "adapt_sec": {
+            "n_seeds": 3,
+            "mean_diff": -0.3169,
+            "std_diff": 0.21779,
+            "ci95_lo": -0.85792,
+            "ci95_hi": 0.22412,
+            "t_crit": 4.3027,
+            "per_seed_diffs": [
+              -0.5614,
+              -0.1437,
+              -0.2456
+            ]
+          }
+        }
+      },
+      "per_seed": [
+        {
+          "seed": 42,
+          "pattern": [
+            false,
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "exec_order": [
+            "dk_residual_plus_guard",
+            "dk_residual_only",
+            "endpoint_degree",
+            "deg_norm_edge_mass",
+            "edge_count_every_8000",
+            "random_matched",
+            "no_refresh",
+            "always_6of6"
+          ],
+          "pool_hashes": {
+            "base_sha256": "d2789cdf3e79a35883c5807d917a19dacabe62df35f68f4fe7240afd62a29818",
+            "benign_pool_sha256": "7b118fa42546aebbdb179e2fef2d833e7c477a89d537ea0d15860b1076d754b4",
+            "shock_pool_sha256": "d6288c14169c2dbc7c28c73a4fa0512e66d488736f2f884ba9832cb573295b8b"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 22.5087,
+              "raw_deg_min": 0,
+              "raw_deg_max": 310,
+              "deg_norm_mass_mean": 0.981144
+            },
+            {
+              "wave": 2,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 25.0765,
+              "raw_deg_min": 0,
+              "raw_deg_max": 318,
+              "deg_norm_mass_mean": 1.093614
+            },
+            {
+              "wave": 3,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.7647,
+              "raw_deg_min": 0,
+              "raw_deg_max": 311,
+              "deg_norm_mass_mean": 0.970993
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.838,
+              "raw_deg_min": 0,
+              "raw_deg_max": 313,
+              "deg_norm_mass_mean": 1.096886
+            },
+            {
+              "wave": 5,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.4428,
+              "raw_deg_min": 0,
+              "raw_deg_max": 317,
+              "deg_norm_mass_mean": 0.970491
+            },
+            {
+              "wave": 6,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.5338,
+              "raw_deg_min": 0,
+              "raw_deg_max": 313,
+              "deg_norm_mass_mean": 1.084452
+            }
+          ],
+          "policies": {
+            "dk_residual_plus_guard": {
+              "mean_6wave_MRR_known_all": 0.34577,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33391,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 3,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8923,
+              "eval_sec": 8.5949,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32543,
+                0.33401,
+                0.35593,
+                0.36836,
+                0.39128
+              ]
+            },
+            "dk_residual_only": {
+              "mean_6wave_MRR_known_all": 0.34577,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33391,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 3,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8461,
+              "eval_sec": 6.631,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32543,
+                0.33401,
+                0.35593,
+                0.36836,
+                0.39128
+              ]
+            },
+            "endpoint_degree": {
+              "mean_6wave_MRR_known_all": 0.34577,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33391,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.7241,
+              "eval_sec": 4.1961,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32543,
+                0.33401,
+                0.35593,
+                0.36836,
+                0.39128
+              ]
+            },
+            "deg_norm_edge_mass": {
+              "mean_6wave_MRR_known_all": 0.34577,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33391,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.7614,
+              "eval_sec": 8.2591,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32543,
+                0.33401,
+                0.35593,
+                0.36836,
+                0.39128
+              ]
+            },
+            "edge_count_every_8000": {
+              "mean_6wave_MRR_known_all": 0.34577,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33391,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 1.2304,
+              "eval_sec": 14.2595,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32543,
+                0.33401,
+                0.35593,
+                0.36836,
+                0.39128
+              ]
+            },
+            "random_matched": {
+              "mean_6wave_MRR_known_all": 0.34674,
+              "final_wave6_MRR_known_all": 0.39063,
+              "mean_6wave_MRR_cur_support_only": 0.3348,
+              "n_triggers": 3,
+              "triggered_waves": [
+                1,
+                2,
+                3
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.3333,
+              "adapt_sec": 0.8379,
+              "eval_sec": 13.4622,
+              "wave_MRR_known_all": [
+                0.30378,
+                0.32543,
+                0.33623,
+                0.3555,
+                0.36886,
+                0.39063
+              ]
+            },
+            "no_refresh": {
+              "mean_6wave_MRR_known_all": 0.34135,
+              "final_wave6_MRR_known_all": 0.38339,
+              "mean_6wave_MRR_cur_support_only": 0.32879,
+              "n_triggers": 0,
+              "triggered_waves": [],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.0,
+              "adapt_sec": 0.26,
+              "eval_sec": 14.6312,
+              "wave_MRR_known_all": [
+                0.29959,
+                0.32163,
+                0.3299,
+                0.35114,
+                0.36246,
+                0.38339
+              ]
+            },
+            "always_6of6": {
+              "mean_6wave_MRR_known_all": 0.34719,
+              "final_wave6_MRR_known_all": 0.39128,
+              "mean_6wave_MRR_cur_support_only": 0.33535,
+              "n_triggers": 6,
+              "triggered_waves": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.6667,
+              "adapt_sec": 1.4075,
+              "eval_sec": 15.1971,
+              "wave_MRR_known_all": [
+                0.30378,
+                0.32543,
+                0.33623,
+                0.35593,
+                0.37047,
+                0.39128
+              ]
+            }
+          }
+        },
+        {
+          "seed": 43,
+          "pattern": [
+            true,
+            false,
+            false,
+            true,
+            true,
+            false
+          ],
+          "exec_order": [
+            "dk_residual_plus_guard",
+            "endpoint_degree",
+            "deg_norm_edge_mass",
+            "edge_count_every_8000",
+            "random_matched",
+            "no_refresh",
+            "always_6of6",
+            "dk_residual_only"
+          ],
+          "pool_hashes": {
+            "base_sha256": "5b0cebb0f78cc06b628101b6830b192bffdfdb8742fde3196b351fc280df120c",
+            "benign_pool_sha256": "a0e316786cfd626a55ef12ca5ea862c7c7d74eb8d759ee4724dc706793905390",
+            "shock_pool_sha256": "1705409b7eb85f5c99cc738f1ccc15c700f241bddb976b81bb08b15a0571ac03"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.4155,
+              "raw_deg_min": 0,
+              "raw_deg_max": 322,
+              "deg_norm_mass_mean": 1.10127
+            },
+            {
+              "wave": 2,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 22.2452,
+              "raw_deg_min": 0,
+              "raw_deg_max": 319,
+              "deg_norm_mass_mean": 0.973705
+            },
+            {
+              "wave": 3,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.2963,
+              "raw_deg_min": 0,
+              "raw_deg_max": 319,
+              "deg_norm_mass_mean": 0.973395
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 26.1722,
+              "raw_deg_min": 0,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 1.091478
+            },
+            {
+              "wave": 5,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.4967,
+              "raw_deg_min": 0,
+              "raw_deg_max": 316,
+              "deg_norm_mass_mean": 1.091421
+            },
+            {
+              "wave": 6,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.318,
+              "raw_deg_min": 0,
+              "raw_deg_max": 317,
+              "deg_norm_mass_mean": 0.969211
+            }
+          ],
+          "policies": {
+            "dk_residual_plus_guard": {
+              "mean_6wave_MRR_known_all": 0.37451,
+              "final_wave6_MRR_known_all": 0.41442,
+              "mean_6wave_MRR_cur_support_only": 0.35516,
+              "n_triggers": 4,
+              "triggered_waves": [
+                1,
+                3,
+                4,
+                5
+              ],
+              "n_residual_only": 4,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.8571,
+              "adapt_sec": 1.51,
+              "eval_sec": 14.1567,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.34517,
+                0.3604,
+                0.38507,
+                0.40329,
+                0.41442
+              ]
+            },
+            "endpoint_degree": {
+              "mean_6wave_MRR_known_all": 0.3735,
+              "final_wave6_MRR_known_all": 0.41329,
+              "mean_6wave_MRR_cur_support_only": 0.35378,
+              "n_triggers": 2,
+              "triggered_waves": [
+                1,
+                4
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.8,
+              "adapt_sec": 0.5977,
+              "eval_sec": 12.3905,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.34517,
+                0.35323,
+                0.38507,
+                0.40551,
+                0.41329
+              ]
+            },
+            "deg_norm_edge_mass": {
+              "mean_6wave_MRR_known_all": 0.37332,
+              "final_wave6_MRR_known_all": 0.41442,
+              "mean_6wave_MRR_cur_support_only": 0.35353,
+              "n_triggers": 3,
+              "triggered_waves": [
+                1,
+                4,
+                5
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 1.0,
+              "adapt_sec": 0.8788,
+              "eval_sec": 13.2523,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.34517,
+                0.35323,
+                0.38507,
+                0.40329,
+                0.41442
+              ]
+            },
+            "edge_count_every_8000": {
+              "mean_6wave_MRR_known_all": 0.37499,
+              "final_wave6_MRR_known_all": 0.41301,
+              "mean_6wave_MRR_cur_support_only": 0.3557,
+              "n_triggers": 3,
+              "triggered_waves": [
+                2,
+                4,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.3333,
+              "adapt_sec": 0.8434,
+              "eval_sec": 13.5539,
+              "wave_MRR_known_all": [
+                0.33973,
+                0.349,
+                0.3576,
+                0.38507,
+                0.40551,
+                0.41301
+              ]
+            },
+            "random_matched": {
+              "mean_6wave_MRR_known_all": 0.37409,
+              "final_wave6_MRR_known_all": 0.41301,
+              "mean_6wave_MRR_cur_support_only": 0.35551,
+              "n_triggers": 4,
+              "triggered_waves": [
+                1,
+                2,
+                3,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.2857,
+              "adapt_sec": 1.2963,
+              "eval_sec": 14.4957,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.349,
+                0.3604,
+                0.38013,
+                0.40324,
+                0.41301
+              ]
+            },
+            "no_refresh": {
+              "mean_6wave_MRR_known_all": 0.36831,
+              "final_wave6_MRR_known_all": 0.40379,
+              "mean_6wave_MRR_cur_support_only": 0.34946,
+              "n_triggers": 0,
+              "triggered_waves": [],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.0,
+              "adapt_sec": 0.5791,
+              "eval_sec": 9.735,
+              "wave_MRR_known_all": [
+                0.33973,
+                0.34567,
+                0.35347,
+                0.37222,
+                0.39497,
+                0.40379
+              ]
+            },
+            "always_6of6": {
+              "mean_6wave_MRR_known_all": 0.37492,
+              "final_wave6_MRR_known_all": 0.41301,
+              "mean_6wave_MRR_cur_support_only": 0.35577,
+              "n_triggers": 6,
+              "triggered_waves": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "n_residual_only": 0,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.6667,
+              "adapt_sec": 1.2224,
+              "eval_sec": 9.0481,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.349,
+                0.3604,
+                0.38507,
+                0.40329,
+                0.41301
+              ]
+            },
+            "dk_residual_only": {
+              "mean_6wave_MRR_known_all": 0.37451,
+              "final_wave6_MRR_known_all": 0.41442,
+              "mean_6wave_MRR_cur_support_only": 0.35516,
+              "n_triggers": 4,
+              "triggered_waves": [
+                1,
+                3,
+                4,
+                5
+              ],
+              "n_residual_only": 4,
+              "n_guard_only": 0,
+              "n_both": 0,
+              "event_f1": 0.8571,
+              "adapt_sec": 1.0787,
+              "eval_sec": 9.6432,
+              "wave_MRR_known_all": [
+                0.33873,
+                0.34517,
+                0.3604,
+                0.38507,
+                0.40329,
+                0.41442
+              ]
+            }
+          }
+        },
+        {
+          "seed": 44,
+          "pattern": [
+            false,
+            false,
+            true,
+            true,
+            false,
+            true
+          ],
+          "exec_order": [
+            "dk_residual_plus_guard",
+            "deg_norm_edge_mass",
+            "edge_count_every_8000",
+            "random_matched",
+            "no_refresh",
+            "always_6of6",
+            "dk_residual_only",
+            "endpoint_degree"
+          ],
+          "pool_hashes": {
+            "base_sha256": "7c4dc4c26bceec4eac4b20e940157333a71e4f4f5a5698cf981beefad5590adf",
+            "benign_pool_sha256": "381dba833d0e5222181550508ca3db15a2d7beaa66a4c3c6adf7ee214581f8ca",
+            "shock_pool_sha256": "8985a4716abcf277bd3038786083738e7d2b5db52c5b544f9e5b2f83478b4ef6"
+          },
+          "wave_stats": [
+            {
+              "wave": 1,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.7488,
+              "raw_deg_min": 0,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 0.97118
+            },
+            {
+              "wave": 2,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 22.6908,
+              "raw_deg_min": 0,
+              "raw_deg_max": 316,
+              "deg_norm_mass_mean": 0.976885
+            },
+            {
+              "wave": 3,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.5845,
+              "raw_deg_min": 0,
+              "raw_deg_max": 353,
+              "deg_norm_mass_mean": 1.096003
+            },
+            {
+              "wave": 4,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.665,
+              "raw_deg_min": 0,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 1.096672
+            },
+            {
+              "wave": 5,
+              "is_shock": false,
+              "n_edges": 4000,
+              "raw_deg_mean": 23.0485,
+              "raw_deg_min": 0,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 0.972366
+            },
+            {
+              "wave": 6,
+              "is_shock": true,
+              "n_edges": 4000,
+              "raw_deg_mean": 24.5723,
+              "raw_deg_min": 0,
+              "raw_deg_max": 315,
+              "deg_norm_mass_mean": 1.095388
+            }
+          ],
+          "policies": {
+            "dk_residual_plus_guard": {
+              "mean_6wave_MRR_known_all": 0.34538,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33054,
               "n_triggers": 4,
               "triggered_waves": [
                 2,
@@ -9907,21 +12119,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.8571,
-              "adapt_sec": 1.1151,
-              "eval_sec": 13.0542,
+              "adapt_sec": 1.2488,
+              "eval_sec": 9.8788,
               "wave_MRR_known_all": [
-                0.30959,
-                0.3434,
-                0.35945,
-                0.37791,
-                0.39486,
-                0.41748
+                0.29449,
+                0.30307,
+                0.33632,
+                0.36581,
+                0.37284,
+                0.39975
               ]
             },
             "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.36549,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34622,
+              "mean_6wave_MRR_known_all": 0.34475,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33016,
               "n_triggers": 3,
               "triggered_waves": [
                 3,
@@ -9932,21 +12144,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.7423,
-              "eval_sec": 8.2231,
+              "adapt_sec": 0.75,
+              "eval_sec": 8.7292,
               "wave_MRR_known_all": [
-                0.30959,
-                0.33367,
-                0.35945,
-                0.37791,
-                0.39486,
-                0.41748
+                0.29449,
+                0.29928,
+                0.33632,
+                0.36581,
+                0.37284,
+                0.39975
               ]
             },
             "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.3669,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34754,
+              "mean_6wave_MRR_known_all": 0.34478,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33005,
               "n_triggers": 3,
               "triggered_waves": [
                 2,
@@ -9957,21 +12169,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.6667,
-              "adapt_sec": 0.7641,
-              "eval_sec": 8.4899,
+              "adapt_sec": 1.1042,
+              "eval_sec": 7.1484,
               "wave_MRR_known_all": [
-                0.30959,
-                0.3434,
-                0.35814,
-                0.37791,
-                0.39486,
-                0.41748
+                0.29449,
+                0.30307,
+                0.33273,
+                0.36581,
+                0.37284,
+                0.39975
               ]
             },
             "random_matched": {
-              "mean_6wave_MRR_known_all": 0.36757,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34845,
+              "mean_6wave_MRR_known_all": 0.34549,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33131,
               "n_triggers": 4,
               "triggered_waves": [
                 1,
@@ -9983,42 +12195,42 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.5714,
-              "adapt_sec": 1.0125,
-              "eval_sec": 10.5052,
+              "adapt_sec": 0.8845,
+              "eval_sec": 4.1616,
               "wave_MRR_known_all": [
-                0.31518,
-                0.3434,
-                0.35945,
-                0.37592,
-                0.39402,
-                0.41748
+                0.2975,
+                0.30307,
+                0.33632,
+                0.36429,
+                0.37204,
+                0.39975
               ]
             },
             "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.35786,
-              "final_wave6_MRR_known_all": 0.40121,
-              "mean_6wave_MRR_cur_support_only": 0.33911,
+              "mean_6wave_MRR_known_all": 0.33903,
+              "final_wave6_MRR_known_all": 0.3862,
+              "mean_6wave_MRR_cur_support_only": 0.32611,
               "n_triggers": 0,
               "triggered_waves": [],
               "n_residual_only": 0,
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.0,
-              "adapt_sec": 0.5971,
-              "eval_sec": 8.3543,
+              "adapt_sec": 0.2375,
+              "eval_sec": 4.2766,
               "wave_MRR_known_all": [
-                0.30959,
-                0.33367,
-                0.34857,
-                0.36848,
-                0.38565,
-                0.40121
+                0.29449,
+                0.29928,
+                0.32998,
+                0.35873,
+                0.36551,
+                0.3862
               ]
             },
             "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.36787,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34791,
+              "mean_6wave_MRR_known_all": 0.34575,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33098,
               "n_triggers": 6,
               "triggered_waves": [
                 1,
@@ -10032,21 +12244,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.6667,
-              "adapt_sec": 1.2874,
-              "eval_sec": 6.484,
+              "adapt_sec": 1.3984,
+              "eval_sec": 13.9714,
               "wave_MRR_known_all": [
-                0.31518,
-                0.3434,
-                0.35945,
-                0.37791,
-                0.3938,
-                0.41748
+                0.2975,
+                0.30307,
+                0.33632,
+                0.36581,
+                0.37204,
+                0.39975
               ]
             },
             "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.36712,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34772,
+              "mean_6wave_MRR_known_all": 0.34538,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33054,
               "n_triggers": 4,
               "triggered_waves": [
                 2,
@@ -10058,21 +12270,21 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 0.8571,
-              "adapt_sec": 0.9902,
-              "eval_sec": 4.3103,
+              "adapt_sec": 1.1528,
+              "eval_sec": 14.1783,
               "wave_MRR_known_all": [
-                0.30959,
-                0.3434,
-                0.35945,
-                0.37791,
-                0.39486,
-                0.41748
+                0.29449,
+                0.30307,
+                0.33632,
+                0.36581,
+                0.37284,
+                0.39975
               ]
             },
             "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.36549,
-              "final_wave6_MRR_known_all": 0.41748,
-              "mean_6wave_MRR_cur_support_only": 0.34622,
+              "mean_6wave_MRR_known_all": 0.34475,
+              "final_wave6_MRR_known_all": 0.39975,
+              "mean_6wave_MRR_cur_support_only": 0.33016,
               "n_triggers": 3,
               "triggered_waves": [
                 3,
@@ -10083,1196 +12295,27 @@
               "n_guard_only": 0,
               "n_both": 0,
               "event_f1": 1.0,
-              "adapt_sec": 0.7303,
-              "eval_sec": 5.712,
+              "adapt_sec": 1.22,
+              "eval_sec": 14.9542,
               "wave_MRR_known_all": [
-                0.30959,
-                0.33367,
-                0.35945,
-                0.37791,
-                0.39486,
-                0.41748
-              ]
-            }
-          }
-        }
-      ]
-    },
-    "sub_3b_degree_matched_spectral_bridge": {
-      "protocol_note": "fixed_entity_replay_stream_reporting_both_known_all_and_cur_support_only",
-      "k_edges_per_wave_exact": 4000,
-      "calibration_seed100": {
-        "tau_dk": 0.034982,
-        "val_benign_dk": [
-          0.032459,
-          0.027776,
-          0.023038
-        ],
-        "val_shock_dk": [
-          0.052178,
-          0.044864,
-          0.037505
-        ],
-        "tau_deg": 24.12,
-        "deg_high_is_shock": true,
-        "val_benign_deg": [
-          24.42,
-          23.33,
-          23.05
-        ],
-        "val_shock_deg": [
-          24.84,
-          24.27,
-          24.8
-        ],
-        "tau_mass": 1.03463,
-        "mass_high_is_shock": false
-      },
-      "aggregate_3seeds": {
-        "dk_residual_plus_guard": {
-          "mean_6wave_MRR_known_all": 0.3713,
-          "std_6wave_MRR_known_all": 0.0119,
-          "final_wave6_MRR_known_all": 0.422,
-          "mean_6wave_MRR_cur_support_only": 0.3511,
-          "mean_triggers_of_6": 3.0,
-          "sum_residual_only": 9,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.667,
-          "mean_adapt_sec": 1.124,
-          "triggered_waves_per_seed": [
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ]
-          ]
-        },
-        "dk_residual_only": {
-          "mean_6wave_MRR_known_all": 0.3713,
-          "std_6wave_MRR_known_all": 0.0119,
-          "final_wave6_MRR_known_all": 0.422,
-          "mean_6wave_MRR_cur_support_only": 0.3512,
-          "mean_triggers_of_6": 3.0,
-          "sum_residual_only": 9,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.667,
-          "mean_adapt_sec": 1.035,
-          "triggered_waves_per_seed": [
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ]
-          ]
-        },
-        "endpoint_degree": {
-          "mean_6wave_MRR_known_all": 0.3718,
-          "std_6wave_MRR_known_all": 0.0119,
-          "final_wave6_MRR_known_all": 0.4209,
-          "mean_6wave_MRR_cur_support_only": 0.352,
-          "mean_triggers_of_6": 3.0,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.552,
-          "mean_adapt_sec": 0.968,
-          "triggered_waves_per_seed": [
-            [
-              1,
-              3,
-              5
-            ],
-            [
-              1,
-              4
-            ],
-            [
-              3,
-              4,
-              5,
-              6
-            ]
-          ]
-        },
-        "deg_norm_edge_mass": {
-          "mean_6wave_MRR_known_all": 0.3706,
-          "std_6wave_MRR_known_all": 0.01,
-          "final_wave6_MRR_known_all": 0.4177,
-          "mean_6wave_MRR_cur_support_only": 0.3502,
-          "mean_triggers_of_6": 2.67,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.222,
-          "mean_adapt_sec": 0.897,
-          "triggered_waves_per_seed": [
-            [
-              2,
-              3,
-              5
-            ],
-            [
-              2,
-              3
-            ],
-            [
-              1,
-              3,
-              5
-            ]
-          ]
-        },
-        "edge_count_every_8000": {
-          "mean_6wave_MRR_known_all": 0.3713,
-          "std_6wave_MRR_known_all": 0.0119,
-          "final_wave6_MRR_known_all": 0.422,
-          "mean_6wave_MRR_cur_support_only": 0.3512,
-          "mean_triggers_of_6": 3.0,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.667,
-          "mean_adapt_sec": 0.914,
-          "triggered_waves_per_seed": [
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ],
-            [
-              2,
-              4,
-              6
-            ]
-          ]
-        },
-        "random_matched": {
-          "mean_6wave_MRR_known_all": 0.3705,
-          "std_6wave_MRR_known_all": 0.011,
-          "final_wave6_MRR_known_all": 0.4183,
-          "mean_6wave_MRR_cur_support_only": 0.3502,
-          "mean_triggers_of_6": 3.0,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.333,
-          "mean_adapt_sec": 0.84,
-          "triggered_waves_per_seed": [
-            [
-              1,
-              2,
-              3
-            ],
-            [
-              1,
-              3,
-              6
-            ],
-            [
-              1,
-              2,
-              4
-            ]
-          ]
-        },
-        "no_refresh": {
-          "mean_6wave_MRR_known_all": 0.3672,
-          "std_6wave_MRR_known_all": 0.0136,
-          "final_wave6_MRR_known_all": 0.4112,
-          "mean_6wave_MRR_cur_support_only": 0.3476,
-          "mean_triggers_of_6": 0.0,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.0,
-          "mean_adapt_sec": 0.417,
-          "triggered_waves_per_seed": [
-            [],
-            [],
-            []
-          ]
-        },
-        "always_6of6": {
-          "mean_6wave_MRR_known_all": 0.3721,
-          "std_6wave_MRR_known_all": 0.0113,
-          "final_wave6_MRR_known_all": 0.422,
-          "mean_6wave_MRR_cur_support_only": 0.3517,
-          "mean_triggers_of_6": 6.0,
-          "sum_residual_only": 0,
-          "sum_guard_only": 0,
-          "sum_both": 0,
-          "mean_event_F1": 0.667,
-          "mean_adapt_sec": 1.514,
-          "triggered_waves_per_seed": [
-            [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6
-            ],
-            [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6
-            ],
-            [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6
-            ]
-          ]
-        }
-      },
-      "paired_t_ci": {
-        "dk_guard_minus_edge_count_every_8000": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": 0.0,
-            "std_diff": 0.0,
-            "ci95_lo": 0.0,
-            "ci95_hi": 0.0,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": 0.0,
-            "std_diff": 0.0,
-            "ci95_lo": 0.0,
-            "ci95_hi": 0.0,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": 0.21,
-            "std_diff": 0.25032,
-            "ci95_lo": -0.41185,
-            "ci95_hi": 0.83185,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.1374,
-              0.4886,
-              0.004
-            ]
-          }
-        },
-        "dk_guard_minus_endpoint_degree": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": -0.00054,
-            "std_diff": 0.00047,
-            "ci95_lo": -0.00169,
-            "ci95_hi": 0.00062,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              -0.00107,
-              -0.00033,
-              -0.00021
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": 0.1143,
-            "std_diff": 0.77938,
-            "ci95_lo": -1.82181,
-            "ci95_hi": 2.05041,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              1.0,
-              -0.4667,
-              -0.1904
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": 0.15617,
-            "std_diff": 0.43051,
-            "ci95_lo": -0.9133,
-            "ci95_hi": 1.22563,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              -0.1846,
-              0.64,
-              0.0131
-            ]
-          }
-        },
-        "dk_guard_minus_deg_norm_edge_mass": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": 0.00064,
-            "std_diff": 0.00201,
-            "ci95_lo": -0.00436,
-            "ci95_hi": 0.00565,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              -0.00033,
-              0.00296,
-              -0.0007
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": 0.44447,
-            "std_diff": 0.19246,
-            "ci95_lo": -0.03364,
-            "ci95_hi": 0.92257,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.6667,
-              0.3333,
-              0.3334
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": 0.2264,
-            "std_diff": 0.46433,
-            "ci95_lo": -0.92708,
-            "ci95_hi": 1.37988,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.1299,
-              0.7314,
-              -0.1821
-            ]
-          }
-        },
-        "dk_guard_minus_random_matched": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": 0.00073,
-            "std_diff": 0.00093,
-            "ci95_lo": -0.00157,
-            "ci95_hi": 0.00303,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.0004,
-              0.00178,
-              2e-05
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": 0.33337,
-            "std_diff": 0.33335,
-            "ci95_lo": -0.49473,
-            "ci95_hi": 1.16146,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.6667,
-              0.0,
-              0.3334
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": 0.28353,
-            "std_diff": 0.24672,
-            "ci95_lo": -0.32936,
-            "ci95_hi": 0.89643,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.1032,
-              0.5647,
-              0.1827
-            ]
-          }
-        },
-        "dk_guard_minus_no_refresh": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": 0.00408,
-            "std_diff": 0.00235,
-            "ci95_lo": -0.00177,
-            "ci95_hi": 0.00992,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.00622,
-              0.00156,
-              0.00445
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": 0.66667,
-            "std_diff": 0.33335,
-            "ci95_lo": -0.16143,
-            "ci95_hi": 1.49476,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              1.0,
-              0.3333,
-              0.6667
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": 0.70737,
-            "std_diff": 0.03969,
-            "ci95_lo": 0.60876,
-            "ci95_hi": 0.80597,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.6622,
-              0.7232,
-              0.7367
-            ]
-          }
-        },
-        "dk_guard_minus_always_6of6": {
-          "mean_6wave_MRR_known_all": {
-            "n_seeds": 3,
-            "mean_diff": -0.00086,
-            "std_diff": 0.00084,
-            "ci95_lo": -0.00294,
-            "ci95_hi": 0.00122,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              -0.0016,
-              5e-05,
-              -0.00103
-            ]
-          },
-          "event_f1": {
-            "n_seeds": 3,
-            "mean_diff": -3e-05,
-            "std_diff": 0.33335,
-            "ci95_lo": -0.82813,
-            "ci95_hi": 0.82806,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              0.3333,
-              -0.3334,
-              0.0
-            ]
-          },
-          "adapt_sec": {
-            "n_seeds": 3,
-            "mean_diff": -0.3901,
-            "std_diff": 0.39769,
-            "ci95_lo": -1.37804,
-            "ci95_hi": 0.59784,
-            "t_crit": 4.3027,
-            "per_seed_diffs": [
-              -0.7779,
-              0.0168,
-              -0.4092
-            ]
-          }
-        }
-      },
-      "per_seed": [
-        {
-          "seed": 42,
-          "pattern": [
-            false,
-            true,
-            false,
-            true,
-            false,
-            true
-          ],
-          "exec_order": [
-            "dk_residual_plus_guard",
-            "dk_residual_only",
-            "endpoint_degree",
-            "deg_norm_edge_mass",
-            "edge_count_every_8000",
-            "random_matched",
-            "no_refresh",
-            "always_6of6"
-          ],
-          "policies": {
-            "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.36992,
-              "final_wave6_MRR_known_all": 0.42199,
-              "mean_6wave_MRR_cur_support_only": 0.35203,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 1.0,
-              "adapt_sec": 1.0099,
-              "eval_sec": 14.835,
-              "wave_MRR_known_all": [
-                0.31597,
-                0.3404,
-                0.36004,
-                0.38093,
-                0.40017,
-                0.42199
-              ]
-            },
-            "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.36992,
-              "final_wave6_MRR_known_all": 0.42199,
-              "mean_6wave_MRR_cur_support_only": 0.35208,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 1.0,
-              "adapt_sec": 0.9655,
-              "eval_sec": 15.0667,
-              "wave_MRR_known_all": [
-                0.31597,
-                0.3404,
-                0.36004,
-                0.38093,
-                0.40017,
-                0.42199
-              ]
-            },
-            "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.37099,
-              "final_wave6_MRR_known_all": 0.4186,
-              "mean_6wave_MRR_cur_support_only": 0.35301,
-              "n_triggers": 3,
-              "triggered_waves": [
-                1,
-                3,
-                5
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 1.1945,
-              "eval_sec": 15.3829,
-              "wave_MRR_known_all": [
-                0.31941,
-                0.34138,
-                0.36507,
-                0.38014,
-                0.40132,
-                0.4186
-              ]
-            },
-            "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.37025,
-              "final_wave6_MRR_known_all": 0.4186,
-              "mean_6wave_MRR_cur_support_only": 0.35163,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                3,
-                5
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.88,
-              "eval_sec": 15.5182,
-              "wave_MRR_known_all": [
-                0.31597,
-                0.3404,
-                0.36507,
-                0.38014,
-                0.40132,
-                0.4186
-              ]
-            },
-            "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.36992,
-              "final_wave6_MRR_known_all": 0.42199,
-              "mean_6wave_MRR_cur_support_only": 0.35208,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 1.0,
-              "adapt_sec": 0.8725,
-              "eval_sec": 12.913,
-              "wave_MRR_known_all": [
-                0.31597,
-                0.3404,
-                0.36004,
-                0.38093,
-                0.40017,
-                0.42199
-              ]
-            },
-            "random_matched": {
-              "mean_6wave_MRR_known_all": 0.36952,
-              "final_wave6_MRR_known_all": 0.41427,
-              "mean_6wave_MRR_cur_support_only": 0.35174,
-              "n_triggers": 3,
-              "triggered_waves": [
-                1,
-                2,
-                3
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.9067,
-              "eval_sec": 12.7756,
-              "wave_MRR_known_all": [
-                0.31941,
-                0.3404,
-                0.36507,
-                0.3801,
-                0.39788,
-                0.41427
-              ]
-            },
-            "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.3637,
-              "final_wave6_MRR_known_all": 0.4086,
-              "mean_6wave_MRR_cur_support_only": 0.34482,
-              "n_triggers": 0,
-              "triggered_waves": [],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 0.3477,
-              "eval_sec": 12.5723,
-              "wave_MRR_known_all": [
-                0.31597,
-                0.3372,
-                0.35637,
-                0.37321,
-                0.39087,
-                0.4086
-              ]
-            },
-            "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.37152,
-              "final_wave6_MRR_known_all": 0.42199,
-              "mean_6wave_MRR_cur_support_only": 0.35351,
-              "n_triggers": 6,
-              "triggered_waves": [
-                1,
-                2,
-                3,
-                4,
-                5,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.7878,
-              "eval_sec": 13.4109,
-              "wave_MRR_known_all": [
-                0.31941,
-                0.3404,
-                0.36507,
-                0.38093,
-                0.40132,
-                0.42199
-              ]
-            }
-          }
-        },
-        {
-          "seed": 43,
-          "pattern": [
-            true,
-            false,
-            false,
-            true,
-            true,
-            false
-          ],
-          "exec_order": [
-            "dk_residual_plus_guard",
-            "endpoint_degree",
-            "deg_norm_edge_mass",
-            "edge_count_every_8000",
-            "random_matched",
-            "no_refresh",
-            "always_6of6",
-            "dk_residual_only"
-          ],
-          "policies": {
-            "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.3838,
-              "final_wave6_MRR_known_all": 0.43052,
-              "mean_6wave_MRR_cur_support_only": 0.36386,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 1.3236,
-              "eval_sec": 7.0836,
-              "wave_MRR_known_all": [
-                0.33495,
-                0.34804,
-                0.36999,
-                0.4015,
-                0.41781,
-                0.43052
-              ]
-            },
-            "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.38413,
-              "final_wave6_MRR_known_all": 0.43059,
-              "mean_6wave_MRR_cur_support_only": 0.36437,
-              "n_triggers": 2,
-              "triggered_waves": [
-                1,
-                4
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.8,
-              "adapt_sec": 0.6836,
-              "eval_sec": 12.0362,
-              "wave_MRR_known_all": [
-                0.33354,
-                0.34992,
-                0.37142,
-                0.4015,
-                0.41781,
-                0.43059
-              ]
-            },
-            "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.38084,
-              "final_wave6_MRR_known_all": 0.42395,
-              "mean_6wave_MRR_cur_support_only": 0.36019,
-              "n_triggers": 2,
-              "triggered_waves": [
-                2,
-                3
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 0.5922,
-              "eval_sec": 7.8043,
-              "wave_MRR_known_all": [
-                0.33495,
-                0.34804,
-                0.3705,
-                0.39647,
-                0.41115,
-                0.42395
-              ]
-            },
-            "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.3838,
-              "final_wave6_MRR_known_all": 0.43052,
-              "mean_6wave_MRR_cur_support_only": 0.36386,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.835,
-              "eval_sec": 11.192,
-              "wave_MRR_known_all": [
-                0.33495,
-                0.34804,
-                0.36999,
-                0.4015,
-                0.41781,
-                0.43052
-              ]
-            },
-            "random_matched": {
-              "mean_6wave_MRR_known_all": 0.38202,
-              "final_wave6_MRR_known_all": 0.43052,
-              "mean_6wave_MRR_cur_support_only": 0.36173,
-              "n_triggers": 3,
-              "triggered_waves": [
-                1,
-                3,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.7589,
-              "eval_sec": 8.4153,
-              "wave_MRR_known_all": [
-                0.33354,
-                0.34992,
-                0.3705,
-                0.39647,
-                0.41115,
-                0.43052
-              ]
-            },
-            "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.38224,
-              "final_wave6_MRR_known_all": 0.42386,
-              "mean_6wave_MRR_cur_support_only": 0.36301,
-              "n_triggers": 0,
-              "triggered_waves": [],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 0.6004,
-              "eval_sec": 8.273,
-              "wave_MRR_known_all": [
-                0.33495,
-                0.35254,
-                0.37432,
-                0.39668,
-                0.41109,
-                0.42386
-              ]
-            },
-            "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.38375,
-              "final_wave6_MRR_known_all": 0.43052,
-              "mean_6wave_MRR_cur_support_only": 0.36357,
-              "n_triggers": 6,
-              "triggered_waves": [
-                1,
-                2,
-                3,
-                4,
-                5,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.3068,
-              "eval_sec": 6.376,
-              "wave_MRR_known_all": [
-                0.33354,
-                0.34804,
-                0.3705,
-                0.4015,
-                0.41842,
-                0.43052
-              ]
-            },
-            "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.3838,
-              "final_wave6_MRR_known_all": 0.43052,
-              "mean_6wave_MRR_cur_support_only": 0.36386,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.8364,
-              "eval_sec": 4.3043,
-              "wave_MRR_known_all": [
-                0.33495,
-                0.34804,
-                0.36999,
-                0.4015,
-                0.41781,
-                0.43052
-              ]
-            }
-          }
-        },
-        {
-          "seed": 44,
-          "pattern": [
-            false,
-            false,
-            true,
-            true,
-            false,
-            true
-          ],
-          "exec_order": [
-            "dk_residual_plus_guard",
-            "deg_norm_edge_mass",
-            "edge_count_every_8000",
-            "random_matched",
-            "no_refresh",
-            "always_6of6",
-            "dk_residual_only",
-            "endpoint_degree"
-          ],
-          "policies": {
-            "dk_residual_plus_guard": {
-              "mean_6wave_MRR_known_all": 0.36012,
-              "final_wave6_MRR_known_all": 0.41341,
-              "mean_6wave_MRR_cur_support_only": 0.33752,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.0381,
-              "eval_sec": 14.7673,
-              "wave_MRR_known_all": [
-                0.31019,
-                0.33204,
-                0.34889,
-                0.3639,
-                0.39227,
-                0.41341
-              ]
-            },
-            "deg_norm_edge_mass": {
-              "mean_6wave_MRR_known_all": 0.36082,
-              "final_wave6_MRR_known_all": 0.41058,
-              "mean_6wave_MRR_cur_support_only": 0.33865,
-              "n_triggers": 3,
-              "triggered_waves": [
-                1,
-                3,
-                5
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 1.2202,
-              "eval_sec": 14.5967,
-              "wave_MRR_known_all": [
-                0.31335,
-                0.33307,
-                0.35062,
-                0.36369,
-                0.3936,
-                0.41058
-              ]
-            },
-            "edge_count_every_8000": {
-              "mean_6wave_MRR_known_all": 0.36012,
-              "final_wave6_MRR_known_all": 0.41341,
-              "mean_6wave_MRR_cur_support_only": 0.33752,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.0341,
-              "eval_sec": 14.7429,
-              "wave_MRR_known_all": [
-                0.31019,
-                0.33204,
-                0.34889,
-                0.3639,
-                0.39227,
-                0.41341
-              ]
-            },
-            "random_matched": {
-              "mean_6wave_MRR_known_all": 0.3601,
-              "final_wave6_MRR_known_all": 0.41016,
-              "mean_6wave_MRR_cur_support_only": 0.33725,
-              "n_triggers": 3,
-              "triggered_waves": [
-                1,
-                2,
-                4
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.3333,
-              "adapt_sec": 0.8554,
-              "eval_sec": 15.2153,
-              "wave_MRR_known_all": [
-                0.31335,
-                0.33204,
-                0.34889,
-                0.3639,
-                0.39227,
-                0.41016
-              ]
-            },
-            "no_refresh": {
-              "mean_6wave_MRR_known_all": 0.35567,
-              "final_wave6_MRR_known_all": 0.40103,
-              "mean_6wave_MRR_cur_support_only": 0.33486,
-              "n_triggers": 0,
-              "triggered_waves": [],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.0,
-              "adapt_sec": 0.3014,
-              "eval_sec": 15.0724,
-              "wave_MRR_known_all": [
-                0.31019,
-                0.33026,
-                0.34689,
-                0.36087,
-                0.38478,
-                0.40103
-              ]
-            },
-            "always_6of6": {
-              "mean_6wave_MRR_known_all": 0.36115,
-              "final_wave6_MRR_known_all": 0.41341,
-              "mean_6wave_MRR_cur_support_only": 0.33811,
-              "n_triggers": 6,
-              "triggered_waves": [
-                1,
-                2,
-                3,
-                4,
-                5,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.4473,
-              "eval_sec": 12.7053,
-              "wave_MRR_known_all": [
-                0.31335,
-                0.33204,
-                0.35062,
-                0.3639,
-                0.3936,
-                0.41341
-              ]
-            },
-            "dk_residual_only": {
-              "mean_6wave_MRR_known_all": 0.36012,
-              "final_wave6_MRR_known_all": 0.41341,
-              "mean_6wave_MRR_cur_support_only": 0.33752,
-              "n_triggers": 3,
-              "triggered_waves": [
-                2,
-                4,
-                6
-              ],
-              "n_residual_only": 3,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.6667,
-              "adapt_sec": 1.3022,
-              "eval_sec": 13.0486,
-              "wave_MRR_known_all": [
-                0.31019,
-                0.33204,
-                0.34889,
-                0.3639,
-                0.39227,
-                0.41341
-              ]
-            },
-            "endpoint_degree": {
-              "mean_6wave_MRR_known_all": 0.36033,
-              "final_wave6_MRR_known_all": 0.41341,
-              "mean_6wave_MRR_cur_support_only": 0.33849,
-              "n_triggers": 4,
-              "triggered_waves": [
-                3,
-                4,
-                5,
-                6
-              ],
-              "n_residual_only": 0,
-              "n_guard_only": 0,
-              "n_both": 0,
-              "event_f1": 0.8571,
-              "adapt_sec": 1.025,
-              "eval_sec": 11.5778,
-              "wave_MRR_known_all": [
-                0.31019,
-                0.33026,
-                0.35062,
-                0.3639,
-                0.3936,
-                0.41341
+                0.29449,
+                0.29928,
+                0.33632,
+                0.36581,
+                0.37284,
+                0.39975
               ]
             }
           }
         }
       ]
     }
+  },
+  "part3_rerun_provenance": {
+    "device": "NVIDIA A100-SXM4-40GB",
+    "git_sha": "b7f6af7c642f7abcff4b29ee484730038994172f",
+    "git_dirty": true,
+    "script_path": "NSR/hpr/bench_dual_timescale_final.py",
+    "script_sha256": "88a5b21b9e8076e2c6a7e5b7d1e546e1400d2bc1225a553735be2c358815ab83"
   }
 }

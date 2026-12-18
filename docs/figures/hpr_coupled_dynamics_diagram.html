@@ -50,7 +50,7 @@
           HPR 双时间尺度谱稳定性与关系可塑性：5-Seed A100 公平归因与理论看板
         </h1>
         <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
-          点击任意脑区查看抗反例严格数学定理（含 60° 旋转与 4 节点 Hadamard 反例）；切换下方看板查看 5-Seed 配对 t-CI、反事实删除及 3A/3B 等边/等度数回放结果。
+          点击任意脑区查看抗反例严格数学定理（含 60° 旋转与 4 节点 Hadamard 反例）；切换下方看板查看 5-Seed 配对 Student-t CI、反事实删除及 3A/3B 等边/度分位分层回放结果。
         </p>
       </div>
       <div class="flex items-center gap-2 text-xs font-mono text-[var(--muted-foreground)] shrink-0">
@@ -286,11 +286,11 @@
         badge: "彻底修复 Guard 充分性反例 · 5-Seed FB/WN 均以配对 t₄ CI 显著胜 Always",
         equations: [
           "1) Theorem 1 (条件 A: δ̃_d = λ_min(H) − λ'_{d+1} > 0) & Corollary 1.1 (条件 B: ‖ΔS‖_2 < δ_d/2):\n   条件 A ⇒ min_Q ‖U'_d − U_d Q‖_F ≤ √(2d)·R_DK / δ̃_d\n   条件 B ⇒ δ̃_d ≥ δ_d − 2‖ΔS‖_2 > 0 (500/500 随机扰动 0 违例，测的是残差界!)",
-          "2) Proposition 1.2 (Guard-Band 精确适用边界 + 60° 反例):\n   一般扰动: δ̂_Ritz < 0 仅证 U_d 非精确前 d 特征空间，不推 δ̃_d ≤ 0!\n   (2×2 60° 旋转 & 6 节点二部图: δ̂_Ritz = −0.10 而真实 δ̃_d = +0.05 > 0)\n   零残差不变子空间 (R_DK=0, 如 4 节点 Hadamard): δ̂_Ritz ≤ 0 才认证 δ̃_d ≤ 0",
-          "3) 生产代码实测 (QR 单 SpMM, 正交误差 5.00e-8):\n   默认 residual_only (guard 独发: WN 0/40, FB 0/40, KIN 8 次反而拉低 F1 0.95→0.74)"
+          "2) Proposition 1.2 (Guard-Band 精确适用边界 + 60° 反例):\n   一般扰动: δ̂_Ritz < 0 仅证 U_d 非精确前 d 特征空间，不推 δ̃_d ≤ 0!\n   (2×2 60° 旋转 & 6 节点二部图: δ̂_Ritz = −0.10 而真实 δ̃_d = +0.05 > 0)\n   零残差不变子空间 (R_DK=0, 如 4 节点 Hadamard, 真实 δ̃_d = 0): δ̂_Ritz ≤ 0 才认证 δ̃_d ≤ 0",
+          "3) 生产代码实测 (QR 单 SpMM, 正交误差 5.00e-8):\n   默认 residual_only (guard 独发: WN 0/40, FB 0/40, KIN 8 次拉低 F1 0.95→0.74; 计时保守含 guard 投影计算)"
         ],
         bio: "将高频角色/关系适应与低频谱巩固解耦，直接对应海马快学习与睡眠慢巩固的稳定性–可塑性机制。",
-        metrics: "FB 5-Seed residual_only vs always: New +0.0076 / H_avg +0.0042 / Adapt −4.65s (1.91×, 全 t₄ CI 排除 0); 变规模流上诚实记录与 edge_count 打平"
+        metrics: "FB 5-Seed residual_only vs always: New +0.0076 / H_avg +0.0042 / Adapt −4.65s (1.91×, 配对 Student-t CI 排除 0; A+E 差 −3.57s 跨 0); 变规模流与 edge_count 未检出显著差"
       },
       pfc: {
         title: "③ PFC–基底节 半群涟漪 (Propositions 2 & 3)",
@@ -298,8 +298,8 @@
         accent: "var(--chart-3)",
         badge: "补全递归表项量词 · 删去缺概率空间的命中概率下界 · 4D 环面明确为答题准确率",
         equations: [
-          "1) Proposition 2 (闭半群递归归纳 & 对合反自同构):\n   假设 ∀a,b ∈ R_0 (或全部可达中间乘积) 满足 argmax_r C(a,b,r) = a ⊗ b;\n   确定性表为 O(K²) (稠密分布需 O(K³)); 满足反自同构 (x⊗y)⁻¹ = y⁻¹⊗x⁻¹ 时反转精确对调折叠",
-          "2) Proposition 3 (确定性球体积与全局束级交汇):\n   距离 d(h,t)=L, 围长 > 2⌊L/2⌋ 时球体积精确为 Θ((k−1)^{⌊L/2⌋}); 4D 环面为多项式 ≤(2r+1)⁴;\n   全局束级单调共享测地线 ⇒ O(bL) 确定交汇 (已移除缺乏随机模型的概率下界)",
+          "1) Proposition 2 (闭半群递归归纳 & 对合反自同构):\n   Claim 1 (闭合情形): ∀a,b ∈ R_0 满足 argmax_r C(a,b,r) = a ⊗ b ⇒ 任意长度归纳成立, 确定性表 O(K²);\n   Claim 2 (非闭合/反自同构): 独立给出非闭合投影退化与 (x⊗y)⁻¹ = y⁻¹⊗x⁻¹ 反转对调",
+          "2) Proposition 3 (确定性球体积与全局束级交汇):\n   距离 d(h,t)=L, 围长 > 2⌊L/2⌋ 时球体积精确为 Θ((k−1)^{⌊L/2⌋}); 4D 环面为多项式 ≤(2r+1)⁴;\n   全局束级单调共享测地线 (奇数 L 允前后深度 ⌈L/2⌉/⌊L/2⌋, 保留前沿且无提前剪枝) ⇒ O(bL) 顶点扩展确定交汇",
           "3) 4D 环面指标严格定义:\n   报告预算约束的关系答题准确率（未审计轨迹 _tr 证明链），L≥8 降幅为 rank-128 经验限制"
         ],
         bio: "对应 Pfeiffer & Foster (Nature 2013) 海马目标导向双向 SWR 与基底节门控。",
@@ -356,34 +356,34 @@
               <tr><td class="py-1.5 pr-1.5 font-sans">roles_endpoint_degree</td><td class="py-1.5 px-1">0.3430</td><td class="py-1.5 px-1">.347 / .371</td><td class="py-1.5 px-1">0.3558</td><td class="py-1.5 px-1">3.14 / 11.0s</td><td class="py-1.5 pl-1">1.4 (F1=.50) / .3444</td></tr>
               <tr><td class="py-1.5 pr-1.5 font-sans">roles_periodic_matched</td><td class="py-1.5 px-1">0.3444</td><td class="py-1.5 px-1">.361 / .375</td><td class="py-1.5 px-1">0.3588</td><td class="py-1.5 px-1">4.98 / 13.2s</td><td class="py-1.5 pl-1">3.2 (F1=.44) / .3450</td></tr>
               <tr><td class="py-1.5 pr-1.5 font-sans">roles_random_matched</td><td class="py-1.5 px-1">0.3410</td><td class="py-1.5 px-1">.349 / .372</td><td class="py-1.5 px-1">0.3553</td><td class="py-1.5 px-1">9.19 / 16.4s</td><td class="py-1.5 pl-1">3.2 (F1=.32) / .3378</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold">roles_edge_count (变规模打平)</td><td class="py-1.5 px-1 font-semibold">0.3500</td><td class="py-1.5 px-1 font-semibold">.361 / .381</td><td class="py-1.5 px-1 font-semibold">0.3643</td><td class="py-1.5 px-1 font-semibold">4.97 / 14.1s</td><td class="py-1.5 pl-1 font-semibold">3.0 (F1=1.0) / .3496</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold">roles_edge_count (未检出差异)</td><td class="py-1.5 px-1 font-semibold">0.3500</td><td class="py-1.5 px-1 font-semibold">.361 / .381</td><td class="py-1.5 px-1 font-semibold">0.3643</td><td class="py-1.5 px-1 font-semibold">4.97 / 14.1s</td><td class="py-1.5 pl-1 font-semibold">3.0 (F1=1.0) / .3496</td></tr>
               <tr><td class="py-1.5 pr-1.5 font-sans font-bold text-[var(--success)]">roles_dk_residual_only (默认)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3496</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">.361 / .381</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3642</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">5.08 / 14.1s</td><td class="py-1.5 pl-1 font-bold text-[var(--success)]">3.2 (16/0/0) / .3494</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans text-[var(--muted-foreground)]" colspan="6">配对 t₄ CI (dk_ro): vs Always New +0.0076 / H_avg +0.0042 / Adapt −4.65s; vs Periodic H_avg +0.0053; vs Random +0.0088; vs Never +0.0161 (均排除 0); vs Edge-Count 统计无显著差。</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans text-[var(--muted-foreground)]" colspan="6">配对 Student-t CI (dk_ro, 策略部分轮转): vs Always New +0.0076 / H_avg +0.0042 / Adapt −4.65s (A+E −3.57s 跨0); vs Periodic H_avg +0.0053 (下界 .00011); vs Random +0.0088; vs Never +0.0161; vs Edge-Count 未检出显著差。</td></tr>
             </tbody>
           </table>`
       },
       equal: {
-        label: "3A/3B 等边&等度数6波",
-        subtitle: "WN18RR 固定实体回放流 (每波精确 4,000 边, 3 乱序, 区分人工事件 F1 与真实 MRR 增益)",
+        label: "3A/3B 等边&度分位6波",
+        subtitle: "WN18RR 固定实体回放流 (精确 4,000 边/波, 3 乱序 · 3A 严保 max(外围)=7 < 11=min(枢纽); 3B 为内生 Φ_grid 度分位桶分层诊断)",
         html: `
           <table class="w-full text-xs border-collapse">
             <thead>
               <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
                 <th class="py-1.5 pr-1.5 font-semibold">策略 (4,000边/波, Roles-T1)</th>
                 <th class="py-1.5 px-1 font-semibold">3A MRR_all (sup)</th>
-                <th class="py-1.5 px-1 font-semibold">3A 人工事件F1</th>
+                <th class="py-1.5 px-1 font-semibold">3A 事件F1</th>
                 <th class="py-1.5 px-1 font-semibold">3B MRR_all (sup)</th>
                 <th class="py-1.5 pl-1 font-semibold">3B 谱桥事件F1</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-1.5 font-sans">no_refresh (0/6)</td><td class="py-1.5 px-1">0.3665 (.3475)</td><td class="py-1.5 px-1">0.000</td><td class="py-1.5 px-1">0.3672 (.3476)</td><td class="py-1.5 pl-1">0.000</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans">always_6of6 (6/6)</td><td class="py-1.5 px-1">0.3745 (.3552)</td><td class="py-1.5 px-1">0.667</td><td class="py-1.5 px-1">0.3721 (.3517)</td><td class="py-1.5 pl-1">0.667</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans">edge_count_every_8000</td><td class="py-1.5 px-1">0.3733 (.3545)</td><td class="py-1.5 px-1">0.667</td><td class="py-1.5 px-1">0.3713 (.3512)</td><td class="py-1.5 pl-1">0.667</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans">endpoint_degree</td><td class="py-1.5 px-1">0.3715 (.3527)</td><td class="py-1.5 px-1">0.667</td><td class="py-1.5 px-1">0.3718 (.3520)</td><td class="py-1.5 pl-1">0.552</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans">deg_norm_edge_mass</td><td class="py-1.5 px-1">0.3723 (.3532)</td><td class="py-1.5 px-1 font-semibold">1.000 (按度建标)</td><td class="py-1.5 px-1">0.3706 (.3502)</td><td class="py-1.5 pl-1 text-[var(--error)] font-bold">0.222 (等度崩溃!)</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans font-bold text-[var(--success)]">dk_residual_only (r=10,g=0)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3730 (.3539)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.841</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3713 (.3512)</td><td class="py-1.5 pl-1 font-bold text-[var(--success)]">0.667</td></tr>
-              <tr><td class="py-1.5 pr-1.5 font-sans text-[var(--muted-foreground)]" colspan="5">诚实定位: 3A 中 deg_norm_mass 靠度数定义拿 1.000 F1 但在 3B 等度数流崩溃至 0.222; 各策略 MRR 接近 (±0.0018)，主收益源自快/慢分离。</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans">no_refresh (0/6)</td><td class="py-1.5 px-1">0.3594 (.3373)</td><td class="py-1.5 px-1">0.000</td><td class="py-1.5 px-1">0.3496 (.3348)</td><td class="py-1.5 pl-1">0.000</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans">always_6of6 (6/6)</td><td class="py-1.5 px-1">0.3664 (.3461)</td><td class="py-1.5 px-1">0.667</td><td class="py-1.5 px-1">0.3560 (.3407)</td><td class="py-1.5 pl-1">0.667</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans">edge_count_every_8000</td><td class="py-1.5 px-1">0.3657 (.3449)</td><td class="py-1.5 px-1">0.667</td><td class="py-1.5 px-1">0.3552 (.3399)</td><td class="py-1.5 pl-1">0.667</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans">endpoint_degree</td><td class="py-1.5 px-1">0.3653 (.3445)</td><td class="py-1.5 px-1 font-semibold">1.000</td><td class="py-1.5 px-1">0.3547 (.3393)</td><td class="py-1.5 pl-1">0.933</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans">deg_norm_edge_mass</td><td class="py-1.5 px-1">0.3653 (.3445)</td><td class="py-1.5 px-1 font-semibold">1.000</td><td class="py-1.5 px-1">0.3546 (.3392)</td><td class="py-1.5 pl-1 font-semibold">1.000</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-bold text-[var(--success)]">dk_residual_only (3A:r=9 / 3B:r=11)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3653 (.3445)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">1.000</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">0.3552 (.3399)</td><td class="py-1.5 pl-1 font-bold text-[var(--success)]">0.905</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans text-[var(--muted-foreground)]" colspan="5">诚实定位: 3A/3B 中 DK 随乱序自适应 (1.000 / 0.905 F1)，但廉价度/质量启发式同样有强竞争力，各3–4次刷新策略 MRR 极接近 (±0.0008)，主贡献在双时间尺度分离。</td></tr>
             </tbody>
           </table>`
       },
@@ -461,7 +461,7 @@
     const SP_DATA = {
       "FB15K-237": {
         xMin: 0.344, xMax: 0.386, yMin: 0.333, yMax: 0.353,
-        caption: "FB15K-237 (5-Seed, 完整已到达真值过滤): fast_both 全8波旧查询骤降 (OldAvg=.3490); roles_always 牺牲新实体 (.3421, 9.73s); roles_dk_residual_only (.3496/.3810, 5.08s, 1.91×) 与 roles_edge_count (.3500/.3810, 4.97s) 同处右上前沿，双双以配对 t₄ CI 显著胜 Always/Periodic/Random/Never!",
+        caption: "FB15K-237 (5-Seed, 完整已到达真值过滤): fast_both 全8波旧查询骤降 (OldAvg=.3490); roles_always 牺牲新实体 (.3421, 9.73s); roles_dk_residual_only (.3496/.3810, 5.08s, 1.91×) 与 roles_edge_count (.3500/.3810, 4.97s, 两者未检出显著差) 同处右上前沿，均以配对 Student-t CI 胜 Always/Periodic/Random/Never!",
         pts: [
           { name: "FastBoth(遗忘)", old: 0.3490, nw: 0.3506, adp: "9.3s", color: "var(--error)",            r: 6.2, dx: 8,   dy: 4 },
           { name: "RolesNever",     old: 0.3623, nw: 0.3358, adp: "1.8s", color: "var(--muted-foreground)", r: 5.5, dx: 8,   dy: 4 },
@@ -473,7 +473,7 @@
       },
       "WN18RR": {
         xMin: 0.417, xMax: 0.424, yMin: 0.314, yMax: 0.320,
-        caption: "WN18RR (5-Seed): roles_dk_residual_only (.3181/.4187, 1.25s, 1.50×) 与 roles_edge_count 并列最高 New 与 H_avg (.3611), 均以 t₄ CI 显著胜 Always (.3155, 1.86s); 低漂移稀疏层级图上 roles_never 保持最高 OldAvg (.4225) 与最高 U_avg (.3539)。",
+        caption: "WN18RR (5-Seed): roles_dk_residual_only (.3181/.4187, 1.25s, 1.50×) 与 roles_edge_count 并列最高 New 与 H_avg (.3611), 均以配对 Student-t CI 胜 Always (.3155, 1.86s, New 下界 .00010); 低漂移稀疏层级图上 roles_never 保持最高 OldAvg (.4225) 与最高 U_avg (.3539)。",
         pts: [
           { name: "Always(8/8)",  old: 0.4182, nw: 0.3155, adp: "1.9s", color: "var(--chart-3)", r: 6.0, dx: 8,   dy: 12 },
           { name: "Periodic",     old: 0.4189, nw: 0.3167, adp: "1.1s", color: "var(--chart-2)", r: 5.5, dx: 8,   dy: 4 },
