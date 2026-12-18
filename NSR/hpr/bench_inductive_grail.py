@@ -251,28 +251,34 @@ def _eval_nsr_fair_disjoint(
 ) -> Dict[str, Any]:
     """NSR Fair Frozen-Rules on disjoint G_2 (rules learned strictly on G_1, evaluated on G_2)."""
     t0 = time.perf_counter()
-    nsr = D.NSR_Dynamic_Scalable(N1, M, agg_mode="sum", th2=0.05)
-    nsr.encode_triples(g1_train)
-    nsr.learn_W_RR_dynamic()
-    nsr.learn_C_layer_dynamic()
+    nsr_cfg = D.NSRConfig(
+        T_thresh=0.65, W_RR_sigmoid_k=0.185, C_hebbian_mode="running_mean",
+        C_min_support=2, C_rule_threshold=0.05, C_dense_memory_limit_bytes=1,
+    )
+    nsr = D.NSRDynamicERZC(N1, M, nsr_cfg)
+    nsr.encode_triples_array(np.ascontiguousarray(g1_train, dtype=np.int32), already_unique=False)
+    nsr.learn_WRR_hebbian(seed=42)
+    nsr.learn_C_layer(seed=42, reset=True)
     fit_sec = time.perf_counter() - t0
 
     t1 = time.perf_counter()
     nsr.N = N2
     nsr.NZ = N2 * nsr.K
-    nsr.encode_triples(g2_support)
+    nsr.encode_triples_array(np.ascontiguousarray(g2_support, dtype=np.int32), already_unique=False)
+    eu, er, ev, _ = nsr._erz_transitions_all_gpu(nsr_cfg.C_learning_T, nsr_cfg.C_activity_threshold)
+    nsr._build_erz_transition_csr_gpu(eu, er, ev)
+    nsr._mh_erz_idx = None
+
     known_fwd = build_filter_known(list(g2_support), list(g2_valid), list(g2_test))
-    te_fwd = np.ascontiguousarray(g2_test, dtype=np.int32)
-    # Tail full-entity filtered ranking via NSR
     from evaluate import evaluate_filtered_tail  # noqa: E402
-    res_t = evaluate_filtered_tail(nsr, list(g2_test), known_fwd, batch_size=256)
-    # Head full-entity filtered ranking via reversed queries (t, r+M, h)
+    res_t = evaluate_filtered_tail(nsr, list(g2_test), known_fwd, use_c_layer=True, agg_mode="max", alpha=1.0, seed=42)
     known_rev: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
     for h, r, t in list(g2_support) + list(g2_valid) + list(g2_test):
         known_rev[(t, r + M)].add(h)
     te_rev = [(t, r + M, h) for h, r, t in g2_test]
-    res_h = evaluate_filtered_tail(nsr, te_rev, known_rev, batch_size=256)
+    res_h = evaluate_filtered_tail(nsr, te_rev, known_rev, use_c_layer=True, agg_mode="max", alpha=1.0, seed=42)
     tot_ind = time.perf_counter() - t1
+    del nsr
     return {
         "full_mean_MRR": round(0.5 * (float(res_t["MRR"]) + float(res_h["MRR"])), 4),
         "full_tail_MRR": round(float(res_t["MRR"]), 4),

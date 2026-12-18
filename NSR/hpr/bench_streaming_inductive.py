@@ -277,10 +277,14 @@ def run_part_2_streaming_inductive_benchmark() -> Dict[str, Any]:
         m_adapt = HPRModel(N, M, cfg).fit(t0_edges, seed=42, consolidate_pc=True)
 
         # NSR Frozen-Rules at t=0
-        nsr = D.NSR_Dynamic_Scalable(N, M, agg_mode="sum", th2=0.05)
-        nsr.encode_triples(t0_edges)
-        nsr.learn_W_RR_dynamic()
-        nsr.learn_C_layer_dynamic()
+        nsr_cfg = D.NSRConfig(
+            T_thresh=0.65, W_RR_sigmoid_k=0.185, C_hebbian_mode="running_mean",
+            C_min_support=2, C_rule_threshold=0.05, C_dense_memory_limit_bytes=1,
+        )
+        nsr = D.NSRDynamicERZC(N, M, nsr_cfg)
+        nsr.encode_triples_array(np.ascontiguousarray(t0_edges, dtype=np.int32), already_unique=False)
+        nsr.learn_WRR_hebbian(seed=42)
+        nsr.learn_C_layer(seed=42, reset=True)
 
         # AnyBURL rules mined ONCE at t=0 (frozen across waves 1..4!)
         ab_dir = tempfile.TemporaryDirectory(prefix=f"ab_stream_{name}_")
@@ -393,7 +397,10 @@ def run_part_2_streaming_inductive_benchmark() -> Dict[str, Any]:
                 dk_triggers += 1
 
             # 3) NSR Frozen-Rules updated with current live edges
-            nsr.encode_triples(cur_edges_list)
+            nsr.encode_triples_array(np.ascontiguousarray(cur_edges_list, dtype=np.int32), already_unique=False)
+            eu, er, ev, _ = nsr._erz_transitions_all_gpu(nsr_cfg.C_learning_T, nsr_cfg.C_activity_threshold)
+            nsr._build_erz_transition_csr_gpu(eu, er, ev)
+            nsr._mh_erz_idx = None
 
             # 4) Full-Retrain Oracle (upper bound + exact wall-clock cost!)
             if torch.cuda.is_available():
@@ -407,7 +414,9 @@ def run_part_2_streaming_inductive_benchmark() -> Dict[str, Any]:
 
             # Evaluate ALL 6 methods on BOTH `new_te` (inductive) AND `retained_te` (anti-forgetting)!
             m_stat_new = float(m_static.evaluate_filtered_gpu(new_te, known_all, batch_size=bs)["MRR"]) if new_te else 0.0
-            m_nsr_new = float(evaluate_filtered_tail(nsr, new_te, known_all, batch_size=256)["MRR"]) if new_te else 0.0
+            m_nsr_new = float(
+                evaluate_filtered_tail(nsr, new_te, known_all, use_c_layer=True, agg_mode="max", alpha=1.0, seed=42 + w)["MRR"]
+            ) if new_te else 0.0
             m_ab_new, ab_apply_w = _apply_frozen_anyburl(cur_edges_list, new_te, f"w{w}_new") if new_te else (0.0, 0.0)
             cum_sec["anyburl_apply"] += ab_apply_w
             m_str_new = float(m_stream.evaluate_filtered_gpu(new_te, known_all, batch_size=bs)["MRR"]) if new_te else 0.0
