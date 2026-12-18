@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
+import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,10 +36,11 @@ from hpr.bench_long_horizon import build_d6_benchmark  # noqa: E402
 
 
 def verify_1_and_2_local_grid_and_force_rls() -> Dict[str, Any]:
-    print("\n=== Test 1 & 2: Oversampled Local Oja Grid (r > 0.995) + Local FORCE-RLS vs Exact eigh + Cholesky ===", flush=True)
+    print("\n=== Test 1 & 2: Oversampled Local Oja Grid (r > 0.999 vs Exact eigh) + Local FORCE-RLS vs Cholesky ===", flush=True)
     kin = load_dataset("KINSHIP", None)
     N, M, train = kin["N"], kin["M"], kin["train"]
-    cfg = HPRConfig(grid_dim=64, velocity_ridge=1.0, pc_epochs=0)
+    # Use the actual KINSHIP model dimension d = N - 2 = 102 (where fast HPRModel uses exact eigh!)
+    cfg = HPRConfig(grid_dim=N - 2, velocity_ridge=1.0, pc_epochs=0)
 
     fast = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=False)
     faithful = HPRFaithfulDynamics(N, M, cfg).fit(train, seed=42, consolidate_pc=False)
@@ -57,6 +59,31 @@ def verify_1_and_2_local_grid_and_force_rls() -> Dict[str, Any]:
     assert grid_corr > 0.995, f"Local Oja Grid Gram failed rotational invariance: r={grid_corr:.6f}"
     assert sr_corr > 0.995, f"Local Recurrent SR Gram failed rotational invariance: r={sr_corr:.6f}"
 
+    # Also test oversampled subspace convergence (k_sub < N!) on a 12-community graph (N=120, d=12) vs exact eigh!
+    rng_s = np.random.default_rng(7)
+    syn_edges = set()
+    for c in range(12):
+        base = c * 10
+        for i in range(10):
+            for j in range(i + 1, 10):
+                if rng_s.random() < 0.65:
+                    syn_edges.add((base + i, int(rng_s.integers(0, 3)), base + j))
+        # Sparse inter-community bridges
+        syn_edges.add((base, 0, ((c + 1) % 12) * 10))
+    cfg_syn = HPRConfig(grid_dim=12, grid_oversample=20, velocity_ridge=1.0, pc_epochs=0)
+    f_syn = HPRFaithfulDynamics(120, 3, cfg_syn).fit(sorted(syn_edges), seed=42, consolidate_pc=False)
+    P_syn, _ = f_syn._build_p_sym_sparse()
+    Pd = 0.5 * P_syn.to_dense()
+    Pd.diagonal().add_(0.5)
+    Pd = 0.5 * (Pd + Pd.t())
+    ev, ec = torch.linalg.eigh(Pd)
+    ev, ec = ev.flip(0)[:12].clamp(0.0, 1.0), ec.flip(1)[:, :12]
+    phi_ex = ec * torch.rsqrt(torch.clamp(1.0 - 0.8 * ev, min=1e-4))[None, :]
+    phi_ex = phi_ex / phi_ex.norm(dim=1, keepdim=True)
+    K_ex, K_loc = phi_ex @ phi_ex.t(), f_syn.Phi_grid @ f_syn.Phi_grid.t()
+    subspace_corr = float(torch.corrcoef(torch.stack([K_ex.reshape(-1), K_loc.reshape(-1)]))[0, 1].item())
+    assert subspace_corr > 0.999, f"Oversampled k_sub<N local Oja subspace failed: r={subspace_corr:.6f}"
+
     # Single-pass local FORCE-RLS on identical Phi_grid vs exact float64 Cholesky
     f_same = HPRFaithfulDynamics(N, M, cfg)
     f_same.ca3.encode_triples(train)
@@ -74,15 +101,17 @@ def verify_1_and_2_local_grid_and_force_rls() -> Dict[str, Any]:
 
     res = {
         "grid_final_ortho_err": ortho_err,
-        "grid_gram_pearson_r": round(grid_corr, 6),
-        "sr_gram_pearson_r": round(sr_corr, 6),
+        "kinship_d102_grid_gram_pearson_r": round(grid_corr, 6),
+        "kinship_d102_sr_gram_pearson_r": round(sr_corr, 6),
+        "oversampled_subspace_ksub32_vs_eigh_r": round(subspace_corr, 6),
         "force_rls_vs_cholesky_max_diff_T": max_diff_T,
         "force_rls_vs_cholesky_max_diff_P": max_diff_P,
         "force_rls_single_pass_sec": round(force_sec, 3),
         "passed": True,
     }
     print(
-        f"  [PASS] Oja ortho_err={ortho_err:.2e} | Grid Gram r={grid_corr:.6f} (>0.995!) | SR Gram r={sr_corr:.6f} (>0.995!)\n"
+        f"  [PASS] Oja ortho_err={ortho_err:.2e} | KINSHIP(d=102) Grid r={grid_corr:.6f} SR r={sr_corr:.6f} | "
+        f"Oversampled(k_sub=32<N=120) vs exact eigh r={subspace_corr:.6f} (>0.999!)\n"
         f"  [PASS] Single-Pass FORCE-RLS vs Cholesky: max_diff_T={max_diff_T:.2e} max_diff_P={max_diff_P:.2e} ({force_sec:.2f}s)",
         flush=True,
     )
