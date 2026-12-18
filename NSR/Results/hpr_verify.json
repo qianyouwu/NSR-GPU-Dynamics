@@ -1,14 +1,14 @@
 {
   "1_sherman_morrison_exactness": {
-    "max_diff_T": 6.556510925292969e-07,
-    "max_diff_Ainv": 2.9892527120267687e-07,
+    "max_diff_T": 3.5762786865234375e-07,
+    "max_diff_Ainv": 2.983392636268789e-07,
     "passed": true,
-    "sec": 1.466
+    "sec": 1.624
   },
   "2_hat_matrix_loo_exactness": {
-    "max_diff_loo": 1.043081283569336e-07,
+    "max_diff_loo": 1.7881393432617188e-07,
     "passed": true,
-    "sec": 0.271
+    "sec": 0.31
   },
   "3_ten_hop_compositional_ripple": {
     "top_rel": 2,
@@ -16,26 +16,26 @@
     "hops": 10,
     "mode": "bidirectional_swr_collision",
     "passed": true,
-    "sec": 0.033
+    "sec": 0.026
   },
   "4_live_tolman_detour": {
     "hops_before": 2,
     "hops_after": 5,
-    "edit_ms": 0.9941,
+    "edit_ms": 0.8161,
     "passed": true,
-    "sec": 0.027
+    "sec": 0.025
   },
   "5_inductive_unseen_entities": {
     "partial_inductive_mrr": 1.0,
     "fully_inductive_mrr": 1.0,
     "passed": true,
-    "sec": 0.266
+    "sec": 0.341
   },
   "6_pc_contradiction_audit": {
-    "auroc": 0.9683,
+    "auroc": 0.9943,
     "n_clean": 288,
     "n_bad": 43,
     "passed": true,
-    "sec": 0.136
+    "sec": 0.19
   }
 }

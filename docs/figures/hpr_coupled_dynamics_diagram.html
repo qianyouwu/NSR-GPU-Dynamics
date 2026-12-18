@@ -40,22 +40,22 @@
       <div class="space-y-1 min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <span class="px-2 py-0.5 rounded text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)]">
-            HPR · CCF-A Closed-Loop v4 (c4fc379)
+            HPR · CCF-A Closed-Loop (56d7514 / 222dcc1)
           </span>
           <span class="px-2 py-0.5 rounded text-xs font-medium border border-[var(--border)] text-[var(--muted-foreground)]">
-            Zero Backprop · Closed-Loop Map-Guided SWR · CLS 85/15 OOF 3-Factor PC · GPU-Inc CA3 (diff=0.0)
+            Zero Backprop · Closed-Loop Map-Guided SWR · CLS 85/15 OOF 3-Factor PC · 8-Tensor GPU-Inc CA3
           </span>
         </div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight">
           HPR 闭环认知地图引导离散搜索与分层三因子皮层架构图
         </h1>
         <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
-          点击任意脑区查看与代码逐行一致的方程与实测指标；切换顶部信号流高亮「闭环图引导搜索」「CLS 12/12 严格 OOF 巩固」「175× GPU 增量流式」与「纯耦合动力学」。
+          点击任意脑区查看与源码逐行一致的方程与实测指标；切换看板查看「闭环 Map-Guided SWR」「12/12 对称 OOF」「5-Split 归纳 ($t_4$ CI)」「官方 AnyBURL 配对检验」与「177× GPU 流式」。
         </p>
       </div>
       <div class="flex items-center gap-2 text-xs font-mono text-[var(--muted-foreground)] shrink-0">
         <span class="inline-block w-2 h-2 rounded-full bg-[var(--success)]"></span>
-        Colab L4 (c4fc379) + T4 · 100% JSON 对账
+        Colab L4 (222dcc1) + T4 (557c6dd) · 附外部基线溯源
       </div>
     </header>
 
@@ -104,7 +104,7 @@
 
           <!-- ================= INTER-REGION CONNECTIONS ================= -->
 
-          <!-- NEW FLAGSHIP CLOSED-LOOP ARROW: CA1-EC -> PFC-BG -->
+          <!-- FLAGSHIP CLOSED-LOOP ARROW: CA1-EC -> PFC-BG -->
           <g id="edge-closed-loop" class="edge-group" data-modes="all guided">
             <path d="M 378 134 L 440 134" fill="none" stroke="var(--primary)" stroke-width="3.2" marker-end="url(#arr-pri)" />
             <rect x="330" y="96" width="160" height="28" rx="6" fill="var(--primary)" fill-opacity="0.12" stroke="var(--primary)" stroke-width="1.4" />
@@ -157,12 +157,12 @@
             <text x="362" y="69" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--chart-1)">前瞻导航 + 归纳</text>
 
             <text x="40" y="102" font-size="11.5" class="code-eq" fill="var(--foreground)">• 多尺度 SR Φ_sr (γ∈{0.35,0.72,0.92})</text>
-            <text x="40" y="124" font-size="11.5" class="code-eq" fill="var(--foreground)">• EC 速度算子 T_r (f64 SM ΔT=3.6e-7)</text>
+            <text x="40" y="124" font-size="11.5" class="code-eq" fill="var(--foreground)">• EC 速度算子 T_r (f64 SM ΔT=3.58e-7)</text>
             <text x="40" y="146" font-size="11.5" class="code-eq" fill="var(--foreground)">• 1/2步路径积分前瞻 → 实时引导 SWR</text>
-            <text x="40" y="168" font-size="11.5" class="code-eq" fill="var(--foreground)">• 2-Sweep Nyström + 无ID角色场 Ψ_role</text>
+            <text x="40" y="168" font-size="11.5" class="code-eq" fill="var(--foreground)">• 2-Sweep Nyström + 无幻影分离图 Ψ_role</text>
             <rect x="40" y="196" width="322" height="28" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="201" y="214" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--success)">
-              5折归纳保真 93.3–97.0% · 胜 AB-Frozen-60s
+              5折归纳保真 93.4–97.0% · FB Tail 胜 AB-60s
             </text>
           </g>
 
@@ -174,12 +174,12 @@
             <text x="780" y="69" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--chart-3)">核心算法创新</text>
 
             <text x="458" y="102" font-size="11.5" class="code-eq" fill="var(--foreground)">• O(K²) 二元代数 C + 纹状体反向门控</text>
-            <text x="458" y="124" font-size="11.5" class="code-eq" fill="var(--foreground)">• 闭环束扩展: w_path·(1+α_ec·EC+α_sr·SR)</text>
-            <text x="458" y="146" font-size="11.5" class="code-eq" fill="var(--foreground)">• 严格盲选切分: 可观测半群缺口通道回溯</text>
-            <text x="458" y="168" font-size="11.5" class="code-eq" fill="var(--foreground)">• 真实KG纯离散输出全胜 Blind &amp; Degree</text>
+            <text x="458" y="124" font-size="11.5" class="code-eq" fill="var(--foreground)">• RealKG: w_path·(1+α_ec·EC+α_sr·SR)</text>
+            <text x="458" y="146" font-size="11.5" class="code-eq" fill="var(--foreground)">• 盲选切分: 可观测半群缺口通道回溯</text>
+            <text x="458" y="168" font-size="11.5" class="code-eq" fill="var(--foreground)">• 纯离散紧束 b=4 三图齐胜 Blind&amp;Deg</text>
             <rect x="458" y="196" width="322" height="28" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="619" y="214" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--success)">
-              31K分叉D₆ b=2: 100% vs 4.5%盲/集成 (p=0)
+              31.4K D₆ b=2: 100% vs 实测后集成 12% (p=0)
             </text>
           </g>
 
@@ -188,15 +188,15 @@
             <rect x="26" y="318" width="350" height="176" rx="10" fill="var(--background)" stroke="var(--chart-2)" stroke-width="2.2" />
             <rect x="26" y="318" width="350" height="32" rx="10" fill="var(--chart-2)" fill-opacity="0.14" />
             <text x="40" y="339" font-size="14" font-weight="700" fill="var(--foreground)">① CA3 GPU 增量稀疏情景记忆</text>
-            <text x="362" y="339" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--chart-2)">175× 冷查提速</text>
+            <text x="362" y="339" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--chart-2)">177× 冷查提速</text>
 
-            <text x="40" y="372" font-size="11.5" class="code-eq" fill="var(--foreground)">• 单事实写入 0.68–0.69 ms (CUDA NSR 6.6ms)</text>
-            <text x="40" y="394" font-size="11.5" class="code-eq" fill="var(--foreground)">• GPU 增量 sync_gpu (零Python排序, diff=0)</text>
-            <text x="40" y="416" font-size="11.5" class="code-eq" fill="var(--foreground)">• 180万边写后冷查: 3562ms → 20.3ms (175×)</text>
+            <text x="40" y="372" font-size="11.5" class="code-eq" fill="var(--foreground)">• 单事实写入 0.675–0.686 ms (中位数)</text>
+            <text x="40" y="394" font-size="11.5" class="code-eq" fill="var(--foreground)">• 8张量位精确 sync_gpu (1hop=0, rip=5.7e-6)</text>
+            <text x="40" y="416" font-size="11.5" class="code-eq" fill="var(--foreground)">• 180万边写后冷查: 3561.6 → 20.1ms (177×)</text>
             <text x="40" y="438" font-size="11.5" class="code-eq" fill="var(--foreground)">• 热批查 B=64: 0.24–0.33 ms/q · 绕行 100%</text>
             <rect x="40" y="454" width="322" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="201" y="471" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--success)">
-              全7图冷查 16.8–44.4ms · 0.24s 网格去漂移
+              全7图冷查 16.4–37.9ms · WN 0.238s 去漂移
             </text>
           </g>
 
@@ -213,7 +213,7 @@
             <text x="458" y="438" font-size="11.5" class="code-eq" fill="var(--foreground)">• FaithDyn: 对称 S_norm Cohen-Grossberg ODE</text>
             <rect x="458" y="454" width="322" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="619" y="471" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--success)">
-              4图全胜最佳单流/固定权重/全局线性OOF (p=0)
+              4图全胜最佳单流/固定权重/对称线性OOF (p=0)
             </text>
           </g>
 
@@ -241,7 +241,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-sm font-bold">纯耦合吸引子能量 E_CG(t) 轨迹</h2>
-            <p class="text-xs text-[var(--muted-foreground)]">Colab T4 实测 · 对称 S_norm（ODE 仅证明局部可实现性，ΔMRR 近似中性）</p>
+            <p class="text-xs text-[var(--muted-foreground)]">Colab T4 (557c6dd) · 对称 S_norm（局部可实现性证明，ODE ΔMRR 近似中性）</p>
           </div>
           <div class="flex items-center gap-1">
             <button data-ds="NATIONS" class="ds-btn px-2 py-1 rounded text-xs font-medium border"></button>
@@ -265,12 +265,13 @@
       <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="text-sm font-bold">CCF-A 实测验证看板（Colab L4 c4fc379）</h2>
+            <h2 class="text-sm font-bold">CCF-A 实测验证看板（Colab L4 56d7514 / 222dcc1）</h2>
             <p id="tab-subtitle" class="text-xs text-[var(--muted-foreground)]"></p>
           </div>
           <div class="flex flex-wrap items-center gap-1">
             <button data-tab="swr" class="tab-btn px-2 py-1 rounded text-xs font-medium border"></button>
             <button data-tab="oof" class="tab-btn px-2 py-1 rounded text-xs font-medium border"></button>
+            <button data-tab="ind" class="tab-btn px-2 py-1 rounded text-xs font-medium border"></button>
             <button data-tab="anyburl" class="tab-btn px-2 py-1 rounded text-xs font-medium border"></button>
             <button data-tab="stream" class="tab-btn px-2 py-1 rounded text-xs font-medium border"></button>
           </div>
@@ -285,7 +286,7 @@
       all:    { label: "全部闭环架构" },
       guided: { label: "① 闭环图引导 SWR" },
       pc:     { label: "② CLS 12/12 严格 OOF" },
-      stream: { label: "③ 175× GPU 增量流式" }
+      stream: { label: "③ 177× GPU 增量流式" }
     };
 
     const REGIONS = {
@@ -293,151 +294,170 @@
         title: "③ PFC–基底节 闭环图引导尖波涟漪",
         subtitle: "Closed-Loop CA1-EC Map-Guided SWR & Strictly Blind Cut Scheduler",
         accent: "var(--chart-3)",
-        badge: "核心创新：打破「两专家末尾简单集成」范式",
+        badge: "核心创新：在离散搜索环路内部直接注入连续认知地图前瞻",
         equations: [
-          "1) 分叉长链闭环前沿优先度（无标签拓扑 CA1 SR）:\n   prio(x) = s_path(x) · (1 + β_SR · SR_local(x, goal))",
-          "2) 真实 KG 1/2 步 EC 路径积分一致性引导（仅评估纯离散输出）:\n   EC_align = cos(norm(Φ_grid[x] T_{r2} [T_{r3}]), norm(Φ_grid[h] T_{rq}))\n   prio_map = w_path · (1 + α_ec · EC_align + α_sr · (Φ_sr[x]·s̄_q))",
-          "3) 严格盲选切分（零答案/零跳数偷看）:\n   物理相遇 (F_fwd ∩ F_rev ≠ ∅) 且中点无高置信规则 → 触发半群缺口通道回溯"
+          "1) 分叉长链闭环前沿优先度（12步无权无向局部 SR 扩散，零标签）:\n   prio_rel(x) = s_path(x) · exp(β_SR · SR_local(x, goal))",
+          "2) 真实 KG 1/2 步 EC 路径积分一致性引导（仅评纯离散输出，α_ec=4, α_sr=2）:\n   EC_align = cos(norm(Φ_grid[x] T_{r2} [T_{r3}]), norm(Φ_grid[h] T_{rq}))\n   prio_map = w_path · (1 + α_ec · EC_align + α_sr · max(0, Φ_sr[x]·s̄_q))",
+          "3) 严格盲选切分（固定 max_hops=10, 预算64, 允许可观测早停）:\n   物理相遇 (F_fwd ∩ F_rev ≠ ∅) 且中点无高置信规则 → 通道回溯"
         ],
-        bio: "对应 Pfeiffer & Foster (Nature 2013) 海马目标导向双向 SWR 与基底节 PBWM 门控：连续空间认知地图实时指导离散符号波前展开，而非事后加权。",
-        metrics: "31.4K D₆ b=2: 100.0% vs 4.5% 盲/后集成 (p=0) · 盲选 Kinship 81.1% (8.8点 vs multi_cut 28.6点) · FB15K 纯离散全束胜 Blind&Deg"
+        bio: "对应 Pfeiffer & Foster (Nature 2013) 海马目标导向双向 SWR 与基底节 PBWM 门控：连续认知地图实时引导离散波前展开，突破静态事后集成上限。",
+        metrics: "31.4K D₆ b=2: 100.0% (17.5n) vs 实测后集成 12.0% (p=0.0) · 盲选 Kinship 81.1% (8.8n) · FB 纯离散全束胜 Blind&Deg"
       },
       ctx: {
         title: "④ 新皮层 CLS 分层三因子预测编码",
         subtitle: "CLS 85/15 Out-of-Fold Replay · PV Divisive Softmax · Empirical Bayes",
         accent: "var(--chart-4)",
-        badge: "12/12 (p=0.0000) 横扫单流、固定权重与全局线性 OOF",
+        badge: "12/12 (p=0.0000) 全胜对称 OOF 单流、固定权重与全局线性堆叠",
         equations: [
-          "1) CLS 85/15 折外情景回放（彻底消除稀疏图 Φ_sr/Φ_grid 样本内膨胀）:\n   85% train_core 建图 → 15% episodic_replay 折外校准 W_pc → 100% 重建图谱",
+          "1) CLS 85/15 折外情景回放（消除稀疏图 Φ_sr/Φ_grid 样本内膨胀）:\n   85% train_core 建图 → 15% episodic_replay 折外校准 W_pc → 100% 重建图谱",
           "2) PV 中间神经元侧抑制分式归一化 3 因子塑性（零反向传播）:\n   p_k = exp(V_k) / (exp(V⁺) + Σ m_j exp(V_j⁻))\n   Δw̄ ∝ (1 − p⁺)f(t⁺) − Σ p_k⁻ f(t_k⁻)   [8硬负例 + 48随机负例]",
           "3) 经验贝叶斯关系特化（严格 Dale 定律 W_{0:6}≥0, W_6≤0）:\n   ΔW_r ∝ grad_sum_r / (n_r + 25) − λ(W_r − w̄)"
         ],
         bio: "融合 McClelland (1995) 互补学习系统（CLS）睡眠回放、Carandini & Heeger (2012) 分式归一化与 Rao & Ballard (1999) 局部预测编码。",
-        metrics: "KIN 0.8697 · WN 0.4523 · FB 0.2896 · YAGO 0.4960（4/4 全胜 Fixed 与 Global Linear OOF，p=0.0000）· 审计 AUROC 0.9943"
+        metrics: "KIN 0.8697 · WN 0.4523 · FB 0.2896 · YAGO 0.4960（4/4 全胜 Fixed 与对称 Global Linear OOF，p=0.0）· 审计 AUROC 0.9943"
       },
       ca1: {
         title: "② CA1–EC 连续预测认知地图",
         subtitle: "Multi-Scale SR · f64 Sherman-Morrison T_r · 2-Sweep GPU Nyström",
         accent: "var(--chart-1)",
-        badge: "5 折归纳 93.3–97.0% 保真 · 零重训击败 AnyBURL-Frozen-60s",
+        badge: "5折归纳保真 93.4–97.0% (t₄ CI) · FB15K 归纳 Tail 显著胜 AB-Frozen-60s",
         equations: [
           "1) 背→腹侧多尺度后继表征 Φ_sr（γ ∈ {0.35, 0.72, 0.92}）:\n   M_SR(γ) = (I − γ P_lazy)⁻¹,  向 PFC-BG 提供闭环目标域势能",
           "2) 内嗅速度算子 T_r + 精确 f64 O(d²) Sherman-Morrison 流式更新:\n   u = A_r⁻¹ x,  ε = y − xᵀ T_r,  T_r ← T_r + σ(u εᵀ)/(1 + σ xᵀ u)",
-          "3) 2-Sweep GPU Nyström + 实体 ID 无关 CA1 角色场 Ψ_role:\n   新实体无需重训 0.016–0.699s 投射入地图，零样本迁移至 0% 重叠分离图"
+          "3) 2-Sweep GPU Nyström + 严格重置尺寸 (N_new=n₂) 分离图角色场 Ψ_role:\n   零重训 0.015–0.685s 投射新实体，分离图零幻影实体迁移"
         ],
         bio: "结合 Stachenfeld (Nature Neurosci 2017) SR 认知地图、Kjelstrup (Science 2008) 尺度轴与 Sussillo & Abbott (Neuron 2009) FORCE 局域规则。",
-        metrics: "5折部分归纳: KIN 0.8658±0.0073 / WN 0.4940±0.0082 / FB 0.3513±0.0232 · FB15K 零重训 0.44s 胜 AB-Frozen-60s"
+        metrics: "5折部分归纳: KIN 0.8658±0.0073 / WN 0.4940±0.0082 / FB 0.3513±0.0232 · FB 归纳 Tail 0.3751 vs AB-60s 0.3570 (p=0.0)"
       },
       ca3: {
         title: "① CA3 GPU 增量稀疏情景记忆",
-        subtitle: "Zero-Python-Sort GPU-Incremental Sync (diff = 0.00e+00)",
+        subtitle: "Zero-Python-Sort GPU-Incremental Sync (8-Tensor Bit-Exact)",
         accent: "var(--chart-2)",
-        badge: "180 万边 Hetionet 写后冷查 3562ms → 20.3ms (175× 提速)",
+        badge: "180万边 Hetionet 写后冷查 3561.6ms (557c6dd) → 20.1ms (177× 提速)",
         equations: [
-          "1) 增量 GPU 同步（消除 180 万元组 Python 排序悬崖）:\n   CA3 维护互斥 _pending_ins / _pending_dels → GPU 直接增量合并至 _d_fwd_base\n   bit-exact 校验: max |score_inc − score_full_rebuild| = 0.00e+00",
-          "2) 全 7 真实 KG 完整端到端服务延迟（Colab L4 实测）:\n   单事实写: 0.68–0.69 ms (最新 CUDA NSR: 6.58–6.73 ms)\n   写后首次冷查 (B=1): 16.8–44.4 ms (Hetionet 20.3 ms!)\n   热单查 (B=1): 5.6–14.3 ms · 热批查 (B=64): 0.24–0.33 ms/q",
-          "3) 因子化 +20% 漂移: WN18RR 0.238s 仅网格刷新即恢复 +0.0174 谱漂移"
+          "1) GPU 增量同步（消除 180 万元组 Python 排序悬崖）:\n   互斥 _pending_ins / _pending_dels 直接合并至 GPU _d_fwd_base\n   全 8 张量校验 (1074 查): ext=csr=pair=True, 1hop=0.0, rip=5.72e-6 (f32 ULP)",
+          "2) 全 7 真实 KG 端到端服务时延（Colab L4 222dcc1 实测）:\n   单事实写: 0.675–0.686 ms (中位数)\n   写后首次冷查 (B=1): 16.4–37.9 ms (Hetionet 20.1 ms!)\n   热单查 (B=1): 5.6–14.3 ms · 热批查 (B=64): 0.24–0.33 ms/q",
+          "3) 因子化 +20% 漂移: WN18RR 0.238s 仅网格刷新消除 +0.0174 谱漂移"
         ],
         bio: "对应海马 CA3 快速一次性情景编码、反赫布互斥抑制（W_RR⁻）与后台低成本睡眠结构巩固。",
-        metrics: "Hetionet 1.8M: 写 0.69ms / 冷查 20.3ms / 热批 0.28ms/q · Tolman 绕行与编辑传播 100%"
+        metrics: "Hetionet 1.8M: 写 0.680ms / 冷查 20.1ms / 热批 0.25ms/q · Tolman 绕行与编辑传播 100%"
       }
     };
 
     const TABS = {
       swr: {
         label: "闭环 Map-Guided",
-        subtitle: "Exp 1A (31.4K 分叉 D₆) + Exp 1B (盲选切分) + Exp 1C (真实 KG 纯离散输出)",
+        subtitle: "Exp 1A (31.4K 分叉 D₆, 实测 Cont=7.5% & 实测 PostHoc) + Exp 1B (盲选) + Exp 1C (纯离散)",
         html: `
           <table class="w-full text-xs border-collapse">
             <thead>
               <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
                 <th class="py-1.5 pr-2 font-semibold">实验 / 预算</th>
-                <th class="py-1.5 px-2 font-semibold">Blind / PostHoc</th>
-                <th class="py-1.5 px-2 font-semibold">Degree / MultiCut</th>
+                <th class="py-1.5 px-2 font-semibold">Blind (节点)</th>
+                <th class="py-1.5 px-2 font-semibold">实测 PostHoc / Multi</th>
                 <th class="py-1.5 pl-2 font-semibold">闭环 Map-Guided (Ours)</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">31K 分叉 D₆ (b=2)</td><td class="py-1.5 px-2">4.5% / 4.5%</td><td class="py-1.5 px-2">0.0%</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (+95.5%, p=0.0)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">31K 分叉 D₆ (b=4)</td><td class="py-1.5 px-2">16.5% / 16.5%</td><td class="py-1.5 px-2">0.0%</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (+83.5%, p=0.0)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">31K 分叉 D₆ (b=8)</td><td class="py-1.5 px-2">45.0% / 45.0%</td><td class="py-1.5 px-2">25.0%</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (+55.0%, p=0.0)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">盲选切分 Kinship(1600q)</td><td class="py-1.5 px-2">bal 59.9% (11.5n)</td><td class="py-1.5 px-2">multi 82.7% (28.6n)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">81.1% (8.8n, 3.25×省)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">盲选切分 D₆ (400q)</td><td class="py-1.5 px-2">bal 100% (17.0n)</td><td class="py-1.5 px-2">multi 100% (51.9n)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (6.5n, 8.0×省)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K 纯离散 (b=4/16)</td><td class="py-1.5 px-2">0.2518 / 0.2795</td><td class="py-1.5 px-2">0.2358 / 0.2667</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">0.2615 / 0.2870 (p≤0.002)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR/YAGO 纯离散(b=4)</td><td class="py-1.5 px-2">0.0618 / 0.0695</td><td class="py-1.5 px-2">0.0626 / 0.0651</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">0.0651 / 0.0720 (p≤0.04)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">31.4K D₆ (b=2, cap 22)</td><td class="py-1.5 px-2">4.5% (12.2n)</td><td class="py-1.5 px-2">12.0% (Cont 7.5%)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (17.5n, +88% p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">31.4K D₆ (b=4, cap 42)</td><td class="py-1.5 px-2">16.5% (24.2n)</td><td class="py-1.5 px-2">23.0% (Deg 0.0%)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (33.5n, +77% p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">31.4K D₆ (b=8, cap 82)</td><td class="py-1.5 px-2">45.0% (50.3n)</td><td class="py-1.5 px-2">50.0% (Deg 25.0%)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (62.8n, +50% p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">盲选 Kinship (1600q)</td><td class="py-1.5 px-2">bal 59.9% (11.5n)</td><td class="py-1.5 px-2">multi 82.7% (28.6n)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">81.1% (8.8n, 早停3.25×省)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">盲选 D₆ (400q)</td><td class="py-1.5 px-2">bal 100% (17.0n)</td><td class="py-1.5 px-2">multi 100% (51.9n)</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">100.0% (6.5n, 早停8.0×省)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K 纯离散 (b=4/16)</td><td class="py-1.5 px-2">0.2511 / 0.2791</td><td class="py-1.5 px-2">Deg 0.2354 / 0.2665</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">0.2612 / 0.2864 (p≤0.004)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN/YAGO 纯离散 (b=4)</td><td class="py-1.5 px-2">0.0618 / 0.0695</td><td class="py-1.5 px-2">Deg 0.0626 / 0.0653</td><td class="py-1.5 pl-2 font-bold text-[var(--success)]">0.0651 / 0.0722 (vsB p≤0.027)</td></tr>
             </tbody>
           </table>`
       },
       oof: {
-        label: "12/12 严格 OOF",
-        subtitle: "80/20 无偏 ListNet OOF 重训单流与全局线性堆叠 · 双向 Mean(H+T) MRR",
+        label: "12/12 对称 OOF",
+        subtitle: "80/20 对称兄弟真边掩码 ListNet OOF 重训单流与全局线性堆叠 · 双向 Mean(H+T) MRR",
         html: `
           <table class="w-full text-xs border-collapse">
             <thead>
               <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
-                <th class="py-1.5 pr-2 font-semibold">数据集</th>
-                <th class="py-1.5 px-1.5 font-semibold">最佳单流OOF</th>
+                <th class="py-1.5 pr-2 font-semibold">数据集 (不可达%)</th>
+                <th class="py-1.5 px-1.5 font-semibold">最佳单流 OOF</th>
                 <th class="py-1.5 px-1.5 font-semibold">Fixed Prior</th>
-                <th class="py-1.5 px-1.5 font-semibold">全局线性OOF</th>
+                <th class="py-1.5 px-1.5 font-semibold">全局线性 OOF</th>
                 <th class="py-1.5 pl-1.5 font-semibold">HPR CLS-PC (全部 p=0.0)</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP</td><td class="py-1.5 px-1.5">0.8580 (Disc)</td><td class="py-1.5 px-1.5">0.8233</td><td class="py-1.5 px-1.5">0.8573</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.8697 (+0.0124 vs Lin)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR</td><td class="py-1.5 px-1.5">0.3988 (Disc)</td><td class="py-1.5 px-1.5">0.4369</td><td class="py-1.5 px-1.5">0.4423</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.4523 (+0.0100 vs Lin)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K-237</td><td class="py-1.5 px-1.5">0.2813 (Cont)</td><td class="py-1.5 px-1.5">0.2762</td><td class="py-1.5 px-1.5">0.2870</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.2896 (+0.0026 vs Lin)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10</td><td class="py-1.5 px-1.5">0.3556 (Disc)</td><td class="py-1.5 px-1.5">0.4602</td><td class="py-1.5 px-1.5">0.4907</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.4960 (+0.0053 vs Lin)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">5折归纳 KIN</td><td class="py-1.5 px-1.5">NSR 0.4577</td><td class="py-1.5 px-1.5">0.8180</td><td class="py-1.5 px-1.5">Oracle 0.8927</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.8658±0.0073 (97.0%)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">5折归纳 WN</td><td class="py-1.5 px-1.5">NSR 0.0504</td><td class="py-1.5 px-1.5">0.4871</td><td class="py-1.5 px-1.5">Oracle 0.5095</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.4940±0.0082 (97.0%)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">5折归纳 FB</td><td class="py-1.5 px-1.5">NSR 0.2066</td><td class="py-1.5 px-1.5">0.3500</td><td class="py-1.5 px-1.5">Oracle 0.3772</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.3513±0.0232 (93.3%)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP (0.19%)</td><td class="py-1.5 px-1.5">0.8595 (Disc)</td><td class="py-1.5 px-1.5">0.8233</td><td class="py-1.5 px-1.5">0.8594</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.8697 (+0.0103 vs Lin)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR (55.78%)</td><td class="py-1.5 px-1.5">0.3988 (Disc)</td><td class="py-1.5 px-1.5">0.4369</td><td class="py-1.5 px-1.5">0.4415</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.4523 (+0.0108 vs Lin)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K-237 (35.91%)</td><td class="py-1.5 px-1.5">0.2813 (Cont)</td><td class="py-1.5 px-1.5">0.2762</td><td class="py-1.5 px-1.5">0.2860</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.2896 (+0.0037 vs Lin)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10 (34.04%)</td><td class="py-1.5 px-1.5">0.3556 (Disc)</td><td class="py-1.5 px-1.5">0.4602</td><td class="py-1.5 px-1.5">0.4878</td><td class="py-1.5 pl-1.5 font-bold text-[var(--success)]">0.4960 (+0.0082 vs Lin)</td></tr>
+            </tbody>
+          </table>`
+      },
+      ind: {
+        label: "5-Split 归纳",
+        subtitle: "5 独立划分 (Seeds 42..46) · 精确 Student-t₄ (2.7764) 95% CI · 零幻影分离图",
+        html: `
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
+                <th class="py-1.5 pr-2 font-semibold">归纳设定 (留出占N%)</th>
+                <th class="py-1.5 px-1.5 font-semibold">NSR Fair</th>
+                <th class="py-1.5 px-1.5 font-semibold">HPR Full (±std, t₄ CI)</th>
+                <th class="py-1.5 pl-1.5 font-semibold">Oracle / 保真率</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">部分 KINSHIP (19.2%)</td><td class="py-1.5 px-1.5">0.4577±0.016</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.8658±0.007 (±0.009)</td><td class="py-1.5 pl-1.5">0.8927 / 97.0%</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">部分 WN18RR (16.7%)</td><td class="py-1.5 px-1.5">0.0504±0.008</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.4940±0.008 (±0.010)</td><td class="py-1.5 pl-1.5">0.5095 / 97.0%</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">部分 FB15K (19.5%)</td><td class="py-1.5 px-1.5">0.2066±0.022</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.3513±0.023 (±0.029)</td><td class="py-1.5 pl-1.5">0.3772 / 93.4%</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">分离 KINSHIP (0%重叠)</td><td class="py-1.5 px-1.5">0.5540±0.039</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.7407±0.026 (±0.033)</td><td class="py-1.5 pl-1.5">H@10 98.9%</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">分离 WN18RR (0%重叠)</td><td class="py-1.5 px-1.5">0.0357±0.034</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.1049±0.026 (±0.032)</td><td class="py-1.5 pl-1.5">2.94× NSR (H10 20.4%)</td></tr>
             </tbody>
           </table>`
       },
       anyburl: {
         label: "官方 AnyBURL",
-        subtitle: "同划分实测官方 AnyBURL-23-1x.jar (8线程) · 坦诚呈现胜负边界",
+        subtitle: "官方 AnyBURL-23-1x.jar (8线程) 逐查询配对 Bootstrap 检验 · 坦诚呈现胜负边界",
         html: `
           <table class="w-full text-xs border-collapse">
             <thead>
               <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
                 <th class="py-1.5 pr-2 font-semibold">设定 / 数据集</th>
-                <th class="py-1.5 px-2 font-semibold">HPR (耗时)</th>
-                <th class="py-1.5 px-2 font-semibold">AnyBURL-10s</th>
-                <th class="py-1.5 pl-2 font-semibold">AnyBURL-60s (规则数)</th>
+                <th class="py-1.5 px-1.5 font-semibold">HPR (耗时)</th>
+                <th class="py-1.5 px-1.5 font-semibold">AB-10s (p)</th>
+                <th class="py-1.5 pl-1.5 font-semibold">AB-60s (规则 / p)</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 KINSHIP</td><td class="py-1.5 px-2 font-bold text-[var(--success)]">0.8703 (2.0s)</td><td class="py-1.5 px-2">0.6687 (611K)</td><td class="py-1.5 pl-2 text-[var(--muted-foreground)]">— (HPR +0.2016)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 FB15K-237</td><td class="py-1.5 px-2 font-bold text-[var(--success)]">0.2896 (10.1s)</td><td class="py-1.5 px-2">0.2668 (85K)</td><td class="py-1.5 pl-2 font-semibold">0.3201 (542K, 60s)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 WN18RR</td><td class="py-1.5 px-2">0.4523 (3.5s)</td><td class="py-1.5 px-2">0.5054 (18K)</td><td class="py-1.5 pl-2 font-semibold">0.5164 (52K, 胜静态)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 KINSHIP</td><td class="py-1.5 px-2 font-bold text-[var(--success)]">0.8436 (0.07s)</td><td class="py-1.5 px-2">0.6332 (397K)</td><td class="py-1.5 pl-2 text-[var(--muted-foreground)]">— (HPR +0.2104)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 FB15K Mean</td><td class="py-1.5 px-2 font-bold text-[var(--success)]">0.2796 (0.44s)</td><td class="py-1.5 px-2">0.2347 (106K)</td><td class="py-1.5 pl-2">0.2779 (778K, 35s)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 FB15K Tail</td><td class="py-1.5 px-2 font-bold text-[var(--success)]">0.3751 (H10 57%)</td><td class="py-1.5 px-2">0.2987 (45.9%)</td><td class="py-1.5 pl-2">0.3552 (54.9%, +0.020)</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 WN18RR</td><td class="py-1.5 px-2">0.4726 (0.31s)</td><td class="py-1.5 px-2">0.5136 (12K)</td><td class="py-1.5 pl-2 font-semibold">0.5193 (32K)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 KINSHIP</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.8703 (2.0s)</td><td class="py-1.5 px-1.5">0.6734 (p=0.0)</td><td class="py-1.5 pl-1.5 text-[var(--muted-foreground)]">— (HPR +0.197)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 FB15K-237</td><td class="py-1.5 px-1.5">0.2896 (9.8s)</td><td class="py-1.5 px-1.5 text-[var(--success)]">0.2558 (胜 p=0)</td><td class="py-1.5 pl-1.5 font-semibold">0.3211 (602K, 负 p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">直推 WN18RR</td><td class="py-1.5 px-1.5">0.4523 (3.5s)</td><td class="py-1.5 px-1.5">0.5006 (负 p=0)</td><td class="py-1.5 pl-1.5 font-semibold">0.5154 (51K, 负 p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 KINSHIP</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.8436 (0.06s)</td><td class="py-1.5 px-1.5">0.6384 (p=0.0)</td><td class="py-1.5 pl-1.5 text-[var(--muted-foreground)]">— (HPR +0.205)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 FB Mean</td><td class="py-1.5 px-1.5 font-bold">0.2796 (0.74s)</td><td class="py-1.5 px-1.5 text-[var(--success)]">0.2236 (胜 p=0)</td><td class="py-1.5 pl-1.5">0.2791 (820K, 平 p=.80)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 FB Tail</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">0.3751 (H10 57%)</td><td class="py-1.5 px-1.5 text-[var(--success)]">0.2954 (胜 p=0)</td><td class="py-1.5 pl-1.5 text-[var(--success)]">0.3570 (胜+0.018 p=0)</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">归纳 WN18RR</td><td class="py-1.5 px-1.5">0.4726 (0.32s)</td><td class="py-1.5 px-1.5">0.5148 (负 p=0)</td><td class="py-1.5 pl-1.5 font-semibold">0.5184 (33K, 负 p=0)</td></tr>
             </tbody>
           </table>`
       },
       stream: {
-        label: "175× GPU 流式",
-        subtitle: "真实未抵消写入后的 GPU 增量冷查询 (diff=0.0) vs 旧版 HPR 与最新 CUDA NSR",
+        label: "177× GPU 流式",
+        subtitle: "真实写入后 GPU 增量冷查 (222dcc1, 8张量精确) vs 旧版冷查 (557c6dd)",
         html: `
           <table class="w-full text-xs border-collapse">
             <thead>
               <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
                 <th class="py-1.5 pr-2 font-semibold">图谱 (边数)</th>
-                <th class="py-1.5 px-1.5 font-semibold">写入 (CUDA NSR)</th>
-                <th class="py-1.5 px-1.5 font-semibold">旧冷查 B=1</th>
+                <th class="py-1.5 px-1.5 font-semibold">写入 (p95)</th>
+                <th class="py-1.5 px-1.5 font-semibold">旧冷查(557c6dd)</th>
                 <th class="py-1.5 px-1.5 font-semibold">新GPU增量冷查</th>
-                <th class="py-1.5 pl-1.5 font-semibold">热 B=1 / B=64</th>
+                <th class="py-1.5 pl-1.5 font-semibold">热 B=1 / B=64(ms/q)</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP (8.5K)</td><td class="py-1.5 px-1.5">0.68 ms (—)</td><td class="py-1.5 px-1.5">22.0 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.8 ms</td><td class="py-1.5 pl-1.5">14.3 / 0.25 ms/q</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR (86.8K)</td><td class="py-1.5 px-1.5">0.69 ms (—)</td><td class="py-1.5 px-1.5">171.0 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.8 ms (10×)</td><td class="py-1.5 pl-1.5">13.1 / 0.24 ms/q</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K-237 (272K)</td><td class="py-1.5 px-1.5">0.69 ms (6.58)</td><td class="py-1.5 px-1.5">620.0 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">17.2 ms (36×)</td><td class="py-1.5 pl-1.5">13.8 / 0.26 ms/q</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">CoDEx-L (551K)</td><td class="py-1.5 px-1.5">0.69 ms (6.62)</td><td class="py-1.5 px-1.5">848.0 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">44.4 ms (19×)</td><td class="py-1.5 pl-1.5">5.6 / 0.27 ms/q</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10 (1.08M)</td><td class="py-1.5 px-1.5">0.69 ms (—)</td><td class="py-1.5 px-1.5">1839 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">20.1 ms (91×)</td><td class="py-1.5 pl-1.5">12.2 / 0.33 ms/q</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">Hetionet (1.80M)</td><td class="py-1.5 px-1.5">0.69 ms (6.73)</td><td class="py-1.5 px-1.5">3562 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">20.3 ms (175×!)</td><td class="py-1.5 pl-1.5">6.3 / 0.28 ms/q</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP (8.5K)</td><td class="py-1.5 px-1.5">0.675 (0.701)</td><td class="py-1.5 px-1.5">21.9 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.9 ms</td><td class="py-1.5 pl-1.5">14.31 / 0.25</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR (86.8K)</td><td class="py-1.5 px-1.5">0.686 (0.701)</td><td class="py-1.5 px-1.5">171.2 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.4 ms (10×)</td><td class="py-1.5 pl-1.5">12.73 / 0.24</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K-237 (272K)</td><td class="py-1.5 px-1.5">0.684 (0.701)</td><td class="py-1.5 px-1.5">620.3 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.7 ms (37×)</td><td class="py-1.5 pl-1.5">13.72 / 0.25</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">CoDEx-L (551K)</td><td class="py-1.5 px-1.5">0.685 (0.765)</td><td class="py-1.5 px-1.5">848.3 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">37.9 ms (22×)</td><td class="py-1.5 pl-1.5">5.60 / 0.28</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10 (1.08M)</td><td class="py-1.5 px-1.5">0.680 (0.693)</td><td class="py-1.5 px-1.5">1839.2 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">19.7 ms (93×)</td><td class="py-1.5 pl-1.5">11.91 / 0.33</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">Hetionet (1.80M)</td><td class="py-1.5 px-1.5">0.680 (0.709)</td><td class="py-1.5 px-1.5">3561.6 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">20.1 ms (177×!)</td><td class="py-1.5 pl-1.5">6.16 / 0.25</td></tr>
             </tbody>
           </table>`
       }
