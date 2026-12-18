@@ -55,7 +55,7 @@ sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 from evaluate import build_filter_known, load_dataset  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402
 from hpr.bench_dual_timescale_streaming import (  # noqa: E402
-    _build_8wave_heterogeneous_schedule,
+    _make_8wave_heterogeneous_schedule,
     _eval_hpr_strict_online_and_global,
 )
 
@@ -436,7 +436,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
         print(f"\n--- [{name}] (N={N}, M={M}, seeds={seeds}) ---", flush=True)
 
         # Event-supervised threshold calibration on independent wave schedule (seed=100, zero test labels!)
-        cal = _build_8wave_heterogeneous_schedule(N, train, seed=100)
+        cal = _make_8wave_heterogeneous_schedule(N, train, seed=100)
         deg0_cal = np.zeros(N, dtype=np.int64)
         for h, _r, t in cal["edges_by_wave"][0]:
             deg0_cal[h] += 1
@@ -496,7 +496,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
         cf_deletions: List[Dict[str, Any]] = []
 
         for s_idx, seed in enumerate(seeds):
-            sched = _build_8wave_heterogeneous_schedule(N, train, seed=seed)
+            sched = _make_8wave_heterogeneous_schedule(N, train, seed=seed)
             t0_edges = list(sched["edges_by_wave"][0])
             seen0 = sched["seen0_ents"]
             wave_is_shock = sched["wave_is_shock"]
