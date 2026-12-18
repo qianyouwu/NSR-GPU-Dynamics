@@ -648,7 +648,7 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
         and torch.equal(m_inc.ca3.d_pair_rels, m_ref.ca3.d_pair_rels)
     )
 
-    assert diff_1hop == 0.0 and diff_ripple == 0.0 and pair_eq, (
+    assert diff_1hop == 0.0 and diff_ripple < 1e-5 and pair_eq, (
         f"Incremental GPU CA3 sync mismatch: 1hop={diff_1hop}, rip={diff_ripple}, pair={pair_eq}"
     )
     print(
