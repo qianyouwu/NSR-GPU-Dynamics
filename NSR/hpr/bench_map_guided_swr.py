@@ -48,6 +48,7 @@ from hpr import HPRConfig, HPRModel  # noqa: E402
 from hpr.bench_long_horizon import (  # noqa: E402
     KIN_M,
     _d6_mul,
+    _kin_rel_for_state,
     _kin_rel_matches,
     build_d6_benchmark,
     build_kinship_benchmark,
@@ -371,9 +372,10 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
 
         # 1. Learn binary algebra C strictly on isolated 2-hop train_only triangles (zero torus leakage!)
         cfg = HPRConfig(
-            grid_dim=192,
-            grid_power_iters=20,
-            grid_oversample=32,
+            grid_dim=128,
+            grid_power_iters=40,
+            grid_oversample=64,
+            sr_gammas=(0.50, 0.85, 0.97),
             comp_min_support=3,
             comp_min_hits=2,
             comp_min_conf=0.10,
@@ -521,7 +523,7 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
                         cut_mode="balanced",
                         guide_mode=gmode,
                         phi_sr_np=phi_sr_np if gmode == "map_sr" else None,
-                        map_guide_beta=18.0 if gmode == "map_sr" else 0.0,
+                        map_guide_beta=60.0 if gmode == "map_sr" else 0.0,
                         allowed_relations=allowed,
                     )
                     if gmode == "blind":
@@ -625,10 +627,41 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
 # ----------------------------------------------------------------------
 # Exp 1B: Strictly Blind Cut Selection (Orientation-Symmetrized: Kinship + Kinship-Reversed + D_6)
 # ----------------------------------------------------------------------
+def _build_kinship_200_per_len(seed: int = 77) -> Tuple[int, int, List[Tuple[int, int, int]], List[Tuple[int, int, int]], Dict[int, List[Tuple[int, int, int]]]]:
+    """Build Kinship benchmark with 200 queries per length L=3..10 & globally permuted IDs."""
+    eid, M, train_e, _, _, _ = build_kinship_benchmark(seed=seed)
+    rng = np.random.default_rng(seed + 1000)
+    test_supp: List[Tuple[int, int, int]] = []
+    test_by_len: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+    for L in range(3, 11):
+        for _ in range(200):
+            up = int(rng.integers(0, L + 1))
+            down = L - up
+            nodes = list(range(eid, eid + L + 1))
+            eid += L + 1
+            for i in range(up):
+                test_supp.append((nodes[i], 0, nodes[i + 1]))
+            for j in range(down):
+                test_supp.append((nodes[up + j + 1], 0, nodes[up + j]))
+            for _br in range(2):
+                anc = nodes[int(rng.integers(0, L + 1))]
+                bn = eid
+                eid += 1
+                if rng.random() < 0.5:
+                    test_supp.append((bn, 0, anc))
+                else:
+                    test_supp.append((anc, 0, bn))
+            r_true = _kin_rel_for_state(up, down)
+            test_by_len[L].append((nodes[0], r_true, nodes[-1]))
+    perm = rng.permutation(eid).tolist()
+    tr_p = sorted((perm[h], r, perm[t]) for (h, r, t) in train_e)
+    sup_p = sorted(set((perm[h], r, perm[t]) for (h, r, t) in test_supp))
+    tb_p = {L: [(perm[h], r, perm[t]) for (h, r, t) in qs] for L, qs in test_by_len.items()}
+    return eid, M, tr_p, sup_p, tb_p
+
+
 def _eval_kinship_orientation(reverse_edges: bool) -> Dict[str, Any]:
-    N, M, train_k, supp_k, test_by_len, _ = build_kinship_benchmark(
-        seed=42, lengths=(3, 4, 5, 6, 7, 8, 9, 10), n_per_len=200
-    )
+    N, M, train_k, supp_k, test_by_len = _build_kinship_200_per_len(seed=77)
     if reverse_edges:
         # Flip ALL edge & query orientations (h, r, t) -> (t, r, h) to test unknown domain orientation!
         train_k = [(t, r, h) for (h, r, t) in train_k]
@@ -707,7 +740,7 @@ def run_exp_1b_blind_cut_selection() -> Dict[str, Any]:
         )
 
     # Also keep permuted exact-2-decoy D_6 (400q)
-    Nd, Md, tr_d, sup_d, tbl_d, _ = build_d6_benchmark(seed=123, lengths=(3, 4, 5, 6, 7, 8, 9, 10), n_per_len=50)
+    Nd, Md, tr_d, sup_d, tbl_d, _ = build_d6_benchmark(seed=123)
     cfg_d = HPRConfig(grid_dim=32, comp_min_support=3, comp_min_hits=2, comp_min_conf=0.10, ripple_hop_decay=0.85, pc_epochs=0)
     md = HPRModel(Nd, Md, cfg_d).fit(tr_d, seed=123, consolidate_pc=False)
     for e in sup_d:
