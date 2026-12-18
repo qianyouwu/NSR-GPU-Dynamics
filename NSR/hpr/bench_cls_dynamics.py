@@ -137,9 +137,9 @@ def run_exp0_theorem1_verification() -> Dict[str, Any]:
         R_fro = float(np.linalg.norm(R_mat, ord="fro"))
         R_dk = R_fro / math.sqrt(d)
 
-        # True ||sin Theta(U1, U0)||_F
+        # True ||sin Theta(U1, U0)||_F (projection residual avoids float64 cancellation near svals=1)
         svals = np.clip(np.linalg.svd(U1.T @ U0, compute_uv=False), 0.0, 1.0)
-        sin_theta_fro = float(np.sqrt(np.sum(1.0 - svals ** 2)))
+        sin_theta_fro = float(np.linalg.norm(U1 - U0 @ (U0.T @ U1), ord="fro"))
         max_angle_deg = float(np.degrees(np.arccos(float(np.min(svals)))))
 
         # Old flawed bound vs fixed half-gap bound (requires ||dS||_2 < delta_d / 2)
@@ -294,61 +294,87 @@ def run_exp1_and_exp2_parity_and_attractor() -> Tuple[Dict[str, Any], Dict[str, 
             te_sub = list(test)
         head_cl = np.asarray([h for h, _, _ in te_sub], dtype=np.int64)
 
-        # Task 2A: Noisy-Cue Pattern Completion (sigma in 0.0, 0.4, 0.8, 1.2, 3 noise seeds each!)
+        # Task 2A: Noisy-Cue Pattern Completion (sigma in 0.0, 0.4, 0.8, 1.2 + Non-Negative Channel Dropout p=0.50!)
+        #          Compare Static vs Fixed-Gain E/I Attractor (ode_use_ach_gate=False) vs ACh-Gated E/I Attractor!
         noise_table: Dict[str, Any] = {}
-        for sigma in (0.0, 0.4, 0.8, 1.2):
-            n_seeds = [101] if sigma == 0.0 else [101, 102, 103]
-            rr_ode_l, rr_sta_l = [], []
-            h1_ode_l, h1_sta_l = [], []
+        conditions: List[Tuple[str, float, float, List[int]]] = [
+            ("sigma_0.0", 0.0, 0.0, [101]),
+            ("sigma_0.4", 0.4, 0.0, [101, 102, 103]),
+            ("sigma_0.8", 0.8, 0.0, [101, 102, 103]),
+            ("sigma_1.2", 1.2, 0.0, [101, 102, 103]),
+            ("chan_drop_0.5", 0.0, 0.50, [101, 102, 103]),
+        ]
+        ev_noisy_08 = None
+        for cname_c, sigma, drop_p, n_seeds in conditions:
+            rr_ode_l, rr_fix_l, rr_sta_l = [], [], []
+            h1_ode_l, h1_fix_l, h1_sta_l = [], [], []
             for ns in n_seeds:
+                m_cls.cls_cfg.ode_use_ach_gate = True
                 ev_n = m_cls.evaluate_filtered_gpu(
-                    te_sub, known_t, batch_size=bs, noise_std=sigma, noise_seed=ns, return_details=True
+                    te_sub, known_t, batch_size=bs, noise_std=sigma, channel_dropout_p=drop_p, noise_seed=ns, return_details=True
                 )
+                if cname_c == "sigma_0.8" and ns == 101:
+                    ev_noisy_08 = ev_n
+                m_cls.cls_cfg.ode_use_ach_gate = False
+                ev_f = m_cls.evaluate_filtered_gpu(
+                    te_sub, known_t, batch_size=bs, noise_std=sigma, channel_dropout_p=drop_p, noise_seed=ns, return_details=True
+                )
+                m_cls.cls_cfg.ode_use_ach_gate = True
                 rr_ode_l.append(1.0 / ev_n["ranks_ode"])
+                rr_fix_l.append(1.0 / ev_f["ranks_ode"])
                 rr_sta_l.append(1.0 / ev_n["ranks_static"])
                 h1_ode_l.append((ev_n["ranks_ode"] <= 1.0).astype(np.float64))
+                h1_fix_l.append((ev_f["ranks_ode"] <= 1.0).astype(np.float64))
                 h1_sta_l.append((ev_n["ranks_static"] <= 1.0).astype(np.float64))
             rr_ode_m = np.mean(rr_ode_l, axis=0)
+            rr_fix_m = np.mean(rr_fix_l, axis=0)
             rr_sta_m = np.mean(rr_sta_l, axis=0)
             h1_ode_m = np.mean(h1_ode_l, axis=0)
+            h1_fix_m = np.mean(h1_fix_l, axis=0)
             h1_sta_m = np.mean(h1_sta_l, axis=0)
             sig_mrr = paired_bootstrap_ci(rr_ode_m, rr_sta_m, clusters=head_cl)
+            sig_fix = paired_bootstrap_ci(rr_fix_m, rr_sta_m, clusters=head_cl)
             sig_h1 = paired_bootstrap_ci(h1_ode_m, h1_sta_m, clusters=head_cl)
-            noise_table[f"sigma_{sigma:.1f}"] = {
+            noise_table[cname_c] = {
                 "static_MRR": round(float(rr_sta_m.mean()), 4),
-                "ode_MRR": round(float(rr_ode_m.mean()), 4),
-                "delta_MRR": round(float(rr_ode_m.mean() - rr_sta_m.mean()), 4),
+                "fixed_gain_ode_MRR": round(float(rr_fix_m.mean()), 4),
+                "ach_ode_MRR": round(float(rr_ode_m.mean()), 4),
+                "delta_ach_vs_static_MRR": round(float(rr_ode_m.mean() - rr_sta_m.mean()), 4),
+                "delta_fixed_vs_static_MRR": round(float(rr_fix_m.mean() - rr_sta_m.mean()), 4),
                 "static_H1": round(float(h1_sta_m.mean() * 100.0), 2),
-                "ode_H1": round(float(h1_ode_m.mean() * 100.0), 2),
-                "delta_H1": round(float((h1_ode_m.mean() - h1_sta_m.mean()) * 100.0), 2),
-                "sig_mrr_head_clustered": sig_mrr,
-                "sig_h1_head_clustered": sig_h1,
+                "fixed_gain_ode_H1": round(float(h1_fix_m.mean() * 100.0), 2),
+                "ach_ode_H1": round(float(h1_ode_m.mean() * 100.0), 2),
+                "delta_ach_vs_static_H1": round(float((h1_ode_m.mean() - h1_sta_m.mean()) * 100.0), 2),
+                "sig_ach_vs_static_mrr": sig_mrr,
+                "sig_fixed_vs_static_mrr": sig_fix,
+                "sig_ach_vs_static_h1": sig_h1,
             }
             print(
-                f"    [Exp2A Noise σ={sigma:.1f} {name:9s}] Static MRR={rr_sta_m.mean():.4f} (H1={h1_sta_m.mean()*100:.1f}%) "
-                f"-> Attractor ODE MRR={rr_ode_m.mean():.4f} (H1={h1_ode_m.mean()*100:.1f}%) "
-                f"[ΔMRR={sig_mrr['mean_diff']:+.4f} p={sig_mrr['p_value']:.4f}]",
+                f"    [Exp2A {cname_c:13s} {name:9s}] Static={rr_sta_m.mean():.4f} | FixedODE={rr_fix_m.mean():.4f} ({sig_fix['mean_diff']:+.4f}) | "
+                f"ACh-ODE={rr_ode_m.mean():.4f} ({sig_mrr['mean_diff']:+.4f}, H1={h1_ode_m.mean()*100:.1f}%, p={sig_mrr['p_value']:.4f})",
                 flush=True,
             )
 
-        # Task 2B: Uncertainty Calibration & Selective Abstention (using clean full tail details!)
+        # Task 2B: Uncertainty Calibration & Wang (2002) Reaction-Time Law (clean + noisy sigma=0.8!)
         ev_cal = m_cls.evaluate_filtered_gpu(te_sub, known_t, batch_size=bs, return_details=True)
         corr_ode = (ev_cal["ranks_ode"] <= 1.0).astype(np.float64)
         corr_sta = (ev_cal["ranks_static"] <= 1.0).astype(np.float64)
-        # Note: faster settling time (smaller tau_settle) = higher confidence (-settling_time)!
         cal_static_top1 = _selective_metrics(corr_sta, ev_cal["static_top1"])
         cal_static_marg = _selective_metrics(corr_sta, ev_cal["static_margin"])
         cal_attr_dom = _selective_metrics(corr_ode, ev_cal["winner_dominance"])
         cal_attr_rt = _selective_metrics(corr_ode, -ev_cal["settling_time"])
-        # Mean settling time (reaction time) for correct vs incorrect queries!
         rt_corr = float(ev_cal["settling_time"][corr_ode > 0.5].mean()) if (corr_ode > 0.5).any() else 0.0
         rt_wrong = float(ev_cal["settling_time"][corr_ode <= 0.5].mean()) if (corr_ode <= 0.5).any() else 0.0
 
+        corr_n08 = (ev_noisy_08["ranks_ode"] <= 1.0).astype(np.float64)
+        cal_rt_n08 = _selective_metrics(corr_n08, -ev_noisy_08["settling_time"])
+        rt_n08_corr = float(ev_noisy_08["settling_time"][corr_n08 > 0.5].mean()) if (corr_n08 > 0.5).any() else 0.0
+        rt_n08_wrong = float(ev_noisy_08["settling_time"][corr_n08 <= 0.5].mean()) if (corr_n08 <= 0.5).any() else 0.0
+
         print(
-            f"    [Exp2B Calib {name:9s}] AUROC/AURC: StaticTop1={cal_static_top1['auroc']}/{cal_static_top1['aurc']} | "
-            f"StaticMarg={cal_static_marg['auroc']}/{cal_static_marg['aurc']} | "
-            f"AttractorDom={cal_attr_dom['auroc']}/{cal_attr_dom['aurc']} | "
-            f"RT(corr={rt_corr:.2f} vs err={rt_wrong:.2f} ticks)",
+            f"    [Exp2B Wang-RT {name:9s}] Clean: RT(corr={rt_corr:.2f} vs err={rt_wrong:.2f} ticks, -RT AUROC={cal_attr_rt['auroc']:.4f}) | "
+            f"Noisy0.8: RT(corr={rt_n08_corr:.2f} vs err={rt_n08_wrong:.2f}, -RT AUROC={cal_rt_n08['auroc']:.4f}) | "
+            f"StaticMarg AUROC={cal_static_marg['auroc']:.4f} vs Dom={cal_attr_dom['auroc']:.4f}",
             flush=True,
         )
 
@@ -359,9 +385,12 @@ def run_exp1_and_exp2_parity_and_attractor() -> Tuple[Dict[str, Any], Dict[str, 
                 "static_top1": cal_static_top1,
                 "static_margin": cal_static_marg,
                 "attractor_winner_dominance": cal_attr_dom,
-                "attractor_neg_settling_time": cal_attr_rt,
-                "mean_settling_ticks_correct": round(rt_corr, 3),
-                "mean_settling_ticks_incorrect": round(rt_wrong, 3),
+                "attractor_neg_settling_time_clean": cal_attr_rt,
+                "mean_settling_ticks_clean_correct": round(rt_corr, 3),
+                "mean_settling_ticks_clean_incorrect": round(rt_wrong, 3),
+                "attractor_neg_settling_time_noisy08": cal_rt_n08,
+                "mean_settling_ticks_noisy08_correct": round(rt_n08_corr, 3),
+                "mean_settling_ticks_noisy08_incorrect": round(rt_n08_wrong, 3),
             },
         }
         del m_ref, m_cls
@@ -462,33 +491,68 @@ def run_exp3_streaming_cls_benchmark() -> Dict[str, Any]:
         known_all = build_filter_known(train, valid, test)
         bs = 256 if N <= 20000 else 128
 
-        # ---- Part 3B: Matched-Edge-Count Familiar vs Novel Diagnostic (seed=42) ----
+        # ---- Part 3B: 3-Way EXACT Matched-Edge-Count Control (Familiar vs Cross-Cluster 0-Unseen vs Novel!) ----
         sched0 = _build_6wave_heterogeneous_schedule(N, train, test, seed=42)
         m_base_ctrl = HPRCLSDynamics(N, M, CLSDynamicsConfig()).fit(sched0["t0_edges"], seed=42, consolidate_pc=True)
-        # Take exact same number of edges E_match from familiar intra-base vs novel unseen wave!
         fam_pool = sched0["waves"][0]["add"] + sched0["waves"][2]["add"] + sched0["waves"][4]["add"]
         nov_pool = sched0["waves"][1]["add"]
         e_match = min(len(fam_pool), len(nov_pool))
+
+        # Construct Cross-Cluster Structural Bridge edges strictly among EXISTING t=0 entities (0 unseen entities!)
+        # by rewiring endpoints across opposite poles of the dominant non-trivial Fiedler/Oja eigenvector!
+        rng_cc = np.random.default_rng(42)
+        base_list = sorted(sched0["base_ents"])
+        phi_cc = m_base_ctrl.Phi_grid[base_list, 1].cpu().numpy() if m_base_ctrl.Phi_grid.shape[1] > 1 else np.zeros(len(base_list))
+        ord_cc = np.argsort(phi_cc)
+        k_pole = max(1, len(ord_cc) // 4)
+        pole_lo = [base_list[int(i)] for i in ord_cc[:k_pole]]
+        pole_hi = [base_list[int(i)] for i in ord_cc[-k_pole:]]
+        existing_set = set(sched0["t0_edges"])
+        cross_pool: List[Tuple[int, int, int]] = []
+        for idx_c in range(e_match):
+            _, r0, _ = fam_pool[idx_c]
+            u_c = int(pole_lo[int(rng_cc.integers(0, len(pole_lo)))])
+            v_c = int(pole_hi[int(rng_cc.integers(0, len(pole_hi)))])
+            tries = 0
+            while (u_c, r0, v_c) in existing_set and tries < 8:
+                v_c = int(pole_hi[int(rng_cc.integers(0, len(pole_hi)))])
+                tries += 1
+            cross_pool.append((u_c, r0, v_c))
+
         m_fam = copy.deepcopy(m_base_ctrl)
+        m_cross = copy.deepcopy(m_base_ctrl)
         m_nov = copy.deepcopy(m_base_ctrl)
         info_fam = m_fam.wake_ingest(N, fam_pool[:e_match], seed=42)
+        info_cross = m_cross.wake_ingest(N, cross_pool[:e_match], seed=42)
         info_nov = m_nov.wake_ingest(N, nov_pool[:e_match], seed=42)
         out["part_3b_matched_edge_count_control"][name] = {
             "exact_matched_n_edges": e_match,
-            "familiar_intra_base": info_fam,
+            "baseline_ca1_surprise": round(float(m_base_ctrl.baseline_ca1_surprise), 5),
+            "familiar_intra_base_0unseen": info_fam,
+            "cross_cluster_bridge_0unseen": info_cross,
             "novel_unseen_entities": info_nov,
+            "ca1_surprise_ratio_cross_over_familiar": round(
+                info_cross["ca1_surprise"] / max(1e-6, info_fam["ca1_surprise"]), 2
+            ),
+            "ca1_surprise_ratio_novel_over_familiar": round(
+                info_nov["ca1_surprise"] / max(1e-6, info_fam["ca1_surprise"]), 2
+            ),
+            "sleep_pressure_ratio_cross_over_familiar": round(
+                info_cross["sleep_pressure"] / max(1e-6, info_fam["sleep_pressure"]), 2
+            ),
             "sleep_pressure_ratio_novel_over_familiar": round(
                 info_nov["sleep_pressure"] / max(1e-6, info_fam["sleep_pressure"]), 2
             ),
             "edge_count_blind_separation_passed": bool(info_nov["sleep_pressure"] > info_fam["sleep_pressure"] * 1.5),
         }
         print(
-            f"  [Exp3B Matched-Edges {name:9s}, |ΔE|={e_match}] "
-            f"Familiar: PE={info_fam['wake_pe']:.4f} D_fs={info_fam['fast_slow_divergence']:.4f} S_press={info_fam['sleep_pressure']:.4f} (sleep={info_fam['should_sleep']}) | "
-            f"Novel: PE={info_nov['wake_pe']:.4f} D_fs={info_nov['fast_slow_divergence']:.4f} S_press={info_nov['sleep_pressure']:.4f} (sleep={info_nov['should_sleep']})",
+            f"  [Exp3B 3-Way Matched-Edges {name:9s}, |ΔE|={e_match}] BaseSurp={m_base_ctrl.baseline_ca1_surprise:.4f} | "
+            f"Fam(0u): Surp={info_fam['ca1_surprise']:.4f} S={info_fam['sleep_pressure']:.4f} ({info_fam['should_sleep']}) | "
+            f"Cross(0u): Surp={info_cross['ca1_surprise']:.4f} S={info_cross['sleep_pressure']:.4f} ({info_cross['should_sleep']}) | "
+            f"Novel: Surp={info_nov['ca1_surprise']:.4f} S={info_nov['sleep_pressure']:.4f} ({info_nov['should_sleep']})",
             flush=True,
         )
-        del m_base_ctrl, m_fam, m_nov
+        del m_base_ctrl, m_fam, m_cross, m_nov
 
         # ---- Part 3A: 3-Seed 6-Wave Multi-Regime Streaming Comparison (8 Controllers!) ----
         ctrl_names = (
@@ -759,12 +823,12 @@ def run_exp4_lesion_double_dissociation() -> Dict[str, Any]:
         print(f"\n  --- [{name} Lesion Matrix: reach={len(reach_q)}, unreach={len(unreach_q)}, new_stream={len(new_te_s1)}] ---", flush=True)
 
         for lname, overrides in lesion_specs:
-            # A. Clean full-train model for Reachable, Unreachable & Noisy-Cue (sigma=0.8)
+            # A. Clean full-train model for Reachable, Unreachable & Noisy-Cue (sigma=1.0)
             cfg_l = CLSDynamicsConfig(**overrides)
             m_cln = HPRCLSDynamics(N, M, cfg_l).fit(train, seed=42, consolidate_pc=True)
             mrr_reach = m_cln.evaluate_filtered_gpu(reach_q, known_all, batch_size=bs)["ode"]["MRR"] if reach_q else 0.0
             mrr_unreach = m_cln.evaluate_filtered_gpu(unreach_q, known_all, batch_size=bs)["ode"]["MRR"] if unreach_q else 0.0
-            mrr_noisy = m_cln.evaluate_filtered_gpu(te_sub, known_all, batch_size=bs, noise_std=0.8, noise_seed=101)["ode"]["MRR"]
+            mrr_noisy = m_cln.evaluate_filtered_gpu(te_sub, known_all, batch_size=bs, noise_std=1.0, noise_seed=101)["ode"]["MRR"]
             del m_cln
 
             # B. Poisoned +20% model for Contradiction Audit AUROC
@@ -798,7 +862,7 @@ def run_exp4_lesion_double_dissociation() -> Dict[str, Any]:
             rec = {
                 "reachable_MRR": round(mrr_reach, 4),
                 "unreachable_structural_MRR": round(mrr_unreach, 4),
-                "noisy_cue_s08_MRR": round(mrr_noisy, 4),
+                "noisy_cue_s10_MRR": round(mrr_noisy, 4),
                 "contradiction_audit_AUROC": round(aud_auroc, 4),
                 "wake_new_entity_MRR": round(mrr_wake_new, 4),
                 "w1_consolidation_after_w2_MRR": round(mrr_w1_after_w2, 4),

@@ -106,10 +106,10 @@ class CLSDynamicsConfig:
     tag_fast_floor: float = 0.15     # Minimal fast-trace contribution on consolidated entities
     tag_fast_gain: float = 0.85      # Extra fast-trace recruitment on fresh Wake engrams
 
-    # Autonomous Endogenous Sleep Pressure (Process S)
-    sleep_pe_weight: float = 2.5
-    sleep_div_weight: float = 0.45
-    sleep_threshold: float = 0.28    # Sleep triggers ONLY when S_press > sleep_threshold
+    # Autonomous Endogenous Sleep Pressure (Process S via Pre-Update CA1 Comparator Surprise!)
+    sleep_base_gain: float = 0.20
+    sleep_frac_gain: float = 1.50
+    sleep_threshold: float = 0.22    # Sleep triggers ONLY when S_press > sleep_threshold
     sleep_old_anchor_frac: float = 0.55  # Fraction of interleaved SWR replay devoted to old anchors
 
     # CLS 85/15 OOF 3-Factor Local Cortical PC (strictly unified homeo_reg = 0.05!)
@@ -117,16 +117,20 @@ class CLSDynamicsConfig:
     pc_lr: float = 0.45
     pc_homeo_reg: float = 0.05
     pc_tau_eb: float = 25.0
-    pc_max_train_samples: int = 20000
+    pc_max_train_samples: int = 12000
     pc_batch_size: int = 128
+    ripple_max_hops: int = 2         # Fast 2-hop GPU sparse wave (set 3..10 for deep multi-hop!)
 
-    # Functional Nonlinear Coupled E/I Cortical-CA1 Attractor ODE
+    # Functional Nonlinear Coupled E/I Cortical-CA1 Attractor ODE (Sparse CA1-SR + Wang 2002 RT)
     ode_steps: int = 24
     ode_dt: float = 0.22
-    ode_k_attractor: int = 128
-    ode_beta_exc: float = 0.48       # CA1 SR + Role consensus re-entrant excitation
-    ode_beta_inh: float = 0.55       # PV/SOM global competitive lateral inhibition
-    ode_settle_tol: float = 0.015    # Relative ||dv||/||v|| threshold for reaction time tau_settle
+    ode_k_attractor: int = 192
+    ode_sr_threshold: float = 0.35   # Sparse CA1-SR coupling threshold (kills background hub crosstalk!)
+    ode_beta_exc_base: float = 0.03  # Minimal clean recurrent gain (lossless on clean sharp cues!)
+    ode_beta_exc_ach: float = 0.55   # Additional ACh-gated recurrent gain under noise/ambiguity!
+    ode_beta_inh_base: float = 0.04
+    ode_beta_inh_ach: float = 0.30
+    ode_use_ach_gate: bool = True    # Set False to ablate fixed-gain E/I attractor!
 
     # Targeted Lesion Switches (all False = Intact circuit!)
     lesion_ca3: bool = False
@@ -155,6 +159,7 @@ class CLSDynamicsConfig:
             pc_homeo_reg=self.pc_homeo_reg,
             pc_max_train_samples=self.pc_max_train_samples,
             pc_batch_size=self.pc_batch_size,
+            ripple_max_hops=self.ripple_max_hops,
             device=self.device,
         )
 
@@ -198,8 +203,10 @@ class HPRCLSDynamics:
         self.role_spec_fast: Optional[torch.Tensor] = None
         # Per-entity synaptic novelty / early-LTP tag nu(e) in [0, 1] (label-free!)
         self.ent_novelty_tag: torch.Tensor = torch.zeros(self.N, dtype=torch.float32, device=self.device)
-        # Endogenous Process-S Sleep Pressure state
+        # Endogenous Process-S Sleep Pressure & Wang (2002) Decision Threshold state
         self.baseline_pe: float = 0.0
+        self.baseline_ca1_surprise: float = 0.0
+        self.wang_theta_fire: float = 1.5
         self.sleep_pressure: float = 0.0
         self.sleep_count: int = 0
         self.wake_waves_since_sleep: int = 0
@@ -828,6 +835,7 @@ class HPRCLSDynamics:
 
     # ------------------------------------------------------------------
     # Region 4B: Functional Nonlinear Coupled E/I Cortical-CA1 Attractor ODE!
+    #            (Sparse CA1-SR Coupling + ACh Ambiguity Gate + Wang 2002 RT!)
     # ------------------------------------------------------------------
     @torch.no_grad()
     def relax_cortical_attractor_gpu(
@@ -836,37 +844,44 @@ class HPRCLSDynamics:
         r_batch: torch.Tensor,
         *,
         noise_std: float = 0.0,
+        channel_dropout_p: float = 0.0,
         noise_seed: Optional[int] = None,
         n_ode_steps: Optional[int] = None,
         dt: Optional[float] = None,
         k_attractor: Optional[int] = None,
-        beta_exc: Optional[float] = None,
-        beta_inh: Optional[float] = None,
         record_trajectory: bool = False,
     ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]:
         """Integrate Functional Coupled E/I Cortical-CA1 Competitive Attractor ODE!
 
         Over the active Top-K competing candidates per query:
-            S_cons[b, i, j] = 0.5 * S_SR[b, i, j] + 0.5 * S_role[b, i, j]  (symmetric, zero diag)
-            W_lat[b, i, j]  = beta_exc * S_cons_norm - (beta_inh / K) * (1 - delta_ij)
+            S_sp[b, i, j]   = ReLU(S_SR[b, i, j] - tau_sr) * (1 - delta_ij)
+            S_norm[b, i, j] = S_sp[b, i, j] / max_k sum_m S_sp[b, k, m]
+            W_lat[b, i, j]  = beta_exc(ACh) * S_norm - (beta_inh(ACh) / K) * (1 - delta_ij)
         Coupled Nonlinear Cohen-Grossberg ODE:
             r(t)  = ReLU(v(t))
             dv/dt = -v(t) + I_in + W_lat @ r(t)
-
-        Returns:
-          * `v_settled [B, N]`: settled attractor firing potentials (or static `I_in` if `lesion_attractor=True`)
-          * `I_in [B, N]`: static pre-ODE linear cortical drive (with same noise if `noise_std > 0`)
-          * `info`: dynamical cognitive readouts (`settling_time [B]`, `winner_dominance [B]`,
-            `static_margin [B]`, `cohen_grossberg_energy_trace`, `nonlin_dev`, `top1_flip_pct`).
         """
         dev = self.device
         cfg = self.cls_cfg
         chans = self.compute_dendritic_drives_gpu(h_batch, r_batch)
         r64 = r_batch.to(torch.int64)
         W = self.W_pc[r64]
-        I_tot = torch.zeros_like(chans[0])
-        for i in range(NUM_CHANNELS):
-            I_tot.addcmul_(chans[i], W[:, i : i + 1])
+
+        if channel_dropout_p > 0.0:
+            gd = torch.Generator(device=dev)
+            gd.manual_seed(int(noise_seed if noise_seed is not None else 42) + 555)
+            drop_mask = (torch.rand((h_batch.shape[0], 6), generator=gd, device=dev) >= float(channel_dropout_p)).to(torch.float32)
+            empty = drop_mask.sum(dim=1) < 0.5
+            if bool(empty.any().item()):
+                drop_mask[empty, 3] = 1.0
+            I_tot = torch.zeros_like(chans[0])
+            for i in range(6):
+                I_tot.addcmul_(chans[i], W[:, i : i + 1] * drop_mask[:, i : i + 1])
+            I_tot.addcmul_(chans[6], W[:, 6:7])
+        else:
+            I_tot = torch.zeros_like(chans[0])
+            for i in range(NUM_CHANNELS):
+                I_tot.addcmul_(chans[i], W[:, i : i + 1])
 
         if noise_std > 0.0:
             if noise_seed is not None:
@@ -875,7 +890,6 @@ class HPRCLSDynamics:
                 I_in = I_tot + float(noise_std) * torch.randn(I_tot.shape, generator=gn, dtype=I_tot.dtype, device=dev)
             else:
                 I_in = I_tot + float(noise_std) * torch.randn_like(I_tot)
-            # Keep self-loop masked cleanly
             I_in[torch.arange(I_in.shape[0], device=dev), h_batch.to(torch.int64)] = -1e4
         else:
             I_in = I_tot
@@ -884,7 +898,6 @@ class HPRCLSDynamics:
         K_a = min(int(cfg.ode_k_attractor if k_attractor is None else k_attractor), N)
         top_I, top_ids = torch.topk(I_in, k=K_a, dim=1)
 
-        # Static margin baseline for calibration comparison
         static_top2 = top_I[:, :2] if K_a >= 2 else torch.cat([top_I, torch.zeros_like(top_I)], dim=1)
         static_margin = (static_top2[:, 0] - static_top2[:, 1]).cpu().numpy()
         static_top1 = static_top2[:, 0].cpu().numpy()
@@ -904,25 +917,25 @@ class HPRCLSDynamics:
 
         steps = int(cfg.ode_steps if n_ode_steps is None else n_ode_steps)
         h_dt = float(cfg.ode_dt if dt is None else dt)
-        b_exc = float(cfg.ode_beta_exc if beta_exc is None else beta_exc)
-        b_inh = 0.0 if cfg.lesion_inhibition else float(cfg.ode_beta_inh if beta_inh is None else beta_inh)
 
-        # Build symmetric CA1 Structural + Role Consensus coupling S_cons [B, K_a, K_a]
-        phi_c = self.Phi_sr[top_ids]                                      # [B, K_a, d]
-        S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2)).clamp(min=0.0)
-        if self.Psi_role is not None:
-            psi_c = self.Psi_role[top_ids].to(torch.float32)              # [B, K_a, S*K]
-            S_rl = torch.bmm(psi_c, psi_c.transpose(1, 2)).clamp(min=0.0)
-            S_raw = 0.5 * S_sr + 0.5 * S_rl
-        else:
-            S_raw = S_sr
-
+        phi_c = self.Phi_sr[top_ids]
+        S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2))
         eye_k = torch.eye(K_a, dtype=torch.float32, device=dev).unsqueeze(0)
-        S_raw = S_raw * (1.0 - eye_k)  # strict zero diagonal (pure cross-entity i != j)
-        deg_s = S_raw.sum(dim=2).clamp(min=1e-6)
-        inv_s = torch.rsqrt(deg_s)
-        S_norm = S_raw * inv_s.unsqueeze(2) * inv_s.unsqueeze(1)
-        # Symmetric E/I lateral matrix: re-entrant consensus excitation minus PV/SOM lateral inhibition!
+        S_sp = torch.relu(S_sr - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
+        gmax = S_sp.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4)
+        S_norm = S_sp / gmax.unsqueeze(2)
+
+        if cfg.ode_use_ach_gate:
+            sub_noise = torch.relu(-I_in).mean(dim=1)
+            bg_top = top_I[:, min(24, K_a - 1) : min(64, K_a)].clamp(min=0.0).mean(dim=1)
+            flatness = torch.clamp(bg_top / torch.clamp(top_I[:, 0].abs(), min=0.25), 0.0, 1.0)
+            ach = torch.clamp(3.2 * sub_noise + torch.relu(flatness - 0.58) * 1.4, 0.0, 1.0)
+            b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach) * ach[:, None, None]
+            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach) * ach[:, None, None])
+        else:
+            b_exc = float(cfg.ode_beta_exc_base) + 0.5 * float(cfg.ode_beta_exc_ach)
+            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + 0.5 * float(cfg.ode_beta_inh_ach))
+
         W_lat = b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)
         W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
 
@@ -931,8 +944,8 @@ class HPRCLSDynamics:
         settled_mask = torch.zeros(B, dtype=torch.bool, device=dev)
         energy_trace: List[float] = []
         e0_vec: Optional[torch.Tensor] = None
+        theta_fire = float(self.wang_theta_fire)
 
-        tol = float(cfg.ode_settle_tol)
         for t_idx in range(steps):
             r_a = torch.relu(v_a)
             lat_drive = torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)
@@ -943,13 +956,10 @@ class HPRCLSDynamics:
                 if record_trajectory:
                     energy_trace.append(round(float(e_vec.mean().item()), 6))
             dv = -v_a + top_I + lat_drive
-            v_next = v_a + h_dt * dv
-            if t_idx >= 2:
-                rel_chg = (v_next - v_a).norm(dim=1) / torch.clamp(v_next.norm(dim=1), min=1e-6)
-                newly = (~settled_mask) & (rel_chg < tol)
-                settle_step = torch.where(newly, torch.full_like(settle_step, float(t_idx + 1)), settle_step)
-                settled_mask = settled_mask | newly
-            v_a = v_next
+            v_a = v_a + h_dt * dv
+            cross = (~settled_mask) & (torch.relu(v_a).amax(dim=1) >= theta_fire)
+            settle_step = torch.where(cross, torch.full_like(settle_step, float(t_idx + 1)), settle_step)
+            settled_mask = settled_mask | cross
 
         r_end = torch.relu(v_a)
         lat_end = torch.bmm(W_lat, r_end.unsqueeze(2)).squeeze(2)
@@ -957,7 +967,6 @@ class HPRCLSDynamics:
         if record_trajectory:
             energy_trace.append(round(float(e_end_vec.mean().item()), 6))
 
-        # Dynamical Winner Dominance confidence c_att = (r_(1) - r_(2)) / (r_(1) + mean(r) + eps)
         r_sorted, _ = torch.sort(r_end, dim=1, descending=True)
         r1 = r_sorted[:, 0]
         r2 = r_sorted[:, 1] if K_a >= 2 else torch.zeros_like(r1)
@@ -967,7 +976,6 @@ class HPRCLSDynamics:
         v_full = I_in.clone()
         v_full.scatter_(1, top_ids, v_a)
 
-        # Non-collinear deviation & flip rate
         num = (v_a * top_I).sum(dim=1, keepdim=True)
         den = (top_I * top_I).sum(dim=1, keepdim=True).clamp(min=1e-12)
         nonlin_dev = float(((v_a - (num / den) * top_I).norm(dim=1) / top_I.norm(dim=1).clamp(min=1e-12)).mean().item())
@@ -1074,10 +1082,11 @@ class HPRCLSDynamics:
         homeo = float(cfg.pc_homeo_reg)
         tau_eb = float(cfg.pc_tau_eb)
 
-        # Phase 1: Global cortical baseline w_glob (PV lateral divisive softmax, ZERO backprop!)
+        # Phase 1: Global cortical baseline w_glob (matches pc_cortex.py step schedule!)
         w_glob = self.prior_w.clone()
-        for ep in range(int(cfg.pc_epochs)):
-            eta = float(cfg.pc_lr) / (1.0 + 0.06 * ep)
+        n_glob_steps = max(40, int(cfg.pc_epochs) * 4)
+        for ep in range(n_glob_steps):
+            eta = max(0.25, float(cfg.pc_lr)) / (1.0 + 0.02 * ep)
             v_pos = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
             v_neg = (F_neg * w_glob[None, None, :]).sum(dim=2)
             v_neg_m = torch.where(M_neg > 0.5, v_neg, torch.full_like(v_neg, -1e9))
@@ -1087,21 +1096,21 @@ class HPRCLSDynamics:
             p_neg = probs[:, 1:] * M_neg
             drive = (1.0 - p_pos) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
             g_mean = (drive * has_v[:, None]).sum(dim=0) / n_valid
-            w_glob = w_glob + eta * (g_mean - homeo * (w_glob - self.prior_w))
+            w_glob = w_glob + eta * (g_mean - 0.01 * (w_glob - self.prior_w))
             if not cfg.lesion_inhibition:
-                # Strict Dale's Law!
                 w_glob[:6].clamp_(0.0, 8.0)
                 w_glob[6].clamp_(-8.0, 0.0)
             else:
                 w_glob[6] = 0.0
 
         # Phase 2: Per-relation cortical specialization with Empirical-Bayes shrinkage tau_eb=25
-        # Strictly uses identical homeo_reg = cfg.pc_homeo_reg (0.05)!
+        # Strictly uses identical homeo_reg = max(0.02, cfg.pc_homeo_reg) = 0.05!
         self.W_pc = w_glob.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
         rel_counts = torch.zeros(self.K, dtype=torch.float32, device=dev)
         rel_counts.index_add_(0, R_all, has_v)
-        for ep in range(int(cfg.pc_epochs)):
-            eta = float(cfg.pc_lr) / (1.0 + 0.06 * ep)
+        n_rel_steps = max(60, int(cfg.pc_epochs) * 8)
+        for ep in range(n_rel_steps):
+            eta = max(0.25, float(cfg.pc_lr)) / (1.0 + 0.02 * ep)
             W_r = self.W_pc[R_all]
             v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)
             v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)
@@ -1114,13 +1123,61 @@ class HPRCLSDynamics:
             g_sum = torch.zeros_like(self.W_pc)
             g_sum.index_add_(0, R_all, drive)
             self.W_pc = self.W_pc + eta * (
-                g_sum / (rel_counts[:, None] + tau_eb) - homeo * (self.W_pc - w_glob[None, :])
+                g_sum / (rel_counts[:, None] + tau_eb) - max(0.02, homeo) * (self.W_pc - w_glob[None, :])
             )
             if not cfg.lesion_inhibition:
                 self.W_pc[:, :6].clamp_(0.0, 8.0)
                 self.W_pc[:, 6].clamp_(-8.0, 0.0)
             else:
                 self.W_pc[:, 6] = 0.0
+
+        # Calibrate Wang (2002) cortical firing-rate decision threshold strictly on OOF replay (ZERO test leakage!)
+        v_oof_pos = (F_pos * self.W_pc[R_all]).sum(dim=1)
+        self.wang_theta_fire = float(torch.clamp(0.72 * v_oof_pos.median(), min=0.25).item())
+
+    @torch.no_grad()
+    def _compute_ca1_comparator_surprise(self, edges: Sequence[Triple]) -> float:
+        """Lisman-Grace / Stachenfeld Pre-Update CA1 Comparator Surprise (<1 ms GPU, ZERO labels!).
+
+        Evaluates incoming episodes STRICTLY AGAINST THE EXISTING CONSOLIDATED COGNITIVE MAP
+        (before projecting unseen entities or updating T_slow / mu_slow):
+          * Unseen entities (deg == 0 before update) have zero prior place field -> surprise = 1.0
+          * Cross-cluster bridges between existing entities have low EC/SR/Role match -> high surprise!
+          * Familiar intra-cluster facts match existing EC/SR/Role predictions -> low surprise!
+        """
+        if not edges or self.Phi_grid is None or self.Phi_sr is None or self.T_slow is None:
+            return 0.0
+        dev = self.device
+        tri = self._gather_ext_edges_tensor(edges)
+        eh, er, et = tri[:, 0], tri[:, 1], tri[:, 2]
+        N_cur = int(self.Phi_grid.shape[0])
+        in_rng = (eh >= 0) & (eh < N_cur) & (et >= 0) & (et < N_cur)
+        old_seen = (self.ent_deg_w > 1e-12) if self.ent_deg_w is not None else torch.ones(N_cur, dtype=torch.bool, device=dev)
+        eh_c = torch.clamp(eh, 0, N_cur - 1)
+        et_c = torch.clamp(et, 0, N_cur - 1)
+        both_seen = (in_rng & old_seen[eh_c] & old_seen[et_c]).to(torch.float32)
+
+        pred_conf = torch.zeros(len(eh), dtype=torch.float32, device=dev)
+        chunk = 65536
+        for c0 in range(0, len(eh), chunk):
+            c1 = min(len(eh), c0 + chunk)
+            hc, rc, tc = eh_c[c0:c1], er[c0:c1], et_c[c0:c1]
+            xh = self.Phi_grid[hc]
+            xt = self.Phi_grid[tc]
+            yh = torch.bmm(xh.unsqueeze(1), self.T_slow[rc]).squeeze(1)
+            yn = yh.norm(dim=1, keepdim=True)
+            ec_m = torch.clamp(((yh / yn.clamp(min=1e-12)) * xt).sum(dim=1) * yn.squeeze(1).clamp(max=1.0), 0.0, 1.0)
+            sr_m = torch.clamp((self.Phi_sr[hc] * self.Phi_sr[tc]).sum(dim=1), 0.0, 1.0)
+            if self.hom_slow is not None:
+                sr_m = sr_m * self.hom_slow[rc]
+            if self.Psi_role is not None and self.mu_tail_slow is not None and self.Psi_role.shape[0] >= N_cur:
+                rl_m = torch.clamp((self.Psi_role[tc].to(torch.float32) * self.mu_tail_slow[rc]).sum(dim=1), 0.0, 1.0)
+                if self.role_spec_slow is not None:
+                    rl_m = rl_m * self.role_spec_slow[rc]
+            else:
+                rl_m = 0.0
+            pred_conf[c0:c1] = both_seen[c0:c1] * torch.clamp(ec_m + sr_m + 0.5 * rl_m, 0.0, 1.0)
+        return float((1.0 - pred_conf).mean().item())
 
     # ------------------------------------------------------------------
     # Full t=0 Self-Organization Fit (ZERO qr/eigh/cholesky/inv/backprop!)
@@ -1166,6 +1223,8 @@ class HPRCLSDynamics:
         self.T_fast = torch.zeros_like(self.T_slow)
         self.hom_fast = self.hom_slow.clone()
         self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_ext, update_slow_protos=True)
+        # Record consolidated baseline CA1 Comparator Surprise (<1 ms!)
+        self.baseline_ca1_surprise = self._compute_ca1_comparator_surprise(clean_tr[: min(4096, len(clean_tr))])
 
         # Region 1 & 3: Local Hebbian W_RR± & Compact O(K^2) Binary Algebra
         self.ca3.learn_local_wrr(mu_head=self.mu_head_slow, mu_tail=self.mu_tail_slow)
@@ -1263,12 +1322,16 @@ class HPRCLSDynamics:
             return {"wake_sec": round(time.perf_counter() - t0, 4), "disjoint": True, "sleep_pressure": 0.0}
 
         # Streaming Wake on evolving graph
+        clean_new = [(int(h), int(r), int(t)) for h, r, t in new_edges]
+        # 0. STRICTLY PRE-UPDATE CA1 Comparator Surprise (evaluated BEFORE updating CA3/Phi/T!)
+        ca1_surprise = self._compute_ca1_comparator_surprise(clean_new)
+        n_cons_before = max(1, len(self._consolidated_edges))
+
         self.ca3.N = N_new
         for h, r, t in deleted_edges:
             e = (int(h), int(r), int(t))
             self.ca3.stream_delete(*e)
             self._consolidated_edges.discard(e)
-        clean_new = [(int(h), int(r), int(t)) for h, r, t in new_edges]
         for h, r, t in clean_new:
             self.ca3.stream_insert(h, r, t)
         self.ca3.sync_gpu()
@@ -1374,28 +1437,26 @@ class HPRCLSDynamics:
             self._recent_wake_edges.extend(clean_new)
             self._recent_wake_surprises.extend([wake_pe] * len(clean_new))
 
-        # 5. Compute Endogenous Process-S Sleep Pressure (label-free, zero eigendecomposition!)
-        pe_surplus = max(0.0, wake_pe - self.baseline_pe)
+        # 5. Endogenous Process-S Sleep Pressure driven by Pre-Update CA1 Comparator Surprise!
+        surp_surplus = max(0.0, ca1_surprise - self.baseline_ca1_surprise)
+        edge_frac = float(len(clean_new)) / float(n_cons_before + len(clean_new))
         if self.T_slow is not None and self.T_fast is not None:
             div_fs = float(self.T_fast.norm().item() / max(1e-6, float(self.T_slow.norm().item())))
         else:
             div_fs = 0.0
         n_unseen = int(unseen_mask.sum().item())
         self.wake_waves_since_sleep += 1
-        # Accumulate Process-S Sleep Pressure monotonically across wakes until Sleep discharges it!
-        self.sleep_pressure = float(
-            self.sleep_pressure
-            + float(cfg.sleep_pe_weight) * pe_surplus
-            + float(cfg.sleep_div_weight) * div_fs
-        )
+        delta_press = (float(cfg.sleep_base_gain) + float(cfg.sleep_frac_gain) * edge_frac) * surp_surplus
+        self.sleep_pressure = float(self.sleep_pressure + delta_press)
         should_sleep = (not cfg.lesion_sleep_replay) and (self.sleep_pressure > float(cfg.sleep_threshold))
 
         self._sync()
         return {
             "wake_sec": round(time.perf_counter() - t0, 4),
             "n_unseen_entities": n_unseen,
+            "ca1_surprise": round(ca1_surprise, 5),
+            "ca1_surprise_surplus": round(surp_surplus, 5),
             "wake_pe": round(wake_pe, 5),
-            "pe_surplus": round(pe_surplus, 5),
             "fast_slow_divergence": round(div_fs, 5),
             "sleep_pressure": round(self.sleep_pressure, 5),
             "should_sleep": bool(should_sleep),
@@ -1468,9 +1529,11 @@ class HPRCLSDynamics:
         # Update slow role prototypes on interleaved SWR replay!
         self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_rep, edge_weights=w_rep, update_slow_protos=True)
 
-        # Update baseline PE post-consolidation
+        # Update baseline PE & CA1 surprise post-consolidation
         _, _, post_pe = self._local_delta_velocity_ode(tri_rep, T_init=self.T_slow, n_ticks=0, pe_gated=False)
         self.baseline_pe = post_pe
+        sample_cons = list(live_set)[: min(4096, len(live_set))]
+        self.baseline_ca1_surprise = self._compute_ca1_comparator_surprise(sample_cons)
 
         # 4. Synaptic Homeostasis Downscaling (SHY) + Discharge Sleep Pressure!
         if self.T_fast is not None:
@@ -1511,6 +1574,7 @@ class HPRCLSDynamics:
         *,
         batch_size: int = 128,
         noise_std: float = 0.0,
+        channel_dropout_p: float = 0.0,
         noise_seed: int = 42,
         tie_mode: str = "realistic",  # "realistic" (1+gt+0.5*eq) or "pessimistic" (1+gt+eq, ULTRA!)
         return_details: bool = False,
@@ -1543,7 +1607,8 @@ class HPRCLSDynamics:
                 d_h[s0:s1],
                 d_r[s0:s1],
                 noise_std=noise_std,
-                noise_seed=(noise_seed + b_i) if noise_std > 0.0 else None,
+                channel_dropout_p=channel_dropout_p,
+                noise_seed=(noise_seed + b_i) if (noise_std > 0.0 or channel_dropout_p > 0.0) else None,
                 record_trajectory=(s0 == 0),
             )
             if s0 == 0:
