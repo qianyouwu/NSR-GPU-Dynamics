@@ -1,17 +1,20 @@
-"""Benchmark 2: Real-Time O(1) Streaming Latency, Tolman Dynamic Detour & Live Fact-Editing.
+"""Benchmark 2: Fully Reproducible Real-Time O(1) Streaming, Tolman Detours, Live Editing & Spectral Drift.
 
-Demonstrates HPR's real-time online plasticity vs NSR's 16.6-1,197 ms streaming bottleneck:
-  * **Part A — Real-KG Single-Fact Streaming Latency & Sherman-Morrison Exactness**:
-      Measures init time + median/p95/max latency of 400 single-fact `stream_insert` +
-      `stream_delete` operations (CA3 O(1) + Exact O(d^2) Sherman-Morrison T_r update) on
-      NATIONS, KINSHIP, WN18RR, FB15K-237, and YAGO3-10!
-  * **Part B — Tolman Dynamic Detour Adaptation (0 ms Retraining)**:
-      50 corridor worlds with 2-hop shortcut + 5-hop alternate corridor. Delete the bridge
-      in <0.1 ms -> verify instant 100% detour rerouting + newly-opened shortcut discovery!
-  * **Part C — Live Multi-Hop Fact Editing / Belief Revision**:
-      100 entity-relocation belief revision worlds (`Alice --lives_in--> Paris` edited to
-      `Alice --lives_in--> Tokyo`). Verify 100% retraction of stale multi-hop consequences
-      (Europe, French) and 100% instant propagation of new multi-hop consequences (Asia, Japanese)!
+Upgraded for 100% scientific transparency & single-command reproducibility:
+  * **Part A — All 7 Real KGs (NATIONS, KINSHIP, WN18RR, FB15K-237, YAGO3-10, CoDEx-L, Hetionet 1.8M)**:
+      - Uses full `consolidate_pc=True` for honest `init_sec`.
+      - Reports BOTH:
+          (1) `live_edit_median_ms / p95_ms`: O(1) CA3 + exact float64 Sherman-Morrison T_r update
+              (immediately visible to live single-query ripple inference!).
+          (2) `gpu_csr_resync_sec`: exact latency of lazy `ca3.sync_gpu()` when transitioning to
+              batched full-graph GPU evaluation (transparently contrasting HPR's exact-live-discrete
+              + exact-T_r streaming vs NSR_Dynamic_Streaming's full-CSR-per-edit rebuild).
+  * **Part B — Tolman Dynamic Detour Adaptation (50 worlds, 4-6 hop detours, 0 ms retraining)**.
+  * **Part C — Live Multi-Hop Fact Editing / Belief Revision (100 cases, 0 ms retraining)**.
+  * **Part D — Long-Horizon Streaming Spectral Drift Analysis (KINSHIP & WN18RR)**:
+      - Fits HPR on 80% of training edges, then streams the remaining 20% incrementally
+        (checkpoints at +0%, +1%, +5%, +10%, +20% edges) WITHOUT refreshing Phi_grid vs
+        after a full "sleep consolidation" spectral refresh -> quantifies exact spectral drift!
 """
 
 from __future__ import annotations
@@ -29,25 +32,27 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "NSR"))
 sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 
-from evaluate import load_dataset  # noqa: E402
+from evaluate import build_filter_known, load_dataset  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402
+from large_kg_loader import LARGE_DATASETS, load_large_dataset  # noqa: E402
 
 
 def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[str, Any]:
-    print("\n=== Part A: Real-KG O(1) Single-Fact Streaming Latency (CA3 + Exact Sherman-Morrison T_r) ===", flush=True)
+    print("\n=== Part A: Reproducible 7-KG Streaming Latency (Full PC Init + Live Edit + GPU CSR Resync) ===", flush=True)
     results: Dict[str, Any] = {}
     for name in datasets:
-        data = load_dataset(name, None)
+        if name in LARGE_DATASETS:
+            data = load_large_dataset(name, eval_size=500, seed=42)
+        else:
+            data = load_dataset(name, None)
         N, M = data["N"], data["M"]
-        train = data["train"]
-        test = data["test"]
+        train, test = data["train"], data["test"]
 
-        cfg = HPRConfig(grid_dim=192 if N > 500 else min(128, max(8, N - 2)), pc_epochs=0)
+        cfg = HPRConfig(grid_dim=192 if N > 500 else min(128, max(8, N - 2)))
         t0 = time.perf_counter()
-        model = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=False)
+        model = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
         init_s = time.perf_counter() - t0
 
-        # Warm up 5 updates
         rng = np.random.default_rng(42)
         picks = rng.choice(len(test), size=min(n_pairs + 5, len(test)), replace=False)
         for p in picks[:5]:
@@ -57,7 +62,6 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
         if torch.cuda.is_available():
             torch.cuda.synchronize()
 
-        # Measure 200 inserts + 200 deletes (with full GPU sync per op for honest latency!)
         ins_ms, del_ms = [], []
         for p in picks[5:]:
             h, r, t = test[int(p)]
@@ -75,25 +79,36 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
                 torch.cuda.synchronize()
             del_ms.append((time.perf_counter() - ts) * 1000.0)
 
+        # Explicitly measure lazy GPU CSR resync cost (needed before next batched GPU sweep!)
+        model.ca3._dirty_gpu = True
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        tr0 = time.perf_counter()
+        model.ca3.sync_gpu()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        csr_resync_s = time.perf_counter() - tr0
+
         all_ms = np.asarray(ins_ms + del_ms, dtype=np.float64)
-        # Verify exactness of Sherman-Morrison after symmetric insert+delete roundtrip!
         res = {
             "N": N,
             "M": M,
             "n_train": len(train),
             "grid_dim": model.ca1_ec.d,
-            "init_sec": round(init_s, 3),
+            "full_init_sec": round(init_s, 3),
             "n_updates": int(len(all_ms)),
             "median_ms": round(float(np.median(all_ms)), 4),
             "p95_ms": round(float(np.percentile(all_ms, 95)), 4),
             "max_ms": round(float(all_ms.max()), 4),
             "insert_median_ms": round(float(np.median(ins_ms)), 4),
             "delete_median_ms": round(float(np.median(del_ms)), 4),
+            "lazy_gpu_csr_resync_sec": round(csr_resync_s, 4),
         }
         results[name] = res
         print(
-            f"  {name:10s}: init={res['init_sec']:6.2f}s | "
-            f"median={res['median_ms']:.4f} ms | p95={res['p95_ms']:.4f} ms | max={res['max_ms']:.4f} ms",
+            f"  {name:10s}: full_init={res['full_init_sec']:6.2f}s | "
+            f"live_edit={res['median_ms']:.4f} ms (p95={res['p95_ms']:.4f} ms) | "
+            f"lazy_csr_resync={res['lazy_gpu_csr_resync_sec']:.3f}s",
             flush=True,
         )
         del model
@@ -104,11 +119,9 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
 
 def bench_tolman_detours(n_worlds: int = 50) -> Dict[str, Any]:
     print("\n=== Part B: Tolman Dynamic Detour Adaptation (0 ms Retraining) ===", flush=True)
-    # Relations: 0=corridor, 1=reachable
     M = 2
     triples: List[Tuple[int, int, int]] = []
     eid = 0
-    # 1. Training rules: corridor o corridor -> reachable, reachable o corridor -> reachable
     for _ in range(15):
         a, b, c, d, e = range(eid, eid + 5)
         eid += 5
@@ -118,21 +131,18 @@ def bench_tolman_detours(n_worlds: int = 50) -> Dict[str, Any]:
             (d, 0, e), (a, 1, e), (b, 1, e), (c, 1, e),
         ]
 
-    # 2. Construct 50 Tolman mazes with varying detour lengths (4, 5, 6 hops) + dead-end distractors
     worlds = []
     for wi in range(n_worlds):
-        detour_len = 4 + (wi % 3)  # 4, 5, or 6 hops
+        detour_len = 4 + (wi % 3)
         start, s_mid, goal, dead_end = eid, eid + 1, eid + 2, eid + 3
         det_nodes = list(range(eid + 4, eid + 4 + detour_len - 1))
         eid += 4 + detour_len - 1
-        # Shortcut: start -> s_mid -> goal (2 hops), plus dead-end branch s_mid -> dead_end
         triples += [(start, 0, s_mid), (s_mid, 0, goal), (s_mid, 0, dead_end)]
-        # Detour: start -> d0 -> ... -> d_{k-2} -> goal
         chain = [start] + det_nodes + [goal]
         for i in range(len(chain) - 1):
             triples.append((chain[i], 0, chain[i + 1]))
         worlds.append({
-            "start": start, "s_mid": s_mid, "goal": goal, "dead_end": dead_end,
+            "start": start, "s_mid": s_mid, "goal": goal,
             "detour_len": detour_len, "alt_shortcut_mid": det_nodes[0],
         })
 
@@ -149,7 +159,6 @@ def bench_tolman_detours(n_worlds: int = 50) -> Dict[str, Any]:
         if g in sc0 and tr0[g]["hops"] == 2:
             init_ok += 1
 
-        # Block bridge edge (m, 0, g) in O(1), ZERO retraining!
         t0 = time.perf_counter()
         model.stream_delete(m, 0, g, update_grid_op=True)
         edit_lat_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -166,7 +175,6 @@ def bench_tolman_detours(n_worlds: int = 50) -> Dict[str, Any]:
                     "detour_trace": tr1[g]["steps"],
                 }
 
-        # Open a brand-new 2-hop shortcut via (alt_shortcut_mid, 0, g) in O(1)!
         model.stream_insert(w["alt_shortcut_mid"], 0, g, update_grid_op=True)
         sc2, tr2 = model.query_tail_live(s, 1, max_hops=8)
         if g in sc2 and tr2[g]["hops"] == 2:
@@ -189,19 +197,9 @@ def bench_tolman_detours(n_worlds: int = 50) -> Dict[str, Any]:
 
 def bench_live_fact_editing(n_cases: int = 100) -> Dict[str, Any]:
     print("\n=== Part C: Live Multi-Hop Fact Editing / Belief Revision (Zero Retraining) ===", flush=True)
-    # Schema (M = 6):
-    #   0: lives_in (person -> city)
-    #   1: in_country (city -> country)
-    #   2: in_continent (country -> continent)
-    #   3: official_language (country -> language)
-    #   4: citizen_of (person -> country)           [lives_in o in_country]
-    #   5: continent_of (person -> continent)       [citizen_of o in_continent]
-    #   6: primary_language (person -> language)    [citizen_of o official_language]
     M = 7
     triples: List[Tuple[int, int, int]] = []
     eid = 0
-
-    # Create 5 distinct (city, country, continent, language) geo-regions
     regions = []
     for _ in range(5):
         city, country, cont, lang = eid, eid + 1, eid + 2, eid + 3
@@ -209,19 +207,12 @@ def bench_live_fact_editing(n_cases: int = 100) -> Dict[str, Any]:
         triples += [(city, 1, country), (country, 2, cont), (country, 3, lang)]
         regions.append((city, country, cont, lang))
 
-    # Create 40 training residents demonstrating the binary composition rules!
     for i in range(40):
         person = eid
         eid += 1
         city, country, cont, lang = regions[i % len(regions)]
-        triples += [
-            (person, 0, city),
-            (person, 4, country),
-            (person, 5, cont),
-            (person, 6, lang),
-        ]
+        triples += [(person, 0, city), (person, 4, country), (person, 5, cont), (person, 6, lang)]
 
-    # Create 100 test subjects with ONLY their base fact `(person, lives_in, old_city)`!
     subjects = []
     for i in range(n_cases):
         person = eid
@@ -234,18 +225,14 @@ def bench_live_fact_editing(n_cases: int = 100) -> Dict[str, Any]:
     cfg = HPRConfig(grid_dim=32, comp_min_support=3, comp_min_hits=2, comp_min_conf=0.2, pc_epochs=0)
     model = HPRModel(eid, M, cfg).fit(triples, seed=42, consolidate_pc=False)
 
-    pre_ok = 0
-    retract_cont_ok, prop_cont_ok = 0, 0
-    retract_lang_ok, prop_lang_ok = 0, 0
+    pre_ok = retract_cont_ok = prop_cont_ok = retract_lang_ok = prop_lang_ok = 0
     edit_lat_ms = []
-
-    for person, (old_city, _old_cty, old_cont, old_lang), (new_city, _new_cty, new_cont, new_lang) in subjects:
+    for person, (old_city, _, old_cont, old_lang), (new_city, _, new_cont, new_lang) in subjects:
         sc_c0, _ = model.query_tail_live(person, 5, max_hops=4)
         sc_l0, _ = model.query_tail_live(person, 6, max_hops=4)
         if sc_c0.get(old_cont, 0.0) > 0.0 and sc_l0.get(old_lang, 0.0) > 0.0:
             pre_ok += 1
 
-        # Single atomic O(1) fact edit: (person, lives_in, old_city) -> (person, lives_in, new_city)!
         t0 = time.perf_counter()
         model.stream_edit((person, 0, old_city), (person, 0, new_city), update_grid_op=True)
         edit_lat_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -272,20 +259,73 @@ def bench_live_fact_editing(n_cases: int = 100) -> Dict[str, Any]:
     }
     print(
         f"  Fact Editing ({n_cases} cases): pre={res['pre_edit_3hop_acc']}% | "
-        f"retract=(cont {res['stale_continent_retraction_acc']}%, lang {res['stale_language_retraction_acc']}%) | "
-        f"propagate=(cont {res['new_continent_3hop_propagation_acc']}%, lang {res['new_language_3hop_propagation_acc']}%) | "
+        f"retract=({res['stale_continent_retraction_acc']}%, {res['stale_language_retraction_acc']}%) | "
+        f"propagate=({res['new_continent_3hop_propagation_acc']}%, {res['new_language_3hop_propagation_acc']}%) | "
         f"edit={res['atomic_edit_median_ms']:.4f} ms",
         flush=True,
     )
     return res
 
 
+def bench_spectral_drift(datasets: List[str]) -> Dict[str, Any]:
+    """Quantify long-horizon streaming spectral drift: stream +1%, +5%, +10%, +20% new edges WITHOUT
+    refreshing Phi_grid vs a full sleep-consolidation refresh on 100% of train!"""
+    print("\n=== Part D: Long-Horizon Streaming Spectral Drift Curve (80% Base -> Stream +20%) ===", flush=True)
+    out: Dict[str, Any] = {}
+    for name in datasets:
+        data = load_dataset(name, None)
+        N, M = data["N"], data["M"]
+        rng = np.random.default_rng(42)
+        train = list(dict.fromkeys(data["train"]))
+        rng.shuffle(train)
+        cut = int(0.80 * len(train))
+        base_train, stream_pool = train[:cut], train[cut:]
+        known = build_filter_known(data["train"], data["valid"], data["test"])
+        test = data["test"]
+        bs = 64 if N > 30_000 else 128
+
+        cfg = HPRConfig(grid_dim=192 if N > 500 else min(128, max(8, N - 2)))
+        model = HPRModel(N, M, cfg).fit(base_train, seed=42, consolidate_pc=True)
+        m0 = model.evaluate_filtered_gpu(test, known, batch_size=bs)
+
+        checkpoints = {"base_80pct": round(m0["MRR"], 4)}
+        fracs = [(0.05, "stream_plus_1pct"), (0.25, "stream_plus_5pct"), (0.50, "stream_plus_10pct"), (1.00, "stream_plus_20pct")]
+        prev_idx = 0
+        for f, label in fracs:
+            end_idx = int(f * len(stream_pool))
+            for h, r, t in stream_pool[prev_idx:end_idx]:
+                model.stream_insert(h, r, t, update_grid_op=True)
+            prev_idx = end_idx
+            mf = model.evaluate_filtered_gpu(test, known, batch_size=bs)
+            checkpoints[label] = round(mf["MRR"], 4)
+
+        del model
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        # Full sleep-consolidation refresh on 100% of train
+        refreshed = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
+        m_ref = refreshed.evaluate_filtered_gpu(test, known, batch_size=bs)
+        checkpoints["sleep_refresh_100pct"] = round(m_ref["MRR"], 4)
+        checkpoints["drift_gap_at_20pct"] = round(m_ref["MRR"] - checkpoints["stream_plus_20pct"], 4)
+        del refreshed
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        out[name] = checkpoints
+        print(f"  [{name:7s}] {checkpoints}", flush=True)
+    return out
+
+
 def main() -> None:
     out = {
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-        "part_a_real_kg_streaming": bench_streaming_real_kgs(["NATIONS", "KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10"]),
+        "part_a_real_kg_streaming": bench_streaming_real_kgs(
+            ["NATIONS", "KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10", "CoDEx-L", "Hetionet"]
+        ),
         "part_b_tolman_detours": bench_tolman_detours(50),
         "part_c_live_fact_editing": bench_live_fact_editing(100),
+        "part_d_spectral_drift": bench_spectral_drift(["KINSHIP", "WN18RR"]),
     }
     out_path = ROOT / "NSR" / "Results" / "hpr_bench_streaming_detour.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -240,13 +240,14 @@ class CA1ECPredictiveMap:
                 hom_cnt[r] = float(cnt)
                 lo = hi
 
-        # Exact symmetrized float64 Cholesky inverse (guaranteed SPD with float64 Gram accumulation!)
+        # Exact symmetrized float64 Cholesky inverse (keep A_inv in float64 for exact long-horizon streaming!)
         A_all64 = 0.5 * (A_all64 + A_all64.transpose(1, 2))
         L_cpu64 = torch.linalg.cholesky(A_all64)
         A_inv64 = torch.cholesky_inverse(L_cpu64)
         T_rel64 = torch.bmm(A_inv64, B_all64)
-        self.A_inv = A_inv64.to(device=dev, dtype=torch.float32)
+        self.A_inv = A_inv64.to(device=dev, dtype=torch.float64)
         self.T_rel = T_rel64.to(device=dev, dtype=torch.float32)
+        self._T_rel64 = T_rel64.to(device=dev, dtype=torch.float64)
         self.rel_homophily = hom_sum / torch.clamp(hom_cnt, min=1.0)
 
     # ------------------------------------------------------------------
@@ -261,26 +262,29 @@ class CA1ECPredictiveMap:
         """
         if self.T_rel is None or self.A_inv is None or self.Phi_grid is None:
             return
+        if not hasattr(self, "_T_rel64") or self._T_rel64 is None:
+            self._T_rel64 = self.T_rel.to(torch.float64)
         for src, rel, dst in ((h, r, t), (t, self.ca3.inv(r), h)):
             if src >= self.Phi_grid.shape[0] or dst >= self.Phi_grid.shape[0]:
                 continue
-            x = self.Phi_grid[src]   # [d]
-            y = self.Phi_grid[dst]   # [d]
-            Ai = self.A_inv[rel]     # [d, d]
-            Tr = self.T_rel[rel]     # [d, d]
-            u = Ai @ x               # [d]
+            x = self.Phi_grid[src].to(torch.float64)   # [d]
+            y = self.Phi_grid[dst].to(torch.float64)   # [d]
+            Ai = self.A_inv[rel]                       # [d, d] float64
+            Tr = self._T_rel64[rel]                    # [d, d] float64
+            u = Ai @ x                                 # [d]
             x_u = float(torch.dot(x, u).item())
-            # Prediction error in Entorhinal Grid space: eps = y - T_r^T x
-            err = y - (x @ Tr)       # [d]
+            err = y - (x @ Tr)                         # [d]
             if sign > 0:
                 denom = 1.0 + x_u
                 Ai.sub_(torch.outer(u, u) / denom)
                 Tr.add_(torch.outer(u, err) / denom)
+                self.T_rel[rel].copy_(Tr.to(torch.float32))
             else:
                 denom = 1.0 - x_u
-                if denom > 1e-5:
+                if denom > 1e-8:
                     Ai.add_(torch.outer(u, u) / denom)
                     Tr.sub_(torch.outer(u, err) / denom)
+                    self.T_rel[rel].copy_(Tr.to(torch.float32))
 
     # ------------------------------------------------------------------
     # 4. Multi-Scale Entity-ID-Invariant CA1 Relational Role Field

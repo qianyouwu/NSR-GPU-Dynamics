@@ -88,8 +88,10 @@ class PredictiveCodingCortex:
         c_wrr = self._div_norm_row(c_wrr_raw, 0.05)
         c_inh = torch.tanh(c_inh_raw)
 
-        # 2. PFC-BG Striatal-Gated Recursive Ripple (Depth 2 & Depth 3+)
-        c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(h_batch, r_batch, max_hops=max_hops)
+        # 2. PFC-BG Striatal-Gated Recursive Ripple (Depth 2 & Depth 3+, with LOO self-edge guard!)
+        c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(
+            h_batch, r_batch, max_hops=max_hops, exclude_direct_t=t_loo_batch
+        )
         c_rip2 = self._div_norm_row(c_rip2_raw, 0.50)
         c_rip3 = self._div_norm_row(c_rip3_raw, 0.50)
 
@@ -109,8 +111,8 @@ class PredictiveCodingCortex:
             Phi = self.ca1_ec.Phi_grid
             xh = Phi[h64]  # [B, d]
             yt = Phi[t64]  # [B, d]
-            Ai = self.ca1_ec.A_inv[r64]  # [B, d, d]
-            Tr = self.ca1_ec.T_rel[r64]  # [B, d, d]
+            Ai = self.ca1_ec.A_inv[r64].to(torch.float32)  # [B, d, d]
+            Tr = self.ca1_ec.T_rel[r64]                    # [B, d, d]
             # Leverage h_ii = x_h^T A_r^-1 x_h
             u = torch.bmm(Ai, xh.unsqueeze(2)).squeeze(2)  # [B, d]
             lev = (xh * u).sum(dim=1).clamp(0.0, 0.99)     # [B]
@@ -331,8 +333,13 @@ class PredictiveCodingCortex:
         d_r = torch.from_numpy(np.ascontiguousarray(arr[:, 1])).to(dev)
         d_t = torch.from_numpy(np.ascontiguousarray(arr[:, 2])).to(dev)
 
-        # Temporarily widen anti-Hebbian tolerance so contradictions remain visible under 10-30% poisoning
-        saved_neg = (self.ca3.W_RR_neg.copy(), self.ca3.d_W_RR_neg.clone() if self.ca3.d_W_RR_neg is not None else None)
+        # Temporarily widen anti-Hebbian tolerance (back up & restore BOTH W_RR_pos and W_RR_neg!)
+        saved_wrr = (
+            self.ca3.W_RR_pos.copy(),
+            self.ca3.d_W_RR_pos.clone() if self.ca3.d_W_RR_pos is not None else None,
+            self.ca3.W_RR_neg.copy(),
+            self.ca3.d_W_RR_neg.clone() if self.ca3.d_W_RR_neg is not None else None,
+        )
         self.ca3.learn_local_wrr(
             mu_head=self.ca1_ec.mu_head_role,
             mu_tail=self.ca1_ec.mu_tail_role,
@@ -371,8 +378,10 @@ class PredictiveCodingCortex:
                     inh_tot[s0:s1] += 0.5 * chans[6][bi, tb]
                     grid_tot[s0:s1] += 0.5 * chans[3][bi, tb]
         finally:
-            self.ca3.W_RR_neg = saved_neg[0]
-            self.ca3.d_W_RR_neg = saved_neg[1]
+            self.ca3.W_RR_pos = saved_wrr[0]
+            self.ca3.d_W_RR_pos = saved_wrr[1]
+            self.ca3.W_RR_neg = saved_wrr[2]
+            self.ca3.d_W_RR_neg = saved_wrr[3]
 
         pc_loo = 0.5 * (pc_fwd + pc_rev)
         # Superficial prediction error energy: high contradiction + low LOO cortical prediction!

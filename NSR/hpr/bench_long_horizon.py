@@ -284,31 +284,49 @@ def build_d6_benchmark(seed: int = 123):
     return eid, D6_M, sorted(train_edges), sorted(set(test_support)), test_by_len, test_valid_tails
 
 
-def _eval_nsr_tail_by_len(N: int, M: int, train: List[Tuple[int, int, int]], test_by_len: Dict[int, List[Tuple[int, int, int]]], valid_tails: Dict[Tuple[int, int], Set[int]], hops: int = 2) -> Dict[str, Any]:
-    """Run Original NSR (NSRDynamicERZC) 2-hop or 3-hop baseline on the exact same tail queries."""
+def _eval_nsr_tail_by_len(
+    N: int,
+    M: int,
+    train_only: List[Tuple[int, int, int]],
+    test_support: List[Tuple[int, int, int]],
+    test_by_len: Dict[int, List[Tuple[int, int, int]]],
+    valid_tails: Dict[Tuple[int, int], Set[int]],
+    hops: int = 2,
+) -> Dict[str, Any]:
+    """Run 100% FAIR Original NSR (NSRDynamicERZC) 2-hop or 3-hop baseline:
+    learns W_RR & C-layer STRICTLY on train_only (zero dilution from unlabelled test chains!),
+    then freezes those rules, encodes train_only + test_support into ERZ readout CSR, and evaluates!
+    """
     cfg = D.NSRConfig(
         T_thresh=0.65,
         W_RR_sigmoid_k=0.185,
         C_hebbian_mode="running_mean",
         C_min_support=2,
-        C_rule_threshold=0.01,
+        C_rule_threshold=0.05,
         C_dense_memory_limit_bytes=1,
         C_max_hop=int(hops),
         C_multihop_min_hits=2,
         C_multihop_min_support=2,
-        C_multihop_rule_threshold=0.01,
+        C_multihop_rule_threshold=0.05,
     )
     t0 = time.perf_counter()
     model = D.NSRDynamicERZC(N, M, cfg)
-    model.encode_triples_array(np.ascontiguousarray(train, dtype=np.int32), already_unique=True)
+    # 1. Learn W_RR and C-layer strictly on clean train_only (matching HPR 100%!)
+    model.encode_triples_array(np.ascontiguousarray(train_only, dtype=np.int32), already_unique=True)
     model.learn_WRR_hebbian(seed=42)
     model.learn_C_layer(seed=42, reset=True)
+    # 2. Freeze learned rules and encode test_support chains into Z-synapses + ERZ readout CSR!
+    combined = sorted(set(train_only) | set(test_support))
+    model.encode_triples_array(np.ascontiguousarray(combined, dtype=np.int32), already_unique=True)
+    erz_u, erz_r, erz_v, _ = model._erz_transitions_all_gpu(cfg.C_learning_T, cfg.C_activity_threshold)
+    model._build_erz_transition_csr_gpu(erz_u, erz_r, erz_v)
+    model._mh_erz_idx = None
     if torch.cuda.is_available():
         torch.cuda.synchronize()
     train_s = time.perf_counter() - t0
 
     known = defaultdict(set)
-    for h, r, t in train:
+    for h, r, t in combined:
         known[(h, r)].add(t)
     for k, s in valid_tails.items():
         known[k].update(s)
@@ -412,11 +430,10 @@ def run_suite_kinship() -> Dict[str, Any]:
             flush=True,
         )
 
-    # Head-to-head Original NSR baselines (2-hop & 3-hop) given BOTH train_only + test_support!
-    print("  Running Original NSR (2-hop & 3-hop) on exact same L=2..10 queries...", flush=True)
-    combined_for_nsr = sorted(set(train_only) | set(test_support))
-    nsr2 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, valid_tails, hops=2)
-    nsr3 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, valid_tails, hops=3)
+    # Head-to-head FAIR Original NSR baselines (2-hop & 3-hop: rules learned strictly on train_only!)
+    print("  Running FAIR Original NSR (2-hop & 3-hop, train_only rules -> test_support ERZ)...", flush=True)
+    nsr2 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=2)
+    nsr3 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=3)
     for L in range(2, 11):
         sL = str(L)
         m2 = nsr2["per_len_tail"].get(sL, {}).get("MRR", 0.0)
@@ -504,9 +521,8 @@ def run_suite_d6() -> Dict[str, Any]:
             flush=True,
         )
 
-    combined_for_nsr = sorted(set(train_only) | set(test_support))
-    nsr2 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, valid_tails, hops=2)
-    nsr3 = _eval_nsr_tail_by_len(N, M, combined_for_nsr, test_by_len, valid_tails, hops=3)
+    nsr2 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=2)
+    nsr3 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=3)
     for L in range(2, 11):
         sL = str(L)
         m2 = nsr2["per_len_tail"].get(sL, {}).get("MRR", 0.0)

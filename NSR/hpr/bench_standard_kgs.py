@@ -197,21 +197,31 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
             model = HPRModel(N, M, cfg).fit(poisoned, seed=42, consolidate_pc=True)
             m_poison = model.evaluate_filtered_gpu(test, known, batch_size=bs)
 
-            # Audit ALL poisoned training triples (cap at 30k balanced subset if huge for speed, else full!)
+            # Strictly UNIFORM subsample (preserving exact true poison base rate — ZERO class-ratio skew!)
             if len(poisoned) > 30_000:
-                c_idx = rng.choice(len(clean_train), size=20_000, replace=False)
-                b_idx = len(clean_train) + rng.choice(len(bad), size=min(len(bad), 10_000), replace=False)
-                aud_idx = np.concatenate([c_idx, b_idx])
+                aud_idx = rng.choice(len(poisoned), size=30_000, replace=False)
                 aud_triples = [poisoned[int(i)] for i in aud_idx]
                 aud_y = y_true[aud_idx]
             else:
                 aud_triples = poisoned
                 aud_y = y_true
+            true_base_rate = float(aud_y.mean())
 
             t_a0 = time.perf_counter()
             aud = model.audit_contradictions(aud_triples, batch_size=bs)
             aud_s = time.perf_counter() - t_a0
             auroc, ap, p_at_k = _roc_auc_and_ap(aud_y, aud["anomaly_energy"])
+
+            # Honest baselines on the exact same audited sample:
+            # 1) Degree-heuristic baseline: anomaly = -(log(1 + deg(h)) + log(1 + deg(t)))
+            deg_ent = np.zeros(N, dtype=np.float64)
+            for hh, _, tt in poisoned:
+                deg_ent[hh] += 1.0
+                deg_ent[tt] += 1.0
+            deg_anom = np.array([-(np.log1p(deg_ent[hh]) + np.log1p(deg_ent[tt])) for hh, _, tt in aud_triples])
+            deg_auroc, deg_ap, deg_pk = _roc_auc_and_ap(aud_y, deg_anom)
+            # 2) Anti-Hebbian CA3 W_RR^- only baseline (without continuous CA1-EC LOO!)
+            excl_auroc, excl_ap, excl_pk = _roc_auc_and_ap(aud_y, aud["inh_excl"])
 
             # Prune top n_bad flagged triples (when full audit ran) and measure clean-test MRR recovery!
             pruned_mrr = None
@@ -227,15 +237,21 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
                 "n_clean": len(clean_train),
                 "n_bad": len(bad),
                 "n_audited": len(aud_triples),
+                "true_base_rate_pct": round(true_base_rate * 100.0, 2),
                 "audit_sec": round(aud_s, 3),
                 "AUROC": round(auroc, 4),
                 "AP": round(ap, 4),
                 "Precision_at_K": round(p_at_k * 100.0, 2),
+                "enrichment_vs_true_base": round(p_at_k / max(1e-9, true_base_rate), 2),
+                "baseline_degree": {"AUROC": round(deg_auroc, 4), "AP": round(deg_ap, 4), "P@K": round(deg_pk * 100.0, 2)},
+                "baseline_ca3_excl_only": {"AUROC": round(excl_auroc, 4), "AP": round(excl_ap, 4), "P@K": round(excl_pk * 100.0, 2)},
                 "poisoned_test_MRR": round(float(m_poison["MRR"]), 4),
                 "pruned_test_MRR": pruned_mrr,
             }
             print(
-                f"  [{name} poison={int(rate*100)}%] AUROC={auroc:.4f} AP={ap:.4f} P@K={p_at_k*100:.1f}% | "
+                f"  [{name} poison={int(rate*100)}% (base={true_base_rate*100:.2f}%)] "
+                f"HPR AUROC={auroc:.4f} AP={ap:.4f} P@K={p_at_k*100:.1f}% ({p_at_k/max(1e-9,true_base_rate):.2f}x) | "
+                f"Deg-Base AUROC={deg_auroc:.4f} | Excl-Only AUROC={excl_auroc:.4f} | "
                 f"test MRR poisoned={m_poison['MRR']:.4f}"
                 + (f" -> pruned={pruned_mrr:.4f}" if pruned_mrr is not None else ""),
                 flush=True,
@@ -247,21 +263,71 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
     return results
 
 
+def run_bidirectional_std_eval(datasets: List[str], seed: int = 42) -> Dict[str, Any]:
+    """Compute BOTH NSR-protocol Tail-Only AND standard KGE Mean(Head + Tail) filtered MRR!"""
+    print("\n=== Standard KGE Bidirectional (Head + Tail Mean) vs Tail-Only Evaluation ===", flush=True)
+    res: Dict[str, Any] = {}
+    for name in datasets:
+        data = load_dataset(name, None)
+        N, M = data["N"], data["M"]
+        train, valid, test = data["train"], data["valid"], data["test"]
+        known_tail = build_filter_known(train, valid, test)
+        # Build exact inverse filter for head prediction (?, r, t) <=> (t, r + M, ?)
+        inv_all = [(t, r + M, h) for (h, r, t) in (train + valid + test)]
+        known_head = build_filter_known(inv_all)
+        test_inv = [(t, r + M, h) for (h, r, t) in test]
+
+        bs = 64 if N > 40_000 else 128
+        gdim = min(192, max(8, N - 2)) if N <= 250 else 192
+        model = HPRModel(N, M, HPRConfig(grid_dim=gdim)).fit(train, seed=seed, consolidate_pc=True)
+        m_tail = model.evaluate_filtered_gpu(test, known_tail, batch_size=bs)
+        m_head = model.evaluate_filtered_gpu(test_inv, known_head, batch_size=bs)
+        mean_mrr = 0.5 * (m_tail["MRR"] + m_head["MRR"])
+        mean_h1 = 0.5 * (m_tail["Hits@1"] + m_head["Hits@1"])
+        mean_h3 = 0.5 * (m_tail["Hits@3"] + m_head["Hits@3"])
+        mean_h10 = 0.5 * (m_tail["Hits@10"] + m_head["Hits@10"])
+        res[name] = {
+            "tail_only": {k: round(float(m_tail[k]), 4) for k in ("MRR", "Hits@1", "Hits@3", "Hits@10", "TargetCov")},
+            "head_only": {k: round(float(m_head[k]), 4) for k in ("MRR", "Hits@1", "Hits@3", "Hits@10", "TargetCov")},
+            "mean_head_tail": {
+                "MRR": round(mean_mrr, 4),
+                "Hits@1": round(mean_h1, 2),
+                "Hits@3": round(mean_h3, 2),
+                "Hits@10": round(mean_h10, 2),
+            },
+        }
+        print(
+            f"  [{name:10s}] Tail MRR={m_tail['MRR']:.4f} | Head MRR={m_head['MRR']:.4f} | "
+            f"Mean(H+T) MRR={mean_mrr:.4f} (H@1={mean_h1:.2f} H@3={mean_h3:.2f} H@10={mean_h10:.2f})",
+            flush=True,
+        )
+        del model
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    return res
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--datasets", nargs="+", default=["NATIONS", "KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10"])
+    p.add_argument("--datasets", nargs="*", default=["NATIONS", "KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10"])
     p.add_argument("--seeds", nargs="+", type=int, default=[42, 43, 44])
     p.add_argument("--eval-size", type=int, default=5000)
     p.add_argument("--ablations", action="store_true")
     p.add_argument("--audit", action="store_true")
     p.add_argument("--audit-datasets", nargs="+", default=["KINSHIP", "WN18RR", "FB15K-237"])
+    p.add_argument("--bidirectional", action="store_true")
     p.add_argument("--out", type=str, default="NSR/Results/hpr_bench_standard_kgs.json")
     args = p.parse_args()
 
     out: Dict[str, Any] = {
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-        "datasets": run_kg_benchmark(args.datasets, args.seeds, args.eval_size, args.ablations),
     }
+    if args.datasets:
+        out["datasets"] = run_kg_benchmark(args.datasets, args.seeds, args.eval_size, args.ablations)
+    if args.bidirectional:
+        out["bidirectional_head_tail"] = run_bidirectional_std_eval(
+            args.datasets if args.datasets else ["NATIONS", "KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10"]
+        )
     if args.audit:
         out["contradiction_audit"] = run_contradiction_audit_bench(args.audit_datasets)
 

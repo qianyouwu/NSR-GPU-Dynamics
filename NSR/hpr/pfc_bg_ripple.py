@@ -751,6 +751,7 @@ class PFCBasalGangliaRipple:
         r_batch: torch.Tensor,
         *,
         max_hops: Optional[int] = None,
+        exclude_direct_t: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Fast GPU Striatal-Gated Recursive Ripple returning (s_rip2 [B, N], s_rip3plus [B, N]).
 
@@ -880,15 +881,25 @@ class PFCBasalGangliaRipple:
                                 s1_0 = torch.cumsum(deg1, dim=0) - deg1
                                 x1 = self.ca3.d_ent_rel_tgts[lo1[rep1] + (torch.arange(tot1, device=dev) - s1_0[rep1])].to(torch.int64)
                                 bx1, r2_x1, r3_x1, wx1 = b_i[rep1], r2_i[rep1], r3_i[rep1], w_i[rep1] * div1[rep1]
+                                # LOO self-edge guard: prevent 3-hop backtrack h --r_q--> t_loo --r2--> y --r3--> t_loo!
+                                if exclude_direct_t is not None:
+                                    r1_rep = r1_i[f1][ok1][rep1]
+                                    not_loo_edge = ~((r1_rep == r64[bx1]) & (x1 == exclude_direct_t[bx1]))
+                                    x1, bx1, r2_x1, r3_x1, wx1 = (
+                                        x1[not_loo_edge], bx1[not_loo_edge], r2_x1[not_loo_edge],
+                                        r3_x1[not_loo_edge], wx1[not_loo_edge],
+                                    )
+                                if x1.numel() == 0:
+                                    return s_rip2, s_rip3
 
-                                # Step 2: (x1, r2) -> y (carrying r3 along!)
+                                # Step 2: (x1, r2) -> y (carrying r3 & x1 along so step 3 never backtracks to x1!)
                                 f2, lo2, hi2 = self._gpu_lookup_er_slices(x1, r2_x1)
                                 if bool(f2.any().item()):
-                                    bx1, r3_x1, wx1, lo2, hi2 = bx1[f2], r3_x1[f2], wx1[f2], lo2[f2], hi2[f2]
+                                    x1_f, bx1, r3_x1, wx1, lo2, hi2 = x1[f2], bx1[f2], r3_x1[f2], wx1[f2], lo2[f2], hi2[f2]
                                     deg2 = hi2 - lo2
                                     ok2 = (deg2 > 0) & (deg2 <= 64)
                                     if bool(ok2.any().item()):
-                                        bx1, r3_x1, wx1, lo2, deg2 = bx1[ok2], r3_x1[ok2], wx1[ok2], lo2[ok2], deg2[ok2]
+                                        x1_f, bx1, r3_x1, wx1, lo2, deg2 = x1_f[ok2], bx1[ok2], r3_x1[ok2], wx1[ok2], lo2[ok2], deg2[ok2]
                                         div2 = torch.pow(deg2.to(torch.float32), -rho) if rho > 0.0 else torch.ones_like(wx1)
                                         tot2 = int(deg2.sum().item())
                                         if tot2 > 0:
@@ -907,6 +918,11 @@ class PFCBasalGangliaRipple:
                                                 by2 = bx1[p0:p1][rep2]
                                                 r3_y2 = r3_x1[p0:p1][rep2]
                                                 wy2 = wx1[p0:p1][rep2] * div2[p0:p1][rep2]
+                                                # Exclude step-2 return to head h
+                                                ok_y2 = y2 != h64[by2]
+                                                y2, by2, r3_y2, wy2 = y2[ok_y2], by2[ok_y2], r3_y2[ok_y2], wy2[ok_y2]
+                                                if y2.numel() == 0:
+                                                    continue
 
                                                 # Deduplicate (b, y2, r3) before step 3!
                                                 if len(y2) > 20_000 and self.K < (1 << 16) and N < (1 << 24):
