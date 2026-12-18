@@ -1552,8 +1552,6 @@ class HPRCLSDynamics:
         ortho_err = 0.0
         if do_oja:
             ortho_err = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
-        elif self.Phi_grid is not None:
-            self._evolve_ca1_sr_field(P_sym, self.Phi_grid)
 
         n_old = len(old_anchors)
         n_new = len(new_wake)

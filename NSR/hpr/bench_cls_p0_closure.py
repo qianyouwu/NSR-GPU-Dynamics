@@ -278,7 +278,7 @@ def run_part2_p11_oja_subspace_error() -> Dict[str, Any]:
         N, M = ds["N"], ds["M"]
         train = ds["train"]
         m = HPRCLSDynamics(N, M, CLSDynamicsConfig()).fit(train, seed=42, consolidate_pc=False)
-        U_oja = m.Phi_grid.detach().cpu().numpy().astype(np.float64)
+        U_oja = m.V_grid.detach().cpu().numpy().astype(np.float64)
         d = U_oja.shape[1]
 
         # Build exact symmetric normalized adjacency S_sym in scipy.sparse (strictly offline evaluation!)
@@ -824,16 +824,19 @@ def run_part4_p03_causal_sleep_and_acute_lesions() -> Dict[str, Any]:
 
 def main() -> None:
     t0 = time.perf_counter()
-    res = {
-        "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-        "part1_p01_ach_maskfree_and_rt": run_part1_p01_ach_and_rt(),
-        "part2_p11_oja_principal_subspace": run_part2_p11_oja_subspace_error(),
-        "part3_p02_decoupled_streams_and_Gt": run_part3_p02_decoupled_streams_and_Gt(),
-        "part4_p03_causal_sleep_and_acute_lesions": run_part4_p03_causal_sleep_and_acute_lesions(),
-        "total_wall_sec": round(time.perf_counter() - t0, 2),
-    }
     out_path = ROOT / "NSR" / "Results" / "hpr_bench_cls_p0_closure.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    res: Dict[str, Any] = {
+        "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+    }
+    res["part2_p11_oja_principal_subspace"] = run_part2_p11_oja_subspace_error()
+    out_path.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    res["part4_p03_causal_sleep_and_acute_lesions"] = run_part4_p03_causal_sleep_and_acute_lesions()
+    out_path.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    res["part1_p01_ach_maskfree_and_rt"] = run_part1_p01_ach_and_rt()
+    out_path.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    res["part3_p02_decoupled_streams_and_Gt"] = run_part3_p02_decoupled_streams_and_Gt()
+    res["total_wall_sec"] = round(time.perf_counter() - t0, 2)
     out_path.write_text(json.dumps(res, indent=2), encoding="utf-8")
     print(f"\nSaved P0 closure results ({res['total_wall_sec']}s) -> {out_path}", flush=True)
 
