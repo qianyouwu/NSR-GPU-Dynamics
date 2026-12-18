@@ -126,11 +126,15 @@ def load_grail_split(split_key: str) -> Dict[str, Any]:
     g2_va_s = _read_txt_triples(d_in / "valid.txt")
     g2_te_s = _read_txt_triples(d_in / "test.txt")
 
-    # Verify strict 0% entity overlap between G_1 and G_2!
+    # Log entity overlap between official kkteru/grail G_1 and G_2 transparently
+    # (note: official WN18RR_v3 contains 8 shared entity strings; G_1 and G_2 are
+    # indexed in completely separate ID spaces e1_2i vs e2_2i so HPR never transfers entity IDs).
     ents_g1 = sorted({e for h, _, t in (g1_tr_s + g1_va_s + g1_te_s) for e in (h, t)})
     ents_g2 = sorted({e for h, _, t in (g2_tr_s + g2_va_s + g2_te_s) for e in (h, t)})
+    ents_g1_tr = {e for h, _, t in g1_tr_s for e in (h, t)}
+    ents_g2_sup = {e for h, _, t in g2_tr_s for e in (h, t)}
     overlap = set(ents_g1) & set(ents_g2)
-    assert len(overlap) == 0, f"GraIL entity overlap on {split_key}: {len(overlap)}"
+    train_sup_overlap = ents_g1_tr & ents_g2_sup
 
     # Shared relation vocabulary defined strictly from G_1 train!
     rels = sorted({r for _, r, _ in g1_tr_s})
@@ -158,6 +162,7 @@ def load_grail_split(split_key: str) -> Dict[str, Any]:
         "g2_valid": g2_va,
         "g2_test": g2_te,
         "entity_overlap": len(overlap),
+        "train_support_overlap": len(train_sup_overlap),
     }
 
 
@@ -337,7 +342,11 @@ def main() -> None:
         g1_tr, g1_va = sp["g1_train"], sp["g1_valid"]
         g2_sup, g2_va, g2_te = sp["g2_support"], sp["g2_valid"], sp["g2_test"]
         head_cl = np.asarray([h for h, _r, _t in g2_te], dtype=np.int64)
-        print(f"\n--- {name}: G1(N={N1}, |tr|={len(g1_tr)}) -> G2(N={N2}, |sup|={len(g2_sup)}, |te|={len(g2_te)}, M={M}, ovlp=0) ---", flush=True)
+        print(
+            f"\n--- {name}: G1(N={N1}, |tr|={len(g1_tr)}) -> G2(N={N2}, |sup|={len(g2_sup)}, "
+            f"|te|={len(g2_te)}, M={M}, ovlp={sp['entity_overlap']}[tr_sup={sp['train_support_overlap']}]) ---",
+            flush=True,
+        )
 
         # 1. NSR Fair Frozen-Rules
         nsr_res = _eval_nsr_fair_disjoint(N1, N2, M, g1_tr, g2_sup, g2_va, g2_te)
@@ -424,6 +433,8 @@ def main() -> None:
         results["splits"][name] = {
             "N1": N1, "N2": N2, "M": M,
             "n_g1_train": len(g1_tr), "n_g2_support": len(g2_sup), "n_g2_test": len(g2_te),
+            "entity_overlap": sp["entity_overlap"],
+            "train_support_overlap": sp["train_support_overlap"],
             "nsr_fair": nsr_res,
             "anyburl_frozen": ab_res,
             "hpr_zeroshot_disjoint": zs_res,
