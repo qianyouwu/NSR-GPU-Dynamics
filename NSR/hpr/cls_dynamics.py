@@ -126,10 +126,10 @@ class CLSDynamicsConfig:
     ode_dt: float = 0.22
     ode_k_attractor: int = 192
     ode_sr_threshold: float = 0.35   # Sparse CA1-SR coupling threshold (kills background hub crosstalk!)
-    ode_beta_exc_base: float = 0.03  # Minimal clean recurrent gain (lossless on clean sharp cues!)
-    ode_beta_exc_ach: float = 0.55   # Additional ACh-gated recurrent gain under noise/ambiguity!
-    ode_beta_inh_base: float = 0.04
-    ode_beta_inh_ach: float = 0.30
+    ode_beta_exc_base: float = 0.01  # Minimal clean recurrent gain (lossless on sharp clean cues!)
+    ode_beta_exc_ach: float = 0.30   # Additional ACh-gated recurrent gain (calibrated to prevent WN18RR over-coupling!)
+    ode_beta_inh_base: float = 0.01
+    ode_beta_inh_ach: float = 0.22
     ode_use_ach_gate: bool = True    # Set False to ablate fixed-gain E/I attractor!
 
     # Targeted Lesion Switches (all False = Intact circuit!)
@@ -929,12 +929,12 @@ class HPRCLSDynamics:
             sub_noise = torch.relu(-I_in).mean(dim=1)
             bg_top = top_I[:, min(24, K_a - 1) : min(64, K_a)].clamp(min=0.0).mean(dim=1)
             flatness = torch.clamp(bg_top / torch.clamp(top_I[:, 0].abs(), min=0.25), 0.0, 1.0)
-            ach = torch.clamp(3.2 * sub_noise + torch.relu(flatness - 0.58) * 1.4, 0.0, 1.0)
+            ach = torch.clamp(2.8 * sub_noise + torch.relu(flatness - 0.78) * 1.5, 0.0, 1.0)
             b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach) * ach[:, None, None]
             b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach) * ach[:, None, None])
         else:
-            b_exc = float(cfg.ode_beta_exc_base) + 0.5 * float(cfg.ode_beta_exc_ach)
-            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + 0.5 * float(cfg.ode_beta_inh_ach))
+            b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach)
+            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach))
 
         W_lat = b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)
         W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
