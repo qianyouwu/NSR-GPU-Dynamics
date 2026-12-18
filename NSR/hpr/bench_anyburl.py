@@ -202,9 +202,9 @@ def _parse_and_eval_anyburl_predictions(
     def _summ(a: np.ndarray) -> Dict[str, float]:
         return {
             "MRR": round(float(np.mean(1.0 / a)), 4),
-            "H@1": round(float(np.mean(a <= 1.0)), 4),
-            "H@3": round(float(np.mean(a <= 3.0)), 4),
-            "H@10": round(float(np.mean(a <= 10.0)), 4),
+            "Hits@1": round(float(np.mean(a <= 1.0) * 100.0), 2),
+            "Hits@3": round(float(np.mean(a <= 3.0) * 100.0), 2),
+            "Hits@10": round(float(np.mean(a <= 10.0) * 100.0), 2),
         }
 
     tail_s = _summ(rt_a)
@@ -333,8 +333,18 @@ def _eval_hpr_both_directions(
     inv_known = {(t, r + M): hs for (t, r), hs in all_known_head.items()}
     m_h = model.evaluate_filtered_gpu(inv_test, inv_known, batch_size=bs)
     return {
-        "tail": {k: round(float(m_t[k]), 4) for k in ("MRR", "H@1", "H@3", "H@10")},
-        "head": {k: round(float(m_h[k]), 4) for k in ("MRR", "H@1", "H@3", "H@10")},
+        "tail": {
+            "MRR": round(float(m_t["MRR"]), 4),
+            "Hits@1": round(float(m_t["Hits@1"]), 2),
+            "Hits@3": round(float(m_t["Hits@3"]), 2),
+            "Hits@10": round(float(m_t["Hits@10"]), 2),
+        },
+        "head": {
+            "MRR": round(float(m_h["MRR"]), 4),
+            "Hits@1": round(float(m_h["Hits@1"]), 2),
+            "Hits@3": round(float(m_h["Hits@3"]), 2),
+            "Hits@10": round(float(m_h["Hits@10"]), 2),
+        },
         "mean_MRR": round(0.5 * (float(m_t["MRR"]) + float(m_h["MRR"])), 4),
     }
 

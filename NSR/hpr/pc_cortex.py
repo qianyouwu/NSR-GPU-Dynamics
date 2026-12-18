@@ -293,14 +293,15 @@ class PredictiveCodingCortex:
 
         n_s = int(sub_tri.shape[0])
         bs = int(cfg.pc_batch_size)
-        k_neg = min(int(cfg.pc_n_hard_neg), max(1, self.ca3.N - 2))
+        k_hard = min(max(4, int(cfg.pc_n_hard_neg) // 2), max(1, self.ca3.N - 2))
+        k_rand = min(48, max(1, self.ca3.N - 2))
         lr_base = float(cfg.pc_lr)
         homeo = float(cfg.pc_homeo_reg)
         N = self.ca3.N
+        gen = torch.Generator(device=dev)
+        gen.manual_seed(seed + 1337)
 
-        # Cache per-batch LOO channel features on the positive + top hard-neg candidates once!
-        # Wait: computing channels once across sub_tri and running 4 epochs over the extracted
-        # [n_s, 1 + k_neg, 7] feature tensor is 4x faster AND identical to local online passes!
+        # Cache per-batch LOO channel features on positive + (k_hard active + k_rand background) attractors once!
         feat_pos_list = []
         feat_neg_list = []
         neg_mask_list = []
@@ -320,8 +321,9 @@ class PredictiveCodingCortex:
             for i in range(NUM_CHANNELS):
                 sc.add_(chans[i], alpha=float(self.prior_w[i].item()))
             bi = b_arange[:B]
-            sc[bi, tb] = -1e9
-            sc[bi, hb.to(torch.int64)] = -1e9
+            valid_ent = torch.ones((B, N), dtype=torch.bool, device=dev)
+            valid_ent[bi, tb] = False
+            valid_ent[bi, hb.to(torch.int64)] = False
             # Mask all other known true tails of (h_b, r_b) so sibling truths aren't treated as false negatives
             hb_cpu = hb.cpu().tolist()
             rb_cpu = rb.cpu().tolist()
@@ -330,50 +332,75 @@ class PredictiveCodingCortex:
                 if len(nbrs) > 1:
                     mask_ids = [int(x) for x in nbrs if int(x) < N]
                     if mask_ids:
-                        sc[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = -1e9
-            top_vals, neg_ids = torch.topk(sc, k=k_neg, dim=1)  # [B, k_neg]
-            # Strictly mask out padded/recycled -1e9 slots on small dense graphs like NATIONS!
-            valid_neg = (top_vals > -1e8).to(torch.float32)
+                        valid_ent[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = False
+            sc_masked = torch.where(valid_ent, sc, torch.full_like(sc, -1e9))
+            top_vals, hard_ids = torch.topk(sc_masked, k=k_hard, dim=1)  # [B, k_hard]
+            hard_valid = (top_vals > -1e8).to(torch.float32)
 
-            # Gather 7-channel features for positive t^+ and k_neg active competitors
+            # Background cortical attractors (unbiased lateral inhibition prevents hard-negative sign-flipping!)
+            rand_ids = torch.randint(0, N, (B, k_rand), generator=gen, device=dev, dtype=torch.int64)
+            rand_valid = valid_ent.gather(1, rand_ids).to(torch.float32)
+
+            neg_ids = torch.cat([hard_ids, rand_ids], dim=1)
+            valid_neg = torch.cat([hard_valid, rand_valid], dim=1)
+
+            # Gather 7-channel features for positive t^+ and competing attractors
             fp = torch.stack([c[bi, tb] for c in chans], dim=1)  # [B, 7]
-            fn = torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2)  # [B, k_neg, 7]
+            fn = torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2)  # [B, k_tot, 7]
             feat_pos_list.append(fp)
             feat_neg_list.append(fn)
             neg_mask_list.append(valid_neg)
             rel_list.append(rb.to(torch.int64))
 
         F_pos = torch.cat(feat_pos_list, dim=0)   # [n_s, 7]
-        F_neg = torch.cat(feat_neg_list, dim=0)   # [n_s, k_neg, 7]
-        M_neg = torch.cat(neg_mask_list, dim=0)   # [n_s, k_neg]
-        M_neg_den = M_neg.sum(dim=1, keepdim=True).clamp(min=1.0)
+        F_neg = torch.cat(feat_neg_list, dim=0)   # [n_s, k_tot, 7]
+        M_neg = torch.cat(neg_mask_list, dim=0)   # [n_s, k_tot]
         R_all = torch.cat(rel_list, dim=0)        # [n_s]
 
-        # Local 3-factor prediction-error plasticity passes (strictly pre x post x error; ZERO backprop!)
-        # Exclude rows with 0 valid negatives from rel_counts so they never dilute relation gradients!
+        # Divisive-Normalized (PV-interneuron lateral softmax) Hierarchical 3-Factor Local Plasticity!
+        # Strictly pre x post x somatic competition error; ZERO backprop; STRICT Dale's Law!
         has_valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
+        n_valid_tot = float(has_valid_row.sum().clamp(min=1.0).item())
+        neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
+
+        # Phase 1: Global cortical baseline calibration (shared across all relations, fast ~0.02s on GPU)
+        w_glob = self.prior_w.clone()
+        n_glob_steps = max(80, int(cfg.pc_epochs) * 10)
+        for st in range(n_glob_steps):
+            eta = max(0.30, lr_base) / (1.0 + 0.015 * st)
+            vp = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
+            vn = (F_neg * w_glob[None, None, :]).sum(dim=2) + neg_mask_inf
+            probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+            p_neg = probs[:, 1:] * M_neg
+            drive = (1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
+            g_glob = (drive * has_valid_row.unsqueeze(1)).sum(dim=0) / n_valid_tot
+            w_glob = w_glob + eta * (g_glob - 0.01 * (w_glob - self.prior_w))
+            w_glob[:6].clamp_(min=0.0, max=8.0)
+            w_glob[6].clamp_(min=-8.0, max=0.0)
+
+        # Phase 2: Per-relation cortical specialization with Empirical-Bayes shrinkage toward w_glob!
+        # (High-support relations specialize discrete-vs-continuous routing; sparse relations inherit w_glob!)
+        self.W_pc = w_glob.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
         rel_counts = torch.zeros(self.K, dtype=torch.float32, device=dev)
         rel_counts.index_add_(0, R_all, has_valid_row)
-        rel_counts.clamp_(min=1.0)
-        for ep in range(int(cfg.pc_epochs)):
-            lr = lr_base / (1.0 + 0.08 * ep)
-            W_r = self.W_pc[R_all]  # [n_s, 7]
-            v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)  # [n_s, 1]
-            v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)   # [n_s, k_neg]
-            # Superficial prediction error neurons masked strictly to legal (non-masked) negatives!
-            eps = torch.sigmoid(v_neg - v_pos) * M_neg      # [n_s, k_neg]
-            diff = F_pos.unsqueeze(1) - F_neg               # [n_s, k_neg, 7]
-            drive = (eps.unsqueeze(2) * diff).sum(dim=1) / M_neg_den  # [n_s, 7]
-
+        tau_eb = 25.0  # Empirical-Bayes pseudo-count stabilizing sparse relations
+        n_rel_steps = max(60, int(cfg.pc_epochs) * 8)
+        for st in range(n_rel_steps):
+            eta = max(0.25, lr_base) / (1.0 + 0.02 * st)
+            W_r = self.W_pc[R_all]
+            vp = (F_pos * W_r).sum(dim=1, keepdim=True)
+            vn = (F_neg * W_r.unsqueeze(1)).sum(dim=2) + neg_mask_inf
+            probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+            p_neg = probs[:, 1:] * M_neg
+            drive = ((1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)) * has_valid_row.unsqueeze(1)
             grad_sum = torch.zeros_like(self.W_pc)
             grad_sum.index_add_(0, R_all, drive)
-            # Normalize per relation + homeostatic pull toward biological prior
-            delta_W = lr * (grad_sum / rel_counts[:, None] - homeo * (self.W_pc - self.prior_w[None, :]))
+            delta_W = eta * (grad_sum / (rel_counts[:, None] + tau_eb) - max(0.02, homeo) * (self.W_pc - w_glob[None, :]))
             self.W_pc.add_(delta_W)
             # Biological Dale's Law sign constraints:
             # Channels 0..5 are excitatory (>= 0); channel 6 (c_inh) is GABAergic inhibitory (<= 0)!
-            self.W_pc[:, :6].clamp_(min=0.0, max=6.0)
-            self.W_pc[:, 6].clamp_(min=-6.0, max=0.0)
+            self.W_pc[:, :6].clamp_(min=0.0, max=8.0)
+            self.W_pc[:, 6].clamp_(min=-8.0, max=0.0)
 
         return self
 
