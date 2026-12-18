@@ -8,8 +8,8 @@
       "n_train_seen": 5555,
       "n_support": 2989,
       "n_official_test_ind_queries": 370,
-      "inductive_project_sec": 0.0822,
-      "oracle_retrain_sec": 4.434,
+      "inductive_project_sec": 0.109,
+      "oracle_retrain_sec": 5.043,
       "nsr_no_support": {
         "MRR": 0.0372,
         "Hits@1": 0.27,
@@ -19,10 +19,10 @@
         "MRR": 0.4105,
         "Hits@1": 21.08,
         "Hits@10": 85.95,
-        "z_encode_sec": 0.018
+        "z_encode_sec": 0.0085
       },
       "hpr_ripple_only": {
-        "MRR": 0.839,
+        "MRR": 0.8394,
         "Hits@1": 76.2162,
         "Hits@3": 89.4595,
         "Hits@10": 97.8378,
@@ -43,13 +43,13 @@
         "TargetCov": 100.0
       },
       "hpr_oracle_retrained": {
-        "MRR": 0.8512,
-        "Hits@1": 77.5676,
+        "MRR": 0.8535,
+        "Hits@1": 78.1081,
         "Hits@3": 90.8108,
         "Hits@10": 98.6486,
         "TargetCov": 100.0
       },
-      "retention_vs_oracle_pct": 96.76
+      "retention_vs_oracle_pct": 96.5
     },
     "WN18RR": {
       "N": 40559,
@@ -58,8 +58,8 @@
       "n_train_seen": 56586,
       "n_support": 30249,
       "n_official_test_ind_queries": 926,
-      "inductive_project_sec": 0.2016,
-      "oracle_retrain_sec": 4.865,
+      "inductive_project_sec": 0.3074,
+      "oracle_retrain_sec": 4.829,
       "nsr_no_support": {
         "MRR": 0.0002,
         "Hits@1": 0.0,
@@ -69,7 +69,7 @@
         "MRR": 0.0434,
         "Hits@1": 3.78,
         "Hits@10": 5.08,
-        "z_encode_sec": 0.0388
+        "z_encode_sec": 0.0386
       },
       "hpr_ripple_only": {
         "MRR": 0.4501,
@@ -108,8 +108,8 @@
       "n_train_seen": 179382,
       "n_support": 92733,
       "n_official_test_ind_queries": 7116,
-      "inductive_project_sec": 1.0516,
-      "oracle_retrain_sec": 9.709,
+      "inductive_project_sec": 1.0577,
+      "oracle_retrain_sec": 9.896,
       "nsr_no_support": {
         "MRR": 0.0009,
         "Hits@1": 0.03,
@@ -119,37 +119,37 @@
         "MRR": 0.2029,
         "Hits@1": 15.19,
         "Hits@10": 29.89,
-        "z_encode_sec": 0.1575
+        "z_encode_sec": 0.1622
       },
       "hpr_ripple_only": {
         "MRR": 0.253,
         "Hits@1": 18.9573,
-        "Hits@3": 27.3328,
-        "Hits@10": 37.4508,
+        "Hits@3": 27.3609,
+        "Hits@10": 37.493,
         "TargetCov": 63.4767
       },
       "hpr_map_only": {
         "MRR": 0.3149,
         "Hits@1": 21.023,
-        "Hits@3": 36.8887,
-        "Hits@10": 50.7589,
+        "Hits@3": 36.9028,
+        "Hits@10": 50.7729,
         "TargetCov": 99.6487
       },
       "hpr_full_inductive": {
-        "MRR": 0.3497,
+        "MRR": 0.3498,
         "Hits@1": 24.8735,
         "Hits@3": 39.8539,
-        "Hits@10": 54.8201,
+        "Hits@10": 54.8061,
         "TargetCov": 99.6487
       },
       "hpr_oracle_retrained": {
-        "MRR": 0.3641,
+        "MRR": 0.3642,
         "Hits@1": 27.7544,
-        "Hits@3": 39.7133,
-        "Hits@10": 53.7521,
+        "Hits@3": 39.7274,
+        "Hits@10": 53.6678,
         "TargetCov": 99.6627
       },
-      "retention_vs_oracle_pct": 96.04
+      "retention_vs_oracle_pct": 96.07
     }
   },
   "part_b_fully_inductive_disjoint": {
@@ -161,22 +161,22 @@
       "E_test_queries": 661,
       "entity_overlap_pct": 0.0,
       "canonical_pair_leakage_pct": 0.0,
-      "project_sec": 0.0176,
+      "project_sec": 0.0162,
       "nsr_fair_frozen_rules": {
         "MRR": 0.5562,
         "Hits@1": 35.25,
         "Hits@10": 97.13
       },
       "hpr_full_zero_shot": {
-        "MRR": 0.6687,
-        "Hits@1": 49.3192,
-        "Hits@3": 81.2405,
+        "MRR": 0.6736,
+        "Hits@1": 50.0756,
+        "Hits@3": 81.3918,
         "Hits@10": 98.941,
         "TargetCov": 99.8487
       },
       "hpr_ripple_only": {
-        "MRR": 0.6678,
-        "Hits@1": 49.1679,
+        "MRR": 0.6742,
+        "Hits@1": 50.2269,
         "Hits@10": 98.941,
         "TargetCov": 99.2436
       },
@@ -195,7 +195,7 @@
       "E_test_queries": 272,
       "entity_overlap_pct": 0.0,
       "canonical_pair_leakage_pct": 0.0,
-      "project_sec": 0.0529,
+      "project_sec": 0.0516,
       "nsr_fair_frozen_rules": {
         "MRR": 0.0076,
         "Hits@1": 0.37,

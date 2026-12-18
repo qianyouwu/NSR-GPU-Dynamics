@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HPR — Pure Coupled Hippocampal-Cortical Dynamics (Post-Audit Verified)</title>
+  <title>HPR — Pure Coupled Hippocampal-Cortical Dynamics (Bug-Fixed Verified)</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     @keyframes dashFlow {
@@ -40,22 +40,22 @@
       <div class="space-y-1 min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <span class="px-2 py-0.5 rounded text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)]">
-            HPRFaithfulDynamics · v2 Post-Audit
+            HPRFaithfulDynamics · v3 Bug-Fixed
           </span>
           <span class="px-2 py-0.5 rounded text-xs font-medium border border-[var(--border)] text-[var(--muted-foreground)]">
-            Zero Backprop · Zero QR/eigh · Zero Cholesky/inv · Zero Dict Beam · Nonlinear Cohen–Grossberg ODE
+            Zero Backprop · Zero QR/eigh · Zero Cholesky/inv · Batch-Invariant SWR · Symmetrized S_norm ODE
           </span>
         </div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight">
           HPR 纯耦合四脑区神经动力学架构图
         </h1>
         <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
-          点击任意脑区查看精确耦合方程；切换信号流视角观察双流推理、O(1) 在线可塑性、CA1–新皮层非线性竞争吸引子与预测误差反馈。
+          点击任意脑区查看与代码逐行一致的耦合方程；切换信号流观察双流推理、O(1) 写入与因子化漂移、CA1–新皮层非线性吸引子及 LOO 审计。
         </p>
       </div>
       <div class="flex items-center gap-2 text-xs font-mono text-[var(--muted-foreground)] shrink-0">
         <span class="inline-block w-2 h-2 rounded-full bg-[var(--success)]"></span>
-        Colab Tesla T4 严格复测全部通过
+        Colab T4 · 100% JSON 对账一致
       </div>
     </header>
 
@@ -100,102 +100,96 @@
           <text x="436" y="34" font-size="12" font-weight="600" fill="var(--chart-3)">离散递归涟漪流 · Discrete Symbolic Ripple Stream</text>
 
           <!-- ================= INTER-REGION CONNECTIONS ================= -->
-          <!-- E1: CA3 -> CA1-EC -->
           <g id="edge-ca3-ca1" class="edge-group" data-modes="all infer stream">
             <path id="path-ca3-ca1" d="M 190 296 L 190 226" fill="none" stroke="var(--chart-1)" stroke-width="2.4" marker-end="url(#arr-blue)" />
             <rect x="92" y="246" width="196" height="24" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="190" y="262" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">扩散算子 P_lazy² / 单事实脉冲</text>
           </g>
 
-          <!-- E2: CA3 -> PFC-BG -->
           <g id="edge-ca3-pfc" class="edge-group" data-modes="all infer stream">
             <path id="path-ca3-pfc" d="M 358 308 L 466 226" fill="none" stroke="var(--chart-3)" stroke-width="2.4" marker-end="url(#arr-amber)" />
             <rect x="316" y="248" width="128" height="24" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="380" y="264" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">CA3 实时稀疏边</text>
           </g>
 
-          <!-- E3: CA1-EC -> Neocortex (Current + Lateral Coupling W_lat) -->
           <g id="edge-ca1-ctx" class="edge-group" data-modes="all infer pc">
             <path id="path-ca1-ctx" d="M 358 222 L 466 304" fill="none" stroke="var(--chart-1)" stroke-width="2.4" marker-end="url(#arr-blue)" />
-            <rect x="438" y="248" width="166" height="24" rx="5" fill="var(--card)" stroke="var(--border)" />
-            <text x="521" y="264" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">I_EC-CA1 + 侧向耦合 W_lat</text>
+            <rect x="438" y="248" width="168" height="24" rx="5" fill="var(--card)" stroke="var(--border)" />
+            <text x="522" y="264" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">I_EC-CA1 + 归一化耦合 S_norm</text>
           </g>
 
-          <!-- E4: PFC-BG -> Neocortex -->
           <g id="edge-pfc-ctx" class="edge-group" data-modes="all infer pc">
             <path id="path-pfc-ctx" d="M 630 226 L 630 296" fill="none" stroke="var(--chart-3)" stroke-width="2.4" marker-end="url(#arr-amber)" />
             <rect x="610" y="246" width="174" height="24" rx="5" fill="var(--card)" stroke="var(--border)" />
-            <text x="697" y="262" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">I_SWR (统一无回溯张量波)</text>
+            <text x="697" y="262" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">I_SWR (批次不变张量波前)</text>
           </g>
 
-          <!-- E5: CA3 -> Neocortex -->
           <g id="edge-ca3-ctx" class="edge-group" data-modes="all infer pc">
             <path id="path-ca3-ctx" d="M 378 360 L 440 360" fill="none" stroke="var(--chart-2)" stroke-width="2.4" marker-end="url(#arr-teal)" />
             <rect x="379" y="330" width="60" height="22" rx="4" fill="var(--card)" stroke="var(--border)" />
             <text x="409" y="345" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">I_CA3</text>
           </g>
 
-          <!-- E6: Neocortex -> CA3 / W_pc Local Prediction Error Feedback -->
           <g id="edge-ctx-err" class="edge-group" data-modes="all pc">
             <path id="path-ctx-err" d="M 442 424 Q 409 452 376 424" fill="none" stroke="var(--error)" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#arr-err)" />
-            <rect x="304" y="452" width="214" height="24" rx="5" fill="var(--card)" stroke="var(--error)" stroke-opacity="0.55" />
-            <text x="411" y="468" text-anchor="middle" font-size="12" font-weight="600" fill="var(--error)">3因子局部误差塑性 &amp; LOO 审计</text>
+            <rect x="298" y="452" width="226" height="24" rx="5" fill="var(--card)" stroke="var(--error)" stroke-opacity="0.55" />
+            <text x="411" y="468" text-anchor="middle" font-size="12" font-weight="600" fill="var(--error)">f64 Hat-LOO 3因子塑性 &amp; 审计</text>
           </g>
 
           <!-- ================= 4 INTERACTIVE BRAIN REGION BLOCKS ================= -->
 
-          <!-- BLOCK 2: CA1-EC Predictive Cognitive Map (Top-Left) -->
+          <!-- BLOCK 2: CA1-EC Predictive Cognitive Map -->
           <g id="node-ca1" class="node-box" data-region="ca1">
             <rect x="26" y="46" width="356" height="176" rx="10" fill="var(--background)" stroke="var(--chart-1)" stroke-width="2.2" />
             <rect x="26" y="46" width="356" height="32" rx="10" fill="var(--chart-1)" fill-opacity="0.14" />
             <text x="40" y="67" font-size="14" font-weight="700" fill="var(--foreground)">② CA1–EC 连续预测认知地图</text>
             <text x="368" y="67" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-1)">过采样 Oja</text>
 
-            <text x="40" y="100" font-size="12" class="code-eq" fill="var(--foreground)">• 过采样局域 Oja (k_sub=d+24, H⁴ 选模)</text>
-            <text x="40" y="122" font-size="12" class="code-eq" fill="var(--foreground)">• 多尺度 SR 递推: S(γ) ← I + γ H S(γ)</text>
-            <text x="40" y="144" font-size="12" class="code-eq" fill="var(--foreground)">• 单趟 f64 FORCE-RLS: ΔT_r ∝ u·εᵀ</text>
+            <text x="40" y="100" font-size="12" class="code-eq" fill="var(--foreground)">• k_sub=N(N≤d+32) 或 d+oversample, H⁴ 选模</text>
+            <text x="40" y="122" font-size="12" class="code-eq" fill="var(--foreground)">• 128步 SR 递推: γ=0.92 截断误差 &lt;0.003%</text>
+            <text x="40" y="144" font-size="12" class="code-eq" fill="var(--foreground)">• 单趟 f64 FORCE-RLS: 离线/在线 ΔT≈0</text>
             <text x="40" y="166" font-size="12" class="code-eq" fill="var(--foreground)">• 实体无关角色场 Ψ_role + 2-Sweep Nyström</text>
             <rect x="40" y="182" width="328" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="204" y="199" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">
-              实测: Grid r=0.9967/1.000 · FORCE ΔT=0.00
+              实测: r=0.9967 / 1.000 · 对抗Oja 1.2e-7
             </text>
           </g>
 
-          <!-- BLOCK 3: PFC-Basal Ganglia Ripple Circuit (Top-Right) -->
+          <!-- BLOCK 3: PFC-Basal Ganglia Ripple Circuit -->
           <g id="node-pfc" class="node-box" data-region="pfc">
             <rect x="438" y="46" width="356" height="176" rx="10" fill="var(--background)" stroke="var(--chart-3)" stroke-width="2.2" />
             <rect x="438" y="46" width="356" height="32" rx="10" fill="var(--chart-3)" fill-opacity="0.14" />
             <text x="452" y="67" font-size="14" font-weight="700" fill="var(--foreground)">③ PFC–基底节 双向尖波涟漪</text>
-            <text x="780" y="67" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-3)">统一张量波</text>
+            <text x="780" y="67" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-3)">批次不变波前</text>
 
             <text x="452" y="100" font-size="12" class="code-eq" fill="var(--foreground)">• 紧凑 O(K²) 二元组合代数 C(r₁, r₂ → r₃)</text>
             <text x="452" y="122" font-size="12" class="code-eq" fill="var(--foreground)">• 纹状体 Go/NoGo 反向目标门控 G_τ</text>
-            <text x="452" y="144" font-size="12" class="code-eq" fill="var(--foreground)">• 严禁回溯 (v≠prev) 任意跳张量波前</text>
-            <text x="452" y="166" font-size="12" class="code-eq" fill="var(--foreground)">• 单查 + 批查统一 GPU 波前（零外部委托）</text>
+            <text x="452" y="144" font-size="12" class="code-eq" fill="var(--foreground)">• 固定 per_q_cap=512 + 确定性无回溯去重</text>
+            <text x="452" y="166" font-size="12" class="code-eq" fill="var(--foreground)">• D₆ 置换ID+严双诱饵(8100边): minID=30.9%</text>
             <rect x="452" y="182" width="328" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="616" y="199" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">
-              实测: D₆(含诱饵) L=2..10 全程 100% · [1,1,1,1,1]
+              实测: D₆ L=2..10 100% · 波前 [3,3,3,3,3]
             </text>
           </g>
 
-          <!-- BLOCK 1: CA3 Dynamic Sparse Episodic Memory (Bottom-Left) -->
+          <!-- BLOCK 1: CA3 Dynamic Sparse Episodic Memory -->
           <g id="node-ca3" class="node-box" data-region="ca3">
             <rect x="26" y="298" width="352" height="176" rx="10" fill="var(--background)" stroke="var(--chart-2)" stroke-width="2.2" />
             <rect x="26" y="298" width="352" height="32" rx="10" fill="var(--chart-2)" fill-opacity="0.14" />
             <text x="40" y="319" font-size="14" font-weight="700" fill="var(--foreground)">① CA3 动态稀疏情景记忆</text>
-            <text x="364" y="319" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-2)">O(1) 实时</text>
+            <text x="364" y="319" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-2)">O(1) 写入</text>
 
-            <text x="40" y="352" font-size="12" class="code-eq" fill="var(--foreground)">• 实时增/删/改单事实 (写入 0.62–0.97 ms)</text>
-            <text x="40" y="374" font-size="12" class="code-eq" fill="var(--foreground)">• 关系 IDF 生物显著性: w_r = 1/log(2+|E_r|)</text>
-            <text x="40" y="396" font-size="12" class="code-eq" fill="var(--foreground)">• 兴奋性等价 W_RR⁺ + 反赫布互斥 W_RR⁻</text>
-            <text x="40" y="418" font-size="12" class="code-eq" fill="var(--foreground)">• 实时 Tolman 绕行 0.18 ms (零 CSR 重建)</text>
+            <text x="40" y="352" font-size="12" class="code-eq" fill="var(--foreground)">• 单事实写入 0.62–0.84 ms (vs CUDA NSR 6.6ms)</text>
+            <text x="40" y="374" font-size="12" class="code-eq" fill="var(--foreground)">• 热批查 B=64: 0.26–0.42 ms/q (冷CSR 0.02-3.6s)</text>
+            <text x="40" y="396" font-size="12" class="code-eq" fill="var(--foreground)">• 实时 CA3 绕行 0.24 ms (零 CSR 重建)</text>
+            <text x="40" y="418" font-size="12" class="code-eq" fill="var(--foreground)">• WN18RR 0.51s 纯网格刷新全收 +0.0148 漂移</text>
             <rect x="40" y="434" width="324" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="202" y="451" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">
-              实测: 180万边 Hetionet 写 0.70ms · 绕行 100%
+              实测: 180万边 Hetionet 写 0.64ms · 绕行 100%
             </text>
           </g>
 
-          <!-- BLOCK 4: Neocortex Nonlinear Cohen-Grossberg Attractor ODE (Bottom-Right) -->
+          <!-- BLOCK 4: Neocortex Nonlinear Cohen-Grossberg Attractor ODE -->
           <g id="node-ctx" class="node-box" data-region="ctx">
             <rect x="442" y="298" width="352" height="176" rx="10" fill="var(--background)" stroke="var(--chart-4)" stroke-width="2.2" />
             <rect x="442" y="298" width="352" height="32" rx="10" fill="var(--chart-4)" fill-opacity="0.14" />
@@ -203,12 +197,12 @@
             <text x="780" y="319" text-anchor="end" font-size="12" font-weight="600" fill="var(--chart-4)">Cohen–Grossberg</text>
 
             <text x="456" y="352" font-size="12" class="code-eq" fill="var(--foreground)">• dv/dt = −v + I_tot + W_lat · ReLU(v)</text>
-            <text x="456" y="374" font-size="12" class="code-eq" fill="var(--foreground)">• W_lat = 0.14 S_CA1 − (0.08/K)(11ᵀ − I)</text>
-            <text x="456" y="396" font-size="12" class="code-eq" fill="var(--foreground)">• 目标列 Hat-LOO + 有效负例掩码 3 因子塑性</text>
-            <text x="456" y="418" font-size="12" class="code-eq" fill="var(--foreground)">• 严格 Dale 定律 + 单调下降能量 E_CG(r)</text>
+            <text x="456" y="374" font-size="12" class="code-eq" fill="var(--foreground)">• W_lat = sym(0.14 S_norm − (0.08/K)(11ᵀ−I))</text>
+            <text x="456" y="396" font-size="12" class="code-eq" fill="var(--foreground)">• f64 Hat-LOO + Depth-2/3 LOO + 零负例剔除</text>
+            <text x="456" y="418" font-size="12" class="code-eq" fill="var(--foreground)">• 纯 CA1 S_norm 偏离 2.9%–6.8% (非均匀抑制)</text>
             <rect x="456" y="434" width="324" height="26" rx="5" fill="var(--card)" stroke="var(--border)" />
             <text x="618" y="451" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">
-              实测: 非共线偏离 1.6–3.1% · WN18RR 0.4638
+              实测: WN18RR 0.4637 (H@10 52.5%) · Δ −0.0003
             </text>
           </g>
 
@@ -217,25 +211,24 @@
           <text x="64" y="500" font-size="12" fill="var(--muted-foreground)">兴奋性/前馈与侧向耦合流</text>
           <line x1="216" y1="496" x2="244" y2="496" stroke="var(--error)" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#arr-err)" />
           <text x="254" y="500" font-size="12" fill="var(--muted-foreground)">抑制性 / 局部 3 因子误差塑性</text>
-          <text x="794" y="500" text-anchor="end" font-size="12" font-weight="600" fill="var(--muted-foreground)">点击任意脑区卡片查看数学细节 →</text>
+          <text x="794" y="500" text-anchor="end" font-size="12" font-weight="600" fill="var(--muted-foreground)">点击任意脑区卡片查看精确公式 →</text>
         </svg>
       </div>
 
       <!-- Right: Dynamic Equation & Biological Inspector Panel -->
       <aside id="inspector" class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
-        <!-- Populated dynamically by JS -->
       </aside>
     </div>
 
     <!-- Bottom Row: Real Verified Colab T4 Cohen-Grossberg Energy + Fast-vs-Faithful Parity Table -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
-      <!-- Left: Interactive Nonlinear Cohen-Grossberg Attractor Energy Curve (Real Colab T4 Data!) -->
+      <!-- Left: Interactive Nonlinear Cohen-Grossberg Attractor Energy Curve -->
       <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-sm font-bold">非线性 CA1–新皮层吸引子能量 E_CG(t) 实测轨迹</h2>
-            <p class="text-xs text-[var(--muted-foreground)]">Colab T4 实测 · E_CG(r) = ½‖r‖² − ½ rᵀ W_lat r − I_totᵀ r（数据依赖型非几何收敛）</p>
+            <p class="text-xs text-[var(--muted-foreground)]">Colab T4 实测 · E_CG(r) = ½‖r‖² − ½ rᵀ W_lat r − I_totᵀ r（对称归一化 S_norm）</p>
           </div>
           <div class="flex items-center gap-1">
             <button data-ds="NATIONS" class="ds-btn px-2 py-1 rounded text-xs font-medium border"></button>
@@ -255,11 +248,11 @@
         </div>
       </div>
 
-      <!-- Right: Fast Steady-State HPR vs Pure Coupled Dynamics Parity (Real Colab T4 Data!) -->
+      <!-- Right: Fast Steady-State HPR vs Pure Coupled Dynamics Parity -->
       <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
         <div>
           <h2 class="text-sm font-bold">加速稳态版 (HPRModel) vs 纯耦合动力学版 (HPRFaithfulDynamics)</h2>
-          <p class="text-xs text-[var(--muted-foreground)]">消除全部 4 处数值捷径与审计缺陷后的 Colab T4 严格对拍结果</p>
+          <p class="text-xs text-[var(--muted-foreground)]">全部 Bug 修复后的 Colab T4 严格对拍（零 QR/eigh/Cholesky/inv，批次不变性 ≤1.31e-6）</p>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-xs border-collapse">
@@ -275,38 +268,38 @@
               <tr>
                 <td class="py-1.5 pr-2 font-sans font-medium">过采样 Oja 网格</td>
                 <td class="py-1.5 px-2">QR + eigh</td>
-                <td class="py-1.5 px-2">k_sub=d+24, H⁴</td>
-                <td class="py-1.5 pl-2 text-[var(--success)]">r=0.9967 / 1.0000</td>
+                <td class="py-1.5 px-2">k_sub=32 (N=120,d=12)</td>
+                <td class="py-1.5 pl-2 text-[var(--success)]">r=0.9967/1.000 · adv 1.2e-7</td>
               </tr>
               <tr>
                 <td class="py-1.5 pr-2 font-sans font-medium">速度算子 T_r</td>
                 <td class="py-1.5 px-2">f64 Cholesky</td>
-                <td class="py-1.5 px-2">单趟 FORCE-RLS</td>
-                <td class="py-1.5 pl-2 text-[var(--success)]">max ΔT = 0.00e+00</td>
+                <td class="py-1.5 px-2">离线+在线 FORCE-RLS</td>
+                <td class="py-1.5 pl-2 text-[var(--success)]">离线 0.00 / 在线 2.27e-13</td>
               </tr>
               <tr>
-                <td class="py-1.5 pr-2 font-sans font-medium">D₆ (含诱饵 L=2..10)</td>
-                <td class="py-1.5 px-2">100% (Dict)</td>
-                <td class="py-1.5 px-2">100% (无回溯张量)</td>
-                <td class="py-1.5 pl-2 text-[var(--success)]">波前 [1,1,1,1,1]</td>
+                <td class="py-1.5 pr-2 font-sans font-medium">D₆ (置换+双诱饵)</td>
+                <td class="py-1.5 px-2">100% (minID=30.9%)</td>
+                <td class="py-1.5 px-2">100% (张量半波)</td>
+                <td class="py-1.5 pl-2 text-[var(--success)]">波前 [3,3,3,3,3] 零回溯</td>
               </tr>
               <tr>
                 <td class="py-1.5 pr-2 font-sans font-medium">WN18RR (d=128)</td>
                 <td class="py-1.5 px-2">0.4434 (50.9%)</td>
-                <td class="py-1.5 px-2 font-bold">0.4638 (52.5%)</td>
-                <td class="py-1.5 pl-2 text-[var(--success)]">ODE Δ −0.0003 · 翻 4.7%</td>
+                <td class="py-1.5 px-2 font-bold">0.4637 (52.5%)</td>
+                <td class="py-1.5 pl-2 text-[var(--success)]">批不变 0.00 · CA1dev 2.9%</td>
               </tr>
               <tr>
                 <td class="py-1.5 pr-2 font-sans font-medium">KINSHIP</td>
-                <td class="py-1.5 px-2">0.8442 (98.4%)</td>
-                <td class="py-1.5 px-2">0.8239 (98.1%)</td>
-                <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">ODE Δ −0.0018 · 翻 3.1%</td>
+                <td class="py-1.5 px-2">0.8452 (98.4%)</td>
+                <td class="py-1.5 px-2">0.8240 (98.0%)</td>
+                <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">ODE Δ −0.0013 · 批 2.2e-7</td>
               </tr>
               <tr>
                 <td class="py-1.5 pr-2 font-sans font-medium">NATIONS</td>
-                <td class="py-1.5 px-2">0.7672 (100%)</td>
-                <td class="py-1.5 px-2">0.7680 (100%)</td>
-                <td class="py-1.5 pl-2 text-[var(--success)]">ODE Δ −0.0036 · dev 3.0%</td>
+                <td class="py-1.5 px-2">0.7776 (100%)</td>
+                <td class="py-1.5 px-2">0.7707 (100%)</td>
+                <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">ODE Δ −0.0012 · 批 1.3e-6</td>
               </tr>
             </tbody>
           </table>
@@ -317,84 +310,83 @@
 
   <script>
     const MODES = {
-      all:    { label: "全部耦合环路", desc: "完整四脑区闭环：CA3 驱动连续认知地图流 + 离散涟漪流，通过侧向耦合汇入新皮层非线性吸引子。" },
-      infer:  { label: "① 双流推理 & 吸引子", desc: "查询 (h, r, ?) 同时激活 CA3 1-hop E/I、CA1-EC 预测地图与统一无回溯 SWR 张量波，在 Top-64 候选上执行非线性侧向竞争。" },
-      stream: { label: "② O(1) 流式 & 绕行", desc: "单事实写入耗时 0.62–0.97 ms（f64 Sherman–Morrison），实时 CA3 绕行查询 0.18 ms（零 CSR 重建）。" },
-      pc:     { label: "③ 3因子 PC & 审计", desc: "目标列 Hat-LOO + Scale-0 LOO + 有效负例掩码消除泄漏，原生 LOO 误差审计超越度基线与纯互斥基线。" }
+      all:    { label: "全部耦合环路", desc: "完整四脑区闭环：CA3 驱动连续认知地图流 + 离散涟漪流，通过归一化侧向耦合 S_norm 汇入新皮层非线性吸引子。" },
+      infer:  { label: "① 双流推理 & 吸引子", desc: "查询 (h, r, ?) 同时激活 CA3 1-hop E/I、CA1-EC 预测地图与批次不变 SWR 张量波前，在 Top-64 候选上执行非线性竞争。" },
+      stream: { label: "② O(1) 写入 & 漂移", desc: "单事实写入 0.62–0.84 ms（vs 最新 CUDA NSR 6.6 ms），实时 CA3 绕行 0.24 ms；WN18RR 0.51 s 纯网格刷新即可完全消除 +20% 谱漂移。" },
+      pc:     { label: "③ f64 LOO & 审计", desc: "f64 目标列 Hat-LOO + Depth-2/3 自边 LOO + 有效负例掩码，原生审计在全部 6 组 AUROC 上超越度与纯互斥基线。" }
     };
 
     const REGIONS = {
       ca1: {
         title: "② CA1–EC 连续预测认知地图",
-        subtitle: "Oversampled Local Oja Grid · Single-Pass float64 FORCE-RLS",
+        subtitle: "Oversampled Local Oja Grid · Offline & Online f64 FORCE-RLS",
         accent: "var(--chart-1)",
-        replaced: "过采样 k_sub=d+24 局域 Oja + H⁴ 选模（修复截断子空间偏差，零 QR/eigh/Cholesky）",
+        replaced: "Gershgorin 防发散 Oja + 128步 SR (<0.003% 误差) + 离线/在线 FORCE-RLS 双对拍",
         equations: [
-          "1) 过采样局域 Oja 侧抑制（k_sub = min(N, d+24)）:\n   V ← P_lazy² V,   V ← V + ½ V(I − VᵀV)   [‖VᵀV−I‖ = 1.2e-7]",
-          "2) 局域循环选模与多尺度 SR（零 eigh）:\n   H_sub = Vᵀ P_lazy V,  选前 d 维 via H_sub⁴ 局域迭代\n   S(γ) ← I + γ H S(γ),  开方由 Denman–Beavers 迭代完成",
+          "1) 过采样局域 Oja（N≤d+32 取 N，否则 min(N, d+oversample)）:\n   V ← P_lazy² V,   V ← V + ½ V(I − VᵀV)\n   smax 用最大对角列初始化 + Gershgorin 上界（堵死正交全1反例）",
+          "2) 局域循环选模与 128 步多尺度 SR（零 eigh）:\n   H_sub = Vᵀ P_lazy V,  选前 d 维 via H_sub⁴ 局域迭代\n   S(γ) ← I + γ H S(γ) [128步, γ=0.92 误差 2.3e-5] + Denman–Beavers",
           "3) 离线=在线统一 单趟 float64 FORCE-RLS（零求逆）:\n   u = P_r x_h,   ε = y_t − x_hᵀ T_r\n   P_r ← P_r − (u uᵀ)/(1 + x_hᵀ u),  T_r ← T_r + (u εᵀ)/(1 + x_hᵀ u)",
           "4) 实体无关 CA1 角色场 + 2-Sweep GPU Nyström:\n   ψ^(γ) ← (1−γ)S₀ + γ P_sym ψ^(γ)"
         ],
         bio: "结合 Stachenfeld (Nature Neurosci 2017) 后继表征、Kjelstrup (Science 2008) 背-腹侧尺度轴与 Sussillo & Abbott (Neuron 2009) FORCE 局部规则。",
-        metrics: "KINSHIP Grid Gram r=0.9967 · 严截断过采样 r=1.0000 · FORCE vs Cholesky ΔT=0.00"
+        metrics: "KINSHIP r=0.9967 · N=120/d=12/k_sub=32 r=1.0000 · 离线/在线 FORCE ΔT = 0.00 / 2.27e-13"
       },
       pfc: {
         title: "③ PFC–基底节 递归尖波涟漪",
-        subtitle: "Unified Arbitrary-Depth GPU Sparse-Tensor SWR (No Delegation!)",
+        subtitle: "Batch-Invariant GPU Sparse-Tensor SWR (Zero Delegation)",
         accent: "var(--chart-3)",
-        replaced: "单查询与批查询全部由统一无回溯 GPU 张量波执行，彻底移除外部委托与 dict Beam",
+        replaced: "单查双向半波 + 批查固定 per_q_cap=512 确定性去重（严格 B=1 vs B=16 不变）",
         equations: [
           "1) 紧凑 O(K²) 二元组合代数（含精确对偶对称）:\n   C(r₁, r₂ → r₃) ⇔ C(r₂⁻¹, r₁⁻¹ → r₃⁻¹)",
           "2) 纹状体 Go/NoGo 反向目标门控（O(L·K) 剪枝）:\n   G_L = {r_q},  G_{τ-1} = {r₁ : ∃(r₁, r₂ → r_out ∈ G_τ)}",
-          "3) 统一无回溯 GPU 稀疏张量波前（任意深度 τ = 2..L）:\n   U_v(τ+1, r₃) = γ Σ_{(u,r₂,v), v≠prev} deg^(-ρ) Σ_{r₁} A_u(τ, r₁) C(r₁,r₂,r₃)\n   A(τ+1) = kWTA( G_{τ+1} ⊙ U(τ+1) )",
-          "4) 正向 ↔ 反向中点双线性碰撞:\n   R_SWR(r₃) = Σ_m Σ_{r_a, r_b} A_fwd(m, r_a) A_rev(m, r_b) C(r_a, r_b, r₃)"
+          "3) 批查任意跳 GPU 稀疏张量波前（τ=2..L, Noisy-OR 读出）:\n   U_v(τ+1, r₃) = hop_mul · Σ_{(u,r₂,v), v≠prev} deg^(-ρ) Σ_{r₁} A_u(τ, r₁) C\n   per_q_cap = 512 确定性截断 + 全量 (b,ent,rel) 去重",
+          "4) 单查正向 ↔ 反向半波中点双线性碰撞:\n   R_SWR(r₃) = Σ_m Σ_{r_a, r_b} A_fwd(m, r_a) A_rev(m, r_b) C(r_a, r_b, r₃)"
         ],
         bio: "对应 Pfeiffer & Foster (Nature 2013) 目标导向双向海马尖波涟漪（SWR）与 O'Reilly & Frank (2006) 基底节 PBWM 门控机制。",
-        metrics: "非阿贝尔 D₆（含 2 条等距诱饵分支）L=2..10 全程 100.0% · 10 跳波前 [1,1,1,1,1] 零回溯"
+        metrics: "置换 ID + 严双诱饵 D₆ (8100边, min-ID=30.9%) 全程 100% · 波前 [3,3,3,3,3] · 批次不变性 ≤1.31e-6"
       },
       ca3: {
         title: "① CA3 动态稀疏情景记忆",
-        subtitle: "Dynamic Episodic Memory · O(1) Writes + Quantified Serving Latency",
+        subtitle: "O(1) Writes vs CUDA NSR + Factorized Pure-Grid Drift",
         accent: "var(--chart-2)",
-        replaced: "单事实 O(1) 写入 + 区分冷/热批查询时延与 +20% 谱漂移实测",
+        replaced: "对标最新 CUDA 增量 NSR (6.6 ms) + 拆离纯网格谱漂移与全量刷新收益",
         equations: [
-          "1) 实时单事实情景塑性（全 7 图实测 0.62–0.97 ms）:\n   stream_insert / delete / edit (h, r, t) + f64 Sherman–Morrison",
-          "2) 区分完整服务时延:\n   • 实时单查询 CA3 绕行: 0.18 ms（零 CSR 重建）\n   • 写后首次 GPU 批查询 (CSR 同步): 0.02–4.14 s\n   • 热 GPU 批查询中位数: 6.3–12.6 ms",
-          "3) 兴奋性 1-hop 等价 W_RR⁺ + 反赫布互斥 W_RR⁻:\n   审计后同时完整恢复 W_RR⁺ 与 W_RR⁻ 快照",
-          "4) +20% 重度流式谱漂移（不刷新网格 vs 睡眠刷新）:\n   KINSHIP 0.8266 vs 0.8442 (−0.0176) · WN18RR 0.4320 vs 0.4454 (−0.0134)"
+          "1) 单事实写入延迟（全 7 图实测 0.62–0.84 ms）:\n   对比最新 CUDA 增量 NSR: FB15K 6.58ms / CoDEx 6.62ms / Hetionet 6.73ms",
+          "2) 完整服务时延透明拆解:\n   • 实时 CA3 断桥绕行: 0.24 ms（零 CSR 重建）\n   • 写后首次冷查询 (B=1, 含 CSR 重排): 0.022–3.562 s\n   • 热单查 (B=1): 5.86–17.73 ms · 热批查 (B=64): 0.26–0.42 ms/q",
+          "3) 因子化 +20% 漂移实验（纯网格刷新 vs 全量睡眠刷新）:\n   • KINSHIP: +20% 0.8269 → 仅网格(0.08s) 0.8258 (−0.0011) vs 全量(4.52s) 0.8452 (+0.0183)\n   • WN18RR:  +20% 0.4320 → 仅网格(0.51s) 0.4468 (+0.0148) vs 全量(5.36s) 0.4454 (+0.0134)"
         ],
-        bio: "对应海马 CA3 快速一次性情景编码、兴奋性回返侧支、局部 PV/SST 反赫布抑制性中间神经元及周期性睡眠巩固。",
-        metrics: "180 万边 Hetionet 写 0.70 ms · Tolman 断桥绕行 100% · 事实编辑传播 100%"
+        bio: "对应海马 CA3 快速一次性情景编码、反赫布互斥抑制（审计前后完整恢复 W_RR⁺/W_RR⁻）与周期性睡眠巩固。",
+        metrics: "180万边 Hetionet 写 0.64ms · 热批查 0.30ms/q · Tolman 绕行与编辑传播 100%"
       },
       ctx: {
         title: "④ 新皮层 非线性竞争吸引子 ODE",
-        subtitle: "Nonlinear Cortical–CA1 Cohen–Grossberg Attractor Dynamics",
+        subtitle: "Symmetrized S_norm Cohen–Grossberg Attractor + f64 Hat-LOO",
         accent: "var(--chart-4)",
-        replaced: "彻底替换线性标量放缩 ODE，在 Top-64 竞争实体间建立真实非共线 CA1 侧向耦合",
+        replaced: "显式对称化 S_norm 侧向耦合 + 独立验证 β_inh=0 纯 CA1 驱动 + 全程 f64 LOO",
         equations: [
-          "1) 数据依赖型 CA1–新皮层对称侧向耦合矩阵（Top-64 候选）:\n   W_lat = 0.14 · S_CA1^(zero-diag) − (0.08/K)(11ᵀ − I_K)",
+          "1) 对称度归一化 CA1 侧向耦合矩阵（Top-64 候选）:\n   S_norm = D_S^(-1/2) S_raw^(zero-diag) D_S^(-1/2)\n   W_lat = sym( 0.14 S_norm − (0.08/K)(11ᵀ − I_K) )",
           "2) 非线性膜电位竞争吸引子 ODE（20 步, dt = 0.25）:\n   dv/dt = −v + I_tot + W_lat · ReLU(v),   r(t) = ReLU(v(t))",
           "3) Cohen–Grossberg 李雅普诺夫能量（严格单调 dE_CG/dt ≤ 0）:\n   E_CG(r) = ½‖r‖² − ½ rᵀ W_lat r − I_totᵀ r",
-          "4) 3 因子局部塑性（目标列 Hat-LOO + Scale-0 LOO + 有效负例掩码）:\n   mask valid_neg = (top_vals > -1e8),  W_exc ≥ 0, W_inh ≤ 0"
+          "4) f64 Hat-LOO + Depth-2/3 LOO + 有效负例掩码 3 因子塑性:\n   零有效负例行不计入 rel_counts,  严格遵守 Dale 定律"
         ],
-        bio: "对应 Cohen & Grossberg (1983) 竞争神经网络吸引子定理与 Rao & Ballard (1999) 皮层局部误差预测编码，全程严格零反向传播。",
-        metrics: "非共线偏离 1.6%–3.1% · Top-1 吸引子翻转 3.1%–4.7% · WN18RR 0.4638 (H@10 52.5%)"
+        bio: "对应 Cohen & Grossberg (1983) 竞争吸引子定理与 Rao & Ballard (1999) 皮层局部误差预测编码，全程严格零反向传播。",
+        metrics: "纯 CA1 S_norm 偏离 2.9%–6.8% · WN18RR 0.4637 (H@10 52.5%, ODE Δ −0.0003)"
       }
     };
 
-    // Exact verified Colab T4 Cohen-Grossberg Energy traces from hpr_faithful_dynamics_verify.json
+    // Exact verified Colab T4 Cohen-Grossberg Energy traces from hpr_faithful_dynamics_verify.json (v3 post-bugfix)
     const CG_DATA = {
       NATIONS: {
-        preMrr: "0.7715", postMrr: "0.7680", delta: "−0.0036", h10: "100.0%", dev: "0.0303", flips: "0.00%",
-        energy: [0.0, -19.944569, -31.571289, -38.351608, -42.307072, -44.615372, -45.962875, -46.749748, -47.209381, -47.47794, -47.634903, -47.726669, -47.780327, -47.811714, -47.830074, -47.84082, -47.847107, -47.850788, -47.852943, -47.85421, -47.85495]
+        preMrr: "0.7720", postMrr: "0.7707", delta: "−0.0012", h10: "100.0%", dev: "0.0305", ca1Dev: "0.0684", flips: "0.0%",
+        energy: [0.0, -20.077984, -31.779663, -38.602077, -42.581161, -44.90271, -46.257645, -47.048676, -47.510635, -47.780502, -47.938194, -48.030365, -48.084251, -48.115761, -48.134193, -48.144974, -48.151291, -48.15498, -48.157143, -48.158409, -48.159149]
       },
       KINSHIP: {
-        preMrr: "0.8257", postMrr: "0.8239", delta: "−0.0018", h10: "98.1%", dev: "0.0306", flips: "3.12%",
-        energy: [0.0, -37.340034, -58.561436, -70.624542, -77.483063, -81.383255, -83.601593, -84.863579, -85.58165, -85.990311, -86.222931, -86.355362, -86.430771, -86.473724, -86.498199, -86.512131, -86.520081, -86.524612, -86.527191, -86.528656, -86.529495]
+        preMrr: "0.8253", postMrr: "0.8240", delta: "−0.0013", h10: "98.0%", dev: "0.0301", ca1Dev: "0.0643", flips: "3.1%",
+        energy: [0.0, -36.945236, -57.935699, -69.863785, -76.643394, -80.497505, -82.688934, -83.935219, -84.644119, -85.04744, -85.276939, -85.407562, -85.481911, -85.524246, -85.548355, -85.562088, -85.569916, -85.574371, -85.576912, -85.578362, -85.579185]
       },
       WN18RR: {
-        preMrr: "0.4641", postMrr: "0.4638", delta: "−0.0003", h10: "52.5%", dev: "0.0158", flips: "4.69%",
-        energy: [0.0, -22.235031, -35.222641, -42.80986, -47.242844, -49.833256, -51.347157, -52.232025, -52.749298, -53.051712, -53.228539, -53.33194, -53.392418, -53.427788, -53.448479, -53.460579, -53.467659, -53.471809, -53.474232, -53.475651, -53.476482]
+        preMrr: "0.4639", postMrr: "0.4637", delta: "−0.0003", h10: "52.5%", dev: "0.0158", ca1Dev: "0.0290", flips: "4.7%",
+        energy: [0.0, -22.220997, -35.200455, -42.782944, -47.213173, -49.801983, -51.314949, -52.19928, -52.716232, -53.018467, -53.195187, -53.298527, -53.358963, -53.394314, -53.414997, -53.427086, -53.43417, -53.438309, -53.440735, -53.442154, -53.442978]
       }
     };
 
@@ -444,7 +436,7 @@
           <p class="text-xs text-[var(--muted-foreground)]">${r.subtitle}</p>
         </div>
         <div class="px-2.5 py-1.5 rounded-md bg-[var(--secondary)] text-xs font-medium text-[var(--secondary-foreground)]">
-          审查升级：${r.replaced}
+          修复与升级：${r.replaced}
         </div>
         <div class="space-y-2">
           ${r.equations.map(eq => `
@@ -484,7 +476,7 @@
       const yOf = val => padT + ((yMax - val) / (yMax - yMin)) * plotH;
 
       const pts = trace.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
-      const curX = xOf(currentStep), curY = yOf(trace[currentStep]);
+      const curX = xOf(currentStep);
 
       let gridLines = "";
       const stepY = Math.abs(yMin) > 70 ? 20 : 15;
@@ -502,7 +494,7 @@
         ${trace.map((v, i) => `<circle cx="${xOf(i)}" cy="${yOf(v)}" r="${i === currentStep ? 5.5 : 2.8}" fill="${i === currentStep ? 'var(--primary)' : 'var(--chart-4)'}" />`).join("")}
         <line x1="${curX}" y1="${padT}" x2="${curX}" y2="${H - padB}" stroke="var(--primary)" stroke-dasharray="3 3" stroke-opacity="0.6" />
         <text x="${padL + plotW / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">非线性吸引子松弛步 t (0 → 20) · Cohen–Grossberg E_CG(t)</text>
-        <text x="${W - padR}" y="14" text-anchor="end" font-size="11" font-weight="600" fill="var(--foreground)">${currentDs}: MRR ${info.preMrr}→${info.postMrr} (${info.delta}) · dev ${info.dev} · flips ${info.flips}</text>
+        <text x="${W - padR}" y="14" text-anchor="end" font-size="11" font-weight="600" fill="var(--foreground)">${currentDs}: ${info.preMrr}→${info.postMrr} (${info.delta}) · CA1-only ${info.ca1Dev} · flips ${info.flips}</text>
       `;
 
       document.getElementById("ode-readout").textContent =

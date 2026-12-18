@@ -3,12 +3,12 @@
     "max_diff_T": 6.556510925292969e-07,
     "max_diff_Ainv": 2.9892527120267687e-07,
     "passed": true,
-    "sec": 2.112
+    "sec": 1.466
   },
   "2_hat_matrix_loo_exactness": {
-    "max_diff_loo": 8.940696716308594e-08,
+    "max_diff_loo": 1.043081283569336e-07,
     "passed": true,
-    "sec": 0.287
+    "sec": 0.271
   },
   "3_ten_hop_compositional_ripple": {
     "top_rel": 2,
@@ -16,12 +16,12 @@
     "hops": 10,
     "mode": "bidirectional_swr_collision",
     "passed": true,
-    "sec": 0.031
+    "sec": 0.033
   },
   "4_live_tolman_detour": {
     "hops_before": 2,
     "hops_after": 5,
-    "edit_ms": 1.0924,
+    "edit_ms": 0.9941,
     "passed": true,
     "sec": 0.027
   },
@@ -29,13 +29,13 @@
     "partial_inductive_mrr": 1.0,
     "fully_inductive_mrr": 1.0,
     "passed": true,
-    "sec": 0.318
+    "sec": 0.266
   },
   "6_pc_contradiction_audit": {
     "auroc": 0.9683,
     "n_clean": 288,
     "n_bad": 43,
     "passed": true,
-    "sec": 0.13
+    "sec": 0.136
   }
 }
