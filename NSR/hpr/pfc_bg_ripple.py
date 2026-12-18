@@ -896,7 +896,15 @@ class PFCBasalGangliaRipple:
                         if _step_fwd(corridor_set=set(rev_best.keys()) | {t}) > 0:
                             progressed = True
                     if not progressed:
-                        break
+                        # Corridor hit a semigroup dead-end: release higher-survival frontier within same budget
+                        if rev_layer and rev_depth < L and budget_rem > 0 and (not fwd_layer or rev_survival >= fwd_survival):
+                            if _step_rev(corridor_set=None) > 0:
+                                progressed = True
+                        elif fwd_layer and fwd_depth < L and budget_rem > 0:
+                            if _step_fwd(corridor_set=None) > 0:
+                                progressed = True
+                        if not progressed:
+                            break
                     continue
 
                 if fwd_depth + rev_depth >= L:
@@ -1284,8 +1292,9 @@ class PFCBasalGangliaRipple:
         if guide_mode == "degree":
             return w_path * torch.pow(nxt_deg.clamp(min=1.0), -max(0.5, float(deg_rho)))
         if guide_mode == "map_guided":
-            # Same degree normalization as Degree-Guided, PLUS closed-loop CA1-EC geometric foresight!
-            base = w_path * torch.pow(nxt_deg.clamp(min=1.0), -max(0.5, float(deg_rho)))
+            # Exact same base as Blind (w_path), multiplied ONLY by closed-loop CA1-EC geometric foresight!
+            # (So any gain over Blind is 100% attributable to continuous-map guidance inside discrete SWR!)
+            base = w_path
             bonus = torch.ones_like(w_path)
             # 1. Entorhinal Velocity Path-Integration Consistency:
             #    Depth-2: cos(Phi_grid[x] @ T_{r2}, yhat_q[b])

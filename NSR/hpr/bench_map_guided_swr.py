@@ -238,7 +238,7 @@ def run_exp_1a_branching_map_guided() -> Dict[str, Any]:
         for _ in range(n_steps):
             nxt: Dict[int, float] = defaultdict(float)
             for u, val in cur.items():
-                if val < 1e-6:
+                if val < 1e-12:
                     continue
                 nxt[u] += 0.5 * val  # lazy self-stay
                 nbrs: List[int] = []
@@ -262,8 +262,8 @@ def run_exp_1a_branching_map_guided() -> Dict[str, Any]:
     sr_pot_t: List[Dict[int, float]] = []
     sr_pot_h: List[Dict[int, float]] = []
     for _L, h, _r, t in all_qs:
-        sr_pot_t.append(_compute_local_sr_potential_dict(t, gamma=0.72, n_steps=12))
-        sr_pot_h.append(_compute_local_sr_potential_dict(h, gamma=0.72, n_steps=12))
+        sr_pot_t.append(_compute_local_sr_potential_dict(t, gamma=0.80, n_steps=12))
+        sr_pot_h.append(_compute_local_sr_potential_dict(h, gamma=0.80, n_steps=12))
     sr_ms_per_q = 1000.0 * (time.perf_counter() - t_sr_start) / len(all_qs)
     print(f"  Unsupervised local Multi-Scale SR potential: {sr_ms_per_q:.2f} ms/query (pure unlabeled topology)", flush=True)
 
