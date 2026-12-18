@@ -844,9 +844,12 @@ class HPRFaithfulDynamics:
             if cur_b.numel() == 0:
                 break
             # Per-query k-WTA competitive inhibition (constant per_q_cap -> strictly batch-size invariant!)
-            per_q_cap = 2048
+            per_q_cap = 512
             if len(cur_val) > per_q_cap:
-                ow = torch.argsort(cur_val, descending=True)
+                # Deterministic tie-breaking by (cur_ent, cur_rel, cur_prev) before sorting by -cur_val
+                tie_k = (cur_ent << 32) | (cur_rel << 16) | (cur_prev & 0xFFFF)
+                ot = torch.argsort(tie_k)
+                ow = ot[torch.argsort(cur_val[ot], descending=True, stable=True)]
                 b_sorted = cur_b[ow]
                 ob = torch.argsort(b_sorted, stable=True)
                 sel_ord = ow[ob]
@@ -870,7 +873,7 @@ class HPRFaithfulDynamics:
             next_b_l, next_e_l, next_p_l, next_r_l, next_v_l = [], [], [], [], []
             n_cur = len(cur_b)
             # Chunk active neurons so intermediate expansion never spikes VRAM
-            chunk_n = 16384
+            chunk_n = 4096
             for c0 in range(0, n_cur, chunk_n):
                 c1 = min(n_cur, c0 + chunk_n)
                 cb, ce, cp, cr, cv = cur_b[c0:c1], cur_ent[c0:c1], cur_prev[c0:c1], cur_rel[c0:c1], cur_val[c0:c1]
@@ -970,11 +973,12 @@ class HPRFaithfulDynamics:
                 cur_prev = torch.cat(next_p_l)
                 cur_rel = torch.cat(next_r_l)
                 cur_val = torch.cat(next_v_l)
-                # Always deduplicate (b, cur_ent, cur_rel) keeping strongest activation & its prev_ent
-                # (unconditional dedup guarantees strict B=1 vs B=64 batch-size invariance!)
+                # Always deduplicate (b, cur_ent, cur_rel) keeping strongest activation & deterministic prev_ent
+                # (unconditional dedup + deterministic tie-break guarantees strict B=1 vs B=64 invariance!)
                 if len(cur_val) > 1 and K < (1 << 16) and N < (1 << 24):
                     dk = (cur_b << 40) | (cur_ent << 16) | cur_rel
-                    ow = torch.argsort(cur_val, descending=True)
+                    op = torch.argsort(cur_prev)
+                    ow = op[torch.argsort(cur_val[op], descending=True, stable=True)]
                     dk_w = dk[ow]
                     ok_s = torch.argsort(dk_w, stable=True)
                     ks = dk_w[ok_s]

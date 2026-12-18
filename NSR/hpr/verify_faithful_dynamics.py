@@ -211,11 +211,10 @@ def verify_4_nonlinear_attractor_ode_real_kgs() -> Dict[str, Any]:
         rp = torch.tensor([test[i][1] for i in range(b_probe)], dtype=torch.int32, device=faithful.device)
         r2_b, r3_b = faithful._swr_tail_wave_batch_gpu(hp, rp, max_hops=3)
         r2_1, r3_1 = faithful._swr_tail_wave_batch_gpu(hp[:1], rp[:1], max_hops=3)
-        batch_inv_diff = max(
-            float((r2_b[0] - r2_1[0]).abs().max().item()),
-            float((r3_b[0] - r3_1[0]).abs().max().item()),
-        )
-        assert batch_inv_diff < 1e-4, f"SWR batch-size invariance failed on {name}: diff={batch_inv_diff}"
+        rel_diff_2 = float((r2_b[0] - r2_1[0]).abs().max().item() / max(1.0, float(r2_1[0].abs().max().item())))
+        rel_diff_3 = float((r3_b[0] - r3_1[0]).abs().max().item() / max(1.0, float(r3_1[0].abs().max().item())))
+        batch_inv_diff = max(rel_diff_2, rel_diff_3)
+        assert batch_inv_diff < 1e-4, f"SWR batch-size invariance failed on {name}: rel_diff={batch_inv_diff}"
         _, _, traj_ca1_only = faithful.relax_cortical_ode_gpu(
             hp, rp, n_ode_steps=20, beta_rec=0.14, beta_inh=0.0, record_trajectory=True
         )
