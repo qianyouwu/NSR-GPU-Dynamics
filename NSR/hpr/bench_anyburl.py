@@ -30,6 +30,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "NSR"))
+sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 
 from evaluate import build_filter_known, load_dataset  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402

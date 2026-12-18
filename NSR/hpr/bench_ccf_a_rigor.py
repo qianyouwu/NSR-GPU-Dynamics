@@ -62,33 +62,39 @@ def _fit_oof_pairwise_ranker(
     M_neg: torch.Tensor,
     active_dims: Sequence[int],
     *,
+    init_w: Optional[torch.Tensor] = None,
     non_negative_exc: bool = False,
-    l2_reg: float = 0.05,
-    n_steps: int = 120,
-    lr: float = 0.25,
+    l2_reg: float = 0.01,
+    n_steps: int = 160,
+    lr: float = 0.40,
 ) -> torch.Tensor:
-    """Convex L2-regularized pairwise logistic ranker strictly on OOF features (zero backprop!)."""
+    """Convex L2-regularized Listwise InfoNCE / Softmax ranker strictly on OOF features (zero backprop!)."""
     dev = F_pos.device
     w = torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
     mask = torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
     for d in active_dims:
         mask[d] = 1.0
-        w[d] = -0.5 if d == 6 else 0.5
-    M_den = M_neg.sum(dim=1, keepdim=True).clamp(min=1.0)
-    n_valid = float((M_neg.sum(dim=1) > 0).sum().clamp(min=1).item())
-    diff = F_pos.unsqueeze(1) - F_neg  # [n_s, k_neg, 7]
+        w[d] = float(init_w[d].item()) if init_w is not None else (-0.5 if d == 6 else 0.5)
+    valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
+    n_valid = float(valid_row.sum().clamp(min=1).item())
+    neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
 
     for step in range(n_steps):
-        eta = lr / (1.0 + 0.02 * step)
-        vp = (F_pos * w[None, :]).sum(dim=1, keepdim=True)
-        vn = (F_neg * w[None, None, :]).sum(dim=2)
-        eps = torch.sigmoid(vn - vp) * M_neg
-        grad = ((eps.unsqueeze(2) * diff).sum(dim=1) / M_den).sum(dim=0) / n_valid
+        eta = lr / (1.0 + 0.015 * step)
+        vp = (F_pos * w[None, :]).sum(dim=1, keepdim=True)            # [n_s, 1]
+        vn = (F_neg * w[None, None, :]).sum(dim=2) + neg_mask_inf    # [n_s, k_neg]
+        logits = torch.cat([vp, vn], dim=1)                          # [n_s, 1 + k_neg]
+        probs = torch.softmax(logits, dim=1)
+        p_neg = probs[:, 1:] * M_neg                                 # [n_s, k_neg]
+        # Exact gradient of -log(p_pos) w.r.t. w: (1 - p_pos)*F_pos - sum_k p_neg_k * F_neg_k
+        exp_neg_F = (p_neg.unsqueeze(2) * F_neg).sum(dim=1)          # [n_s, 7]
+        grad_rows = (1.0 - probs[:, 0:1]) * F_pos - exp_neg_F
+        grad = (grad_rows * valid_row.unsqueeze(1)).sum(dim=0) / n_valid
         grad = grad - l2_reg * w
         w = (w + eta * grad) * mask
         if non_negative_exc:
-            w[:6].clamp_(min=0.0, max=6.0)
-            w[6].clamp_(min=-6.0, max=0.0)
+            w[:6].clamp_(min=0.0, max=8.0)
+            w[6].clamp_(min=-8.0, max=0.0)
     return w
 
 
@@ -98,15 +104,16 @@ def _collect_oof_features(
     meta_triples: Sequence[Tuple[int, int, int]],
     all_base_known: Mapping[Tuple[int, int], Set[int]],
     *,
-    max_samples: int = 8000,
-    k_neg: int = 16,
+    hard_prior_w: Optional[torch.Tensor] = None,
+    max_samples: int = 6000,
+    k_hard: int = 8,
+    k_rand: int = 48,
     seed: int = 42,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Extract 100% Out-of-Fold 7-channel features (positive + top-k hard negatives) on held-out train_meta."""
+    """Extract unbiased 100% OOF 7-channel features (positive + k_hard own-stream hard + k_rand uniform negatives)."""
     dev = model_base.device
     N, M = model_base.N, model_base.M
     rng = np.random.default_rng(seed)
-    # Include both forward and inverse held-out train_meta triples!
     ext = [(h, r, t) for h, r, t in meta_triples] + [(t, r + M, h) for h, r, t in meta_triples]
     if len(ext) > max_samples:
         picks = rng.choice(len(ext), size=max_samples, replace=False)
@@ -114,9 +121,12 @@ def _collect_oof_features(
 
     arr = np.asarray(ext, dtype=np.int32)
     bs = 64 if N > 30_000 else 128
-    k_eff = min(k_neg, max(1, N - 2))
+    kh = min(k_hard, max(1, N - 2))
+    kr = min(k_rand, max(1, N - 2))
     fp_l, fn_l, mn_l = [], [], []
-    prior_w = model_base.cortex.prior_w
+    pw = model_base.cortex.prior_w if hard_prior_w is None else hard_prior_w
+    gen = torch.Generator(device=dev)
+    gen.manual_seed(seed + 777)
 
     for s0 in range(0, len(arr), bs):
         s1 = min(len(arr), s0 + bs)
@@ -124,23 +134,33 @@ def _collect_oof_features(
         hb = torch.from_numpy(arr[s0:s1, 0]).to(dev)
         rb = torch.from_numpy(arr[s0:s1, 1]).to(dev)
         tb = torch.from_numpy(arr[s0:s1, 2]).to(dev, dtype=torch.int64)
-        # No LOO needed because meta_triples are STRICTLY OUT-OF-FOLD (never in model_base)!
         chans = model_base.cortex.compute_channel_tensors_gpu(hb, rb, t_loo_batch=None)
         sc = torch.zeros((B, N), dtype=torch.float32, device=dev)
         for i in range(NUM_CHANNELS):
-            sc.add_(chans[i], alpha=float(prior_w[i].item()))
+            w_i = float(pw[i].item())
+            if w_i != 0.0:
+                sc.add_(chans[i], alpha=w_i)
         bi = torch.arange(B, device=dev)
-        sc[bi, tb] = -1e9
-        sc[bi, hb.to(torch.int64)] = -1e9
+        valid_ent = torch.ones((B, N), dtype=torch.bool, device=dev)
+        valid_ent[bi, tb] = False
+        valid_ent[bi, hb.to(torch.int64)] = False
         for j in range(B):
             hj, rj = int(arr[s0 + j, 0]), int(arr[s0 + j, 1])
             kn = all_base_known.get((hj, rj))
             if kn:
                 mids = [int(x) for x in kn if int(x) < N]
                 if mids:
-                    sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
-        tv, nids = torch.topk(sc, k=k_eff, dim=1)
-        vneg = (tv > -1e8).to(torch.float32)
+                    valid_ent[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = False
+        sc_masked = torch.where(valid_ent, sc, torch.full_like(sc, -1e9))
+        tv, hard_ids = torch.topk(sc_masked, k=kh, dim=1)
+        hard_v = (tv > -1e8).to(torch.float32)
+
+        # Unbiased uniform random negatives (prevents hard-negative sign-flipping on sparse KGs!)
+        rand_ids = torch.randint(0, N, (B, kr), generator=gen, device=dev, dtype=torch.int64)
+        rand_v = valid_ent.gather(1, rand_ids).to(torch.float32)
+
+        nids = torch.cat([hard_ids, rand_ids], dim=1)
+        vneg = torch.cat([hard_v, rand_v], dim=1)
         fp_l.append(torch.stack([c[bi, tb] for c in chans], dim=1))
         fn_l.append(torch.stack([torch.gather(c, 1, nids) for c in chans], dim=2))
         mn_l.append(vneg)
@@ -269,11 +289,33 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
         cfg = HPRConfig(grid_dim=gdim)
 
         model_base = HPRModel(N, M, cfg).fit(train_base, seed=42, consolidate_pc=False)
-        F_pos, F_neg, M_neg = _collect_oof_features(model_base, train_meta, base_known, max_samples=6000, seed=42)
-        w_disc_oof = _fit_oof_pairwise_ranker(F_pos, F_neg, M_neg, [0, 1, 2, 6], non_negative_exc=True)
-        w_cont_oof = _fit_oof_pairwise_ranker(F_pos, F_neg, M_neg, [3, 4, 5], non_negative_exc=True)
-        w_lin_oof = _fit_oof_pairwise_ranker(F_pos, F_neg, M_neg, [0, 1, 2, 3, 4, 5, 6], non_negative_exc=False)
-        del model_base, F_pos, F_neg, M_neg
+        pw_full = model_base.cortex.prior_w.clone()
+        pw_disc = pw_full * torch.tensor([1, 1, 1, 0, 0, 0, 1], dtype=torch.float32, device=model_base.device)
+        pw_cont = pw_full * torch.tensor([0, 0, 0, 1, 1, 1, 0], dtype=torch.float32, device=model_base.device)
+
+        F_p_d, F_n_d, M_n_d = _collect_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_disc, max_samples=6000, seed=42
+        )
+        w_disc_oof = _fit_oof_pairwise_ranker(
+            F_p_d, F_n_d, M_n_d, [0, 1, 2, 6], init_w=pw_disc, non_negative_exc=True
+        )
+        del F_p_d, F_n_d, M_n_d
+
+        F_p_c, F_n_c, M_n_c = _collect_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_cont, max_samples=6000, seed=43
+        )
+        w_cont_oof = _fit_oof_pairwise_ranker(
+            F_p_c, F_n_c, M_n_c, [3, 4, 5], init_w=pw_cont, non_negative_exc=True
+        )
+        del F_p_c, F_n_c, M_n_c
+
+        F_p_a, F_n_a, M_n_a = _collect_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_full, max_samples=6000, seed=44
+        )
+        w_lin_oof = _fit_oof_pairwise_ranker(
+            F_p_a, F_n_a, M_n_a, [0, 1, 2, 3, 4, 5, 6], init_w=pw_full, non_negative_exc=False
+        )
+        del model_base, F_p_a, F_n_a, M_n_a
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -561,14 +603,18 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
 
 
 def main() -> None:
-    results = {
-        "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-        "part_c_gpu_inc_parity": run_part_c_incremental_gpu_sync_parity(),
-        "part_a_oof_rigorous_baselines": run_part_a_oof_rigorous_baselines(),
-        "part_b_5split_inductive_ci": run_part_b_5split_inductive_ci(),
-    }
     out_path = ROOT / "NSR" / "Results" / "hpr_bench_ccf_a_rigor.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if "--part-a-only" in sys.argv and out_path.exists():
+        results = json.loads(out_path.read_text(encoding="utf-8"))
+        results["part_a_oof_rigorous_baselines"] = run_part_a_oof_rigorous_baselines()
+    else:
+        results = {
+            "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+            "part_c_gpu_inc_parity": run_part_c_incremental_gpu_sync_parity(),
+            "part_a_oof_rigorous_baselines": run_part_a_oof_rigorous_baselines(),
+            "part_b_5split_inductive_ci": run_part_b_5split_inductive_ci(),
+        }
     out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\nSaved CCF-A Statistical Rigor results -> {out_path}", flush=True)
 
