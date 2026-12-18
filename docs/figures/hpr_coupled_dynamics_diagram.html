@@ -335,7 +335,7 @@
         accent: "var(--chart-2)",
         badge: "180万边 Hetionet 写后冷查 3561.6ms (557c6dd) → 20.1ms (177× 提速)",
         equations: [
-          "1) GPU 增量同步（消除 180 万元组 Python 排序悬崖）:\n   互斥 _pending_ins / _pending_dels 直接合并至 GPU _d_fwd_base\n   全 8 张量校验 (1074 查): ext=csr=pair=True, 1hop=0.0, rip=5.72e-6 (f32 ULP)",
+          "1) GPU 增量同步（消除 180 万元组 Python 排序悬崖）:\n   互斥 _pending_ins / _pending_dels 直接合并至 GPU _d_fwd_base\n   全 8 张量校验: ext=csr=pair=True, 1hop=0.0 (全 1074 查), rip=5.72e-6 (前 256 查, f32 ULP)",
           "2) 全 7 真实 KG 端到端服务时延（Colab L4 222dcc1 实测）:\n   单事实写: 0.675–0.686 ms (中位数)\n   写后首次冷查 (B=1): 16.4–37.9 ms (Hetionet 20.1 ms!)\n   热单查 (B=1): 5.6–14.3 ms · 热批查 (B=64): 0.24–0.33 ms/q",
           "3) 因子化 +20% 漂移: WN18RR 0.238s 仅网格刷新消除 +0.0174 谱漂移"
         ],
@@ -452,11 +452,11 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP (8.5K)</td><td class="py-1.5 px-1.5">0.675 (0.701)</td><td class="py-1.5 px-1.5">21.9 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.9 ms</td><td class="py-1.5 pl-1.5">14.31 / 0.25</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR (86.8K)</td><td class="py-1.5 px-1.5">0.686 (0.701)</td><td class="py-1.5 px-1.5">171.2 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.4 ms (10×)</td><td class="py-1.5 pl-1.5">12.73 / 0.24</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">KINSHIP (8.5K)</td><td class="py-1.5 px-1.5">0.675 (0.701)</td><td class="py-1.5 px-1.5">22.0 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.9 ms</td><td class="py-1.5 pl-1.5">14.31 / 0.25</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">WN18RR (86.8K)</td><td class="py-1.5 px-1.5">0.686 (0.701)</td><td class="py-1.5 px-1.5">170.9 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.4 ms (10×)</td><td class="py-1.5 pl-1.5">12.73 / 0.24</td></tr>
               <tr><td class="py-1.5 pr-2 font-sans font-medium">FB15K-237 (272K)</td><td class="py-1.5 px-1.5">0.684 (0.701)</td><td class="py-1.5 px-1.5">620.3 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">16.7 ms (37×)</td><td class="py-1.5 pl-1.5">13.72 / 0.25</td></tr>
               <tr><td class="py-1.5 pr-2 font-sans font-medium">CoDEx-L (551K)</td><td class="py-1.5 px-1.5">0.685 (0.765)</td><td class="py-1.5 px-1.5">848.3 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">37.9 ms (22×)</td><td class="py-1.5 pl-1.5">5.60 / 0.28</td></tr>
-              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10 (1.08M)</td><td class="py-1.5 px-1.5">0.680 (0.693)</td><td class="py-1.5 px-1.5">1839.2 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">19.7 ms (93×)</td><td class="py-1.5 pl-1.5">11.91 / 0.33</td></tr>
+              <tr><td class="py-1.5 pr-2 font-sans font-medium">YAGO3-10 (1.08M)</td><td class="py-1.5 px-1.5">0.680 (0.693)</td><td class="py-1.5 px-1.5">1838.8 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">19.7 ms (93×)</td><td class="py-1.5 pl-1.5">11.91 / 0.33</td></tr>
               <tr><td class="py-1.5 pr-2 font-sans font-medium">Hetionet (1.80M)</td><td class="py-1.5 px-1.5">0.680 (0.709)</td><td class="py-1.5 px-1.5">3561.6 ms</td><td class="py-1.5 px-1.5 font-bold text-[var(--success)]">20.1 ms (177×!)</td><td class="py-1.5 pl-1.5">6.16 / 0.25</td></tr>
             </tbody>
           </table>`
