@@ -65,123 +65,74 @@ from hpr.bench_dual_timescale_streaming import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 def _snapshot_hpr_cpu(model: HPRModel) -> Dict[str, Any]:
-    """Snapshot all mutable model state strictly to CPU RAM so GPU VRAM reflects single-instance serving."""
-    ca3 = model.ca3
-    ca1 = model.ca1_ec
-    pfc = model.pfc_bg
-    ctx = model.cortex
-
-    def _to_cpu(x: Any) -> Any:
-        if x is None:
-            return None
+    """Snapshot every mutable state tensor & Python structure strictly to CPU RAM for true GPU VRAM isolation."""
+    def _cl_cpu(x: Any) -> Any:
         if isinstance(x, torch.Tensor):
             return x.detach().cpu().clone()
-        if isinstance(x, dict):
-            return {k: _to_cpu(v) for k, v in x.items()}
-        if isinstance(x, list):
-            return [_to_cpu(v) for v in x]
+        if isinstance(x, np.ndarray):
+            return x.copy()
         return copy.deepcopy(x)
 
+    c = model.ca1_ec
+    p = model.pfc_bg
     return {
         "N": model.N, "M": model.M, "cfg": copy.deepcopy(model.cfg),
-        "ca3": {
-            "N": ca3.N, "M": ca3.M, "K": ca3.K,
-            "triples_set": set(ca3._triples_set),
-            "ext_triples": set(ca3._ext_triples),
-            "out_adj": {k: set(v) for k, v in ca3._out_adj.items()},
-            "in_adj": {k: set(v) for k, v in ca3._in_adj.items()},
-            "rel_freq": ca3.rel_freq.copy(),
-            "rel_idf": ca3.rel_idf.copy(),
-            "w_rr_pos": _to_cpu(ca3.w_rr_pos),
-            "w_rr_neg": _to_cpu(ca3.w_rr_neg),
-        },
+        "ca3_triples": sorted(model.ca3._triples_set),
+        "ca3_wrr_pos": _cl_cpu(model.ca3.W_RR_pos),
+        "ca3_wrr_neg": _cl_cpu(model.ca3.W_RR_neg),
+        "ca3_d_rel_idf": _cl_cpu(model.ca3.d_rel_idf),
+        "pfc_comp_by_out": copy.deepcopy(p.comp_by_out),
+        "pfc_comp_fwd": copy.deepcopy(p.comp_fwd),
+        "pfc_n_rules": int(p.n_binary_rules),
+        "pfc_d_out_indptr": _cl_cpu(p.d_out_indptr),
+        "pfc_d_out_r1": _cl_cpu(p.d_out_r1),
+        "pfc_d_out_r2": _cl_cpu(p.d_out_r2),
+        "pfc_d_out_conf": _cl_cpu(p.d_out_conf),
+        "ctx_W_pc": _cl_cpu(model.cortex.W_pc),
         "ca1": {
-            "V_grid": _to_cpu(ca1.V_grid),
-            "V_guard": _to_cpu(ca1.V_guard),
-            "eigvals": _to_cpu(ca1.eigvals),
-            "eigvals_guard": _to_cpu(ca1.eigvals_guard),
-            "Phi_grid": _to_cpu(ca1.Phi_grid),
-            "Phi_sr": _to_cpu(ca1.Phi_sr),
-            "Psi_role": _to_cpu(ca1.Psi_role),
-            "mu_role": _to_cpu(ca1.mu_role),
-            "T_rel": _to_cpu(ca1.T_rel),
-            "rel_homophily": _to_cpu(ca1.rel_homophily),
-            "A_inv": _to_cpu(ca1.A_inv),
-            "_T_rel64": _to_cpu(ca1._T_rel64),
-            "_baseline_subspace_residual": float(getattr(ca1, "_baseline_subspace_residual", 0.0)),
-            "_baseline_ritz_gap": float(getattr(ca1, "_baseline_ritz_gap", 0.0)),
-        },
-        "pfc": {
-            "C_out": {k: list(v) for k, v in pfc.C_out.items()},
-            "C_in": {k: list(v) for k, v in pfc.C_in.items()},
-            "d_out_indptr": _to_cpu(pfc.d_out_indptr),
-            "d_out_r1": _to_cpu(pfc.d_out_r1),
-            "d_out_r2": _to_cpu(pfc.d_out_r2),
-            "d_out_conf": _to_cpu(pfc.d_out_conf),
-            "d_C_out_r3": _to_cpu(getattr(pfc, "d_C_out_r3", None)),
-        },
-        "ctx": {
-            "W_pc": _to_cpu(ctx.W_pc),
-            "channel_scale": _to_cpu(ctx.channel_scale),
+            "d": c.d,
+            "eigvals": _cl_cpu(c.eigvals), "V_grid": _cl_cpu(c.V_grid),
+            "eigvals_guard": _cl_cpu(c.eigvals_guard), "V_guard": _cl_cpu(c.V_guard),
+            "Phi_grid": _cl_cpu(c.Phi_grid), "Phi_sr": _cl_cpu(c.Phi_sr), "ent_deg_w": _cl_cpu(c.ent_deg_w),
+            "T_rel": _cl_cpu(c.T_rel), "A_inv": _cl_cpu(c.A_inv),
+            "_T_rel64": _cl_cpu(getattr(c, "_T_rel64", None)),
+            "rel_homophily": _cl_cpu(c.rel_homophily),
+            "Psi_role": _cl_cpu(c.Psi_role), "mu_tail_role": _cl_cpu(c.mu_tail_role),
+            "mu_head_role": _cl_cpu(c.mu_head_role), "role_spec": _cl_cpu(c.role_spec),
+            "_U0_cnt_indptr": _cl_cpu(c._U0_cnt_indptr), "_U0_cnt_cols": _cl_cpu(c._U0_cnt_cols),
+            "_U0_cnt_vals": _cl_cpu(c._U0_cnt_vals),
+            "_baseline_subspace_residual": float(getattr(c, "_baseline_subspace_residual", 0.0)),
+            "_baseline_ritz_gap": float(getattr(c, "_baseline_ritz_gap", 0.0)),
         },
     }
 
 
 def _restore_hpr_from_cpu(snap: Dict[str, Any]) -> HPRModel:
+    """Restore an independent HPRModel clone from a CPU snapshot onto the active device."""
     m = HPRModel(snap["N"], snap["M"], copy.deepcopy(snap["cfg"]))
     dev = m.device
-
-    def _to_dev(x: Any) -> Any:
-        if x is None:
-            return None
-        if isinstance(x, torch.Tensor):
-            return x.to(dev).clone()
-        if isinstance(x, dict):
-            return {k: _to_dev(v) for k, v in x.items()}
-        if isinstance(x, list):
-            return [_to_dev(v) for v in x]
-        return copy.deepcopy(x)
-
-    ca3 = m.ca3
-    s3 = snap["ca3"]
-    ca3._triples_set = set(s3["triples_set"])
-    ca3._ext_triples = set(s3["ext_triples"])
-    ca3._out_adj = defaultdict(set, {k: set(v) for k, v in s3["out_adj"].items()})
-    ca3._in_adj = defaultdict(set, {k: set(v) for k, v in s3["in_adj"].items()})
-    ca3.rel_freq = s3["rel_freq"].copy()
-    ca3.rel_idf = s3["rel_idf"].copy()
-    ca3.d_rel_idf = torch.from_numpy(ca3.rel_idf).to(dev)
-    ca3.w_rr_pos = _to_dev(s3["w_rr_pos"])
-    ca3.w_rr_neg = _to_dev(s3["w_rr_neg"])
-    ca3._pending_inserts.clear()
-    ca3._pending_deletes.clear()
-    ca3._gpu_dirty = True
-    ca3.sync_gpu()
-
-    ca1 = m.ca1_ec
-    s1 = snap["ca1"]
-    for attr in ("V_grid", "V_guard", "eigvals", "eigvals_guard", "Phi_grid", "Phi_sr",
-                 "Psi_role", "mu_role", "T_rel", "rel_homophily", "A_inv", "_T_rel64"):
-        setattr(ca1, attr, _to_dev(s1[attr]))
-    ca1._baseline_subspace_residual = s1["_baseline_subspace_residual"]
-    ca1._baseline_ritz_gap = s1["_baseline_ritz_gap"]
-
-    pfc = m.pfc_bg
-    sp = snap["pfc"]
-    pfc.C_out = {k: list(v) for k, v in sp["C_out"].items()}
-    pfc.C_in = {k: list(v) for k, v in sp["C_in"].items()}
-    pfc.d_out_indptr = _to_dev(sp["d_out_indptr"])
-    pfc.d_out_r1 = _to_dev(sp["d_out_r1"])
-    pfc.d_out_r2 = _to_dev(sp["d_out_r2"])
-    pfc.d_out_conf = _to_dev(sp["d_out_conf"])
-    if sp["d_C_out_r3"] is not None:
-        pfc.d_C_out_r3 = _to_dev(sp["d_C_out_r3"])
-    else:
-        pfc._build_gpu_rule_tables()
-
-    ctx = m.cortex
-    ctx.W_pc = _to_dev(snap["ctx"]["W_pc"])
-    ctx.channel_scale = _to_dev(snap["ctx"]["channel_scale"])
+    m.ca3.encode_triples(snap["ca3_triples"])
+    m.ca3.W_RR_pos = snap["ca3_wrr_pos"].copy()
+    m.ca3.W_RR_neg = snap["ca3_wrr_neg"].copy()
+    m.ca3.d_W_RR_pos = torch.from_numpy(m.ca3.W_RR_pos).to(dev)
+    m.ca3.d_W_RR_neg = torch.from_numpy(m.ca3.W_RR_neg).to(dev)
+    if snap["ca3_d_rel_idf"] is not None:
+        m.ca3.d_rel_idf = snap["ca3_d_rel_idf"].to(dev).clone()
+    p = m.pfc_bg
+    p.comp_by_out = copy.deepcopy(snap["pfc_comp_by_out"])
+    p.comp_fwd = copy.deepcopy(snap["pfc_comp_fwd"])
+    p.n_binary_rules = int(snap["pfc_n_rules"])
+    p.d_out_indptr = snap["pfc_d_out_indptr"].to(dev).clone() if snap["pfc_d_out_indptr"] is not None else None
+    p.d_out_r1 = snap["pfc_d_out_r1"].to(dev).clone() if snap["pfc_d_out_r1"] is not None else None
+    p.d_out_r2 = snap["pfc_d_out_r2"].to(dev).clone() if snap["pfc_d_out_r2"] is not None else None
+    p.d_out_conf = snap["pfc_d_out_conf"].to(dev).clone() if snap["pfc_d_out_conf"] is not None else None
+    m.cortex.W_pc = snap["ctx_W_pc"].to(dev).clone()
+    c = m.ca1_ec
+    for k, v in snap["ca1"].items():
+        if isinstance(v, torch.Tensor):
+            setattr(c, k, v.to(dev).clone())
+        else:
+            setattr(c, k, copy.deepcopy(v))
     return m
 
 
@@ -452,7 +403,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
             dels = cal["dels_by_wave"][w]
             for e in dels:
                 m_cal.stream_delete(*e, update_grid_op=False)
-            m_cal.ca1_ec.project_inductive_entities(N, ins, disjoint_graph=False, remap_velocity_ops=False)
+            m_cal.inductive_project(N, ins, disjoint_graph=False, remap_velocity_ops=False, seed=100 + w)
             dk = m_cal.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"]
             cum_ec += len(ins) + len(dels)
             mean_deg_w, _ = _wave_deg_stats(ins, deg0_cal)
@@ -560,7 +511,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
                 wd_p = wave_data[w_pre - 1]
                 for e in wd_p["dels"]:
                     m_pre.stream_delete(*e, update_grid_op=False)
-                m_pre.ca1_ec.project_inductive_entities(N, wd_p["ins"], disjoint_graph=False, remap_velocity_ops=False)
+                m_pre.inductive_project(N, wd_p["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + w_pre)
                 m_pre.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
             snap_w2_cpu = _snapshot_hpr_cpu(m_pre)
             del m_pre
@@ -571,7 +522,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
             del_sample = wd3["dels"][:256]
             # Branch A: ADD-ONLY (no deletions!)
             m_add = _restore_hpr_from_cpu(snap_w2_cpu)
-            m_add.ca1_ec.project_inductive_entities(N, wd3["ins"], disjoint_graph=False, remap_velocity_ops=False)
+            m_add.inductive_project(N, wd3["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + 3)
             m_add.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
             rr_add_only = _mean_rr_on_edges(m_add, del_sample, wd3["active_mask"], wd3["known_active_full"], batch_size=bs)
             del m_add
@@ -579,7 +530,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
             m_del = _restore_hpr_from_cpu(snap_w2_cpu)
             for e in wd3["dels"]:
                 m_del.stream_delete(*e, update_grid_op=False)
-            m_del.ca1_ec.project_inductive_entities(N, wd3["ins"], disjoint_graph=False, remap_velocity_ops=False)
+            m_del.inductive_project(N, wd3["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + 3)
             m_del.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
             rr_add_del = _mean_rr_on_edges(m_del, del_sample, wd3["active_mask"], wd3["known_active_full"], batch_size=bs)
             hygiene_ok = all(e not in m_del.ca3._triples_set for e in wd3["dels"])
@@ -634,7 +585,7 @@ def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
                     t0 = time.perf_counter()
                     for e in wd["dels"]:
                         m.stream_delete(*e, update_grid_op=False)
-                    m.ca1_ec.project_inductive_entities(N, wd["ins"], disjoint_graph=False, remap_velocity_ops=False)
+                    m.inductive_project(N, wd["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + w)
                     cum_edges += len(wd["ins"]) + len(wd["dels"])
 
                     if pol == "fast_both_fixed_basis":
@@ -883,7 +834,7 @@ def _run_6wave_stream_suite(
     for wi in range(6):
         is_sh = (wi % 2 == 1)
         es = shock_v[wi // 2] if is_sh else benign_v[wi // 2]
-        mv.ca1_ec.project_inductive_entities(N, es, disjoint_graph=False, remap_velocity_ops=False)
+        mv.inductive_project(N, es, disjoint_graph=False, remap_velocity_ops=False, seed=100 + wi)
         dk = mv.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"]
         m_deg, m_mass = _wave_deg_stats(es, deg0_v)
         if is_sh:
@@ -985,7 +936,7 @@ def _run_6wave_stream_suite(
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
                 t0 = time.perf_counter()
-                m.ca1_ec.project_inductive_entities(N, wd["edges"], disjoint_graph=False, remap_velocity_ops=False)
+                m.inductive_project(N, wd["edges"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + w)
                 cum_e += len(wd["edges"])
 
                 if pol == "no_refresh":
