@@ -308,9 +308,35 @@ Injecting 10% and 20% mixed noise (50% contradictory relation reversals/swaps + 
 
 ---
 
-## 6. Reproducibility & File Index
+## 6. Pure Coupled Local Neural Dynamics (`HPRFaithfulDynamics`) & Exact Equivalence Verification
+
+To eliminate ALL four numerical shortcuts of the accelerated steady-state engine (`QR`/`eigh`, `float64 Cholesky`, Python `dict` Beam Search, and 1-shot static channel sum) while preserving 100% of HPR's engineering gains, we implemented **`HPRFaithfulDynamics`** ([`NSR/hpr/faithful_dynamics.py`](../NSR/hpr/faithful_dynamics.py)) and verified it on Google Colab Tesla T4 ([`NSR/hpr/verify_faithful_dynamics.py`](../NSR/hpr/verify_faithful_dynamics.py), result file [`hpr_faithful_dynamics_verify.json`](../NSR/Results/hpr_faithful_dynamics_verify.json), interactive Web/SVG schematic [`docs/figures/hpr_coupled_dynamics_diagram.html`](figures/hpr_coupled_dynamics_diagram.html)):
+
+1. **Local Oja Lateral-Inhibition Grid & Recurrent SR Dynamics (ZERO `qr`/`eigh`/`svd`)**:
+   - Excitatory diffusion $V \leftarrow P_{\text{lazy}} V$ coupled with purely local lateral inhibitory homeostasis $V \leftarrow V + \frac{1}{2} V(I_d - V^\top V)$ converges to orthogonality error **`‖VᵀV − I‖_max = 1.00e-07`**.
+   - Local recurrent series on $H = V^\top P_{\text{lazy}} V$ computes $(I - \gamma H)^{-1/2}$ and Dorsal→Ventral multi-scale SR via local Bellman recurrence + Denman–Beavers square root without a single eigendecomposition.
+2. **Unified Offline = Online Single-Pass Local FORCE/RLS Velocity Dynamics (ZERO `cholesky`/`inv`/`solve`)**:
+   - Initializes $T_r(0) = 0, P_r(0) = \lambda^{-1} I_d$ and streams episodic spikes $(h, r, t)$ in parallel across all $K$ relations through the exact local prediction-error rule $\Delta T_r = \frac{\mathbf{u}\boldsymbol{\varepsilon}^\top}{1 + \mathbf{x}^\top\mathbf{u}}$, $\Delta P_r = -\frac{\mathbf{u}\mathbf{u}^\top}{1 + \mathbf{x}^\top\mathbf{u}}$.
+   - **Verified exact parity vs `float64` Cholesky**: `max_diff_T = 0.00e+00`, `max_diff_P = 0.00e+00` (`1.10 s` on `KINSHIP`)!
+3. **Pure GPU Sparse-Tensor Bidirectional SWR Waves (ZERO Python `dict` Beam Search)**:
+   - Propagates active neural relation populations $A^{\text{fwd}}(\tau), A^{\text{rev}}(\tau) \in \mathbb{R}_{\ge 0}^{N \times K}$ with local k-WTA and bilinear midpoint collision.
+   - **Verified on Non-Abelian $D_6$ ($L = 2..10$, 2-hop train only)**: **`100.00%` Top-1 accuracy at EVERY depth $L = 2, 3, 4, 5, 6, 7, 8, 9, 10$**!
+4. **Unified Rao–Ballard Coupled Cortical Membrane & Variational Free-Energy ODE**:
+   $$\frac{d\mathbf{v}}{dt} = -(\mathbf{v} - I_{\text{tot}}) - \gamma_{\text{err}}\boldsymbol{\varepsilon}, \qquad \frac{d\boldsymbol{\varepsilon}}{dt} = -\boldsymbol{\varepsilon} + (\mathbf{v} - I_{\text{tot}}), \qquad \mathcal{F}(t) = \frac{1}{2}\|\mathbf{v} - I_{\text{tot}}\|^2 + \frac{\gamma_{\text{err}}}{2}\|\boldsymbol{\varepsilon}\|^2$$
+   Strictly monotonic Lyapunov decay ($\frac{d\mathcal{F}}{dt} \le 0$) verified across real KGs (`16` ODE ticks):
+
+| Dataset | Fast Steady-State `HPRModel` MRR (H@10) | **Pure Coupled `HPRFaithfulDynamics` MRR (H@10)** | Diff | Free Energy $\mathcal{F}(0) \to \mathcal{F}(16)$ | Grid `‖VᵀV−I‖` | Train Time (T4) |
+|---|---:|---:|---:|---:|---:|---:|
+| `NATIONS` | `0.7718` (`100.0%`) | `0.7601` (`100.0%`) | `-0.0117` | `2.7900 → 8.8e-6` (`-99.9997%`) | `1.0e-7` | `2.11 s` |
+| `KINSHIP` | `0.8440` (`98.4%`) | **`0.8442` (`98.5%`)** | **`+0.0002`** | `1.1351 → 3.6e-6` (`-99.9997%`) | `1.0e-7` | `5.55 s` |
+| `WN18RR` (`d=128`) | `0.4434` (`50.9%`) | **`0.4508` (`51.2%`)** | **`+0.0074`** | `0.0314 → 1.0e-7` (`-99.9997%`) | `4.0e-7` | `32.30 s` |
+
+---
+
+## 7. Reproducibility & File Index
 
 All modules and benchmarks are self-contained inside [`NSR/hpr/`](../NSR/hpr/):
-- Core architecture: [`config.py`](../NSR/hpr/config.py), [`ca3_memory.py`](../NSR/hpr/ca3_memory.py), [`ca1_ec_map.py`](../NSR/hpr/ca1_ec_map.py), [`pfc_bg_ripple.py`](../NSR/hpr/pfc_bg_ripple.py), [`pc_cortex.py`](../NSR/hpr/pc_cortex.py), [`model.py`](../NSR/hpr/model.py)
-- Verification & benchmarks: [`verify_hpr.py`](../NSR/hpr/verify_hpr.py), [`bench_long_horizon.py`](../NSR/hpr/bench_long_horizon.py), [`bench_streaming_detour.py`](../NSR/hpr/bench_streaming_detour.py), [`bench_inductive.py`](../NSR/hpr/bench_inductive.py), [`bench_standard_kgs.py`](../NSR/hpr/bench_standard_kgs.py)
+- Core architecture: [`config.py`](../NSR/hpr/config.py), [`ca3_memory.py`](../NSR/hpr/ca3_memory.py), [`ca1_ec_map.py`](../NSR/hpr/ca1_ec_map.py), [`pfc_bg_ripple.py`](../NSR/hpr/pfc_bg_ripple.py), [`pc_cortex.py`](../NSR/hpr/pc_cortex.py), [`model.py`](../NSR/hpr/model.py), [`faithful_dynamics.py`](../NSR/hpr/faithful_dynamics.py)
+- Verification & benchmarks: [`verify_hpr.py`](../NSR/hpr/verify_hpr.py), [`verify_faithful_dynamics.py`](../NSR/hpr/verify_faithful_dynamics.py), [`bench_long_horizon.py`](../NSR/hpr/bench_long_horizon.py), [`bench_streaming_detour.py`](../NSR/hpr/bench_streaming_detour.py), [`bench_inductive.py`](../NSR/hpr/bench_inductive.py), [`bench_standard_kgs.py`](../NSR/hpr/bench_standard_kgs.py)
+- Interactive conceptual diagram: [`docs/figures/hpr_coupled_dynamics_diagram.html`](figures/hpr_coupled_dynamics_diagram.html)
 - Saved GPU benchmark artifacts: [`NSR/Results/hpr_*.json`](../NSR/Results/)

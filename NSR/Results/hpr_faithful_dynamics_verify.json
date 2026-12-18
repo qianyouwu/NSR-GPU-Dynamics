@@ -1,0 +1,186 @@
+{
+  "device": "Tesla T4",
+  "test_1_2_local_grid_and_force_rls": {
+    "grid_final_ortho_err": 1e-07,
+    "grid_gram_pearson_r": 0.727048,
+    "sr_gram_pearson_r": 0.726218,
+    "force_rls_vs_cholesky_max_diff_T": 0.0,
+    "force_rls_vs_cholesky_max_diff_P": 0.0,
+    "force_rls_single_pass_sec": 1.102,
+    "force_rls_error_trace": [
+      1.0,
+      1.07133,
+      1.06083,
+      1.05209,
+      1.07044,
+      1.03471,
+      1.05549,
+      1.01801,
+      1.04497,
+      1.08201,
+      1.01406,
+      1.01718,
+      1.0124
+    ],
+    "passed": true
+  },
+  "test_3_gpu_tensor_swr_d6": {
+    "per_len": {
+      "2": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 33.06
+      },
+      "3": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 38.48
+      },
+      "4": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 35.33
+      },
+      "5": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 36.45
+      },
+      "6": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 38.09
+      },
+      "7": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 48.79
+      },
+      "8": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 36.32
+      },
+      "9": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 33.31
+      },
+      "10": {
+        "Top1_Acc": 100.0,
+        "ms_per_query": 31.98
+      }
+    },
+    "sample_10hop_wave_log": {
+      "fwd_active_by_tau": [
+        1,
+        1,
+        3,
+        3,
+        5
+      ],
+      "rev_active_by_tau": [
+        1,
+        1,
+        3,
+        3,
+        5
+      ],
+      "n_midpoint_collisions": 1
+    },
+    "passed": true
+  },
+  "test_4_cortical_ode_real_kg_parity": {
+    "NATIONS": {
+      "fast_MRR": 0.7718,
+      "faithful_ode_MRR": 0.7601,
+      "abs_mrr_diff": 0.0117,
+      "fast_H10": 100.0,
+      "faithful_ode_H10": 100.0,
+      "faithful_train_sec": 2.114,
+      "faithful_eval_sec": 0.051,
+      "grid_final_ortho_err": 1e-07,
+      "free_energy_start": 2.7900267,
+      "free_energy_end": 8.8e-06,
+      "free_energy_reduction_pct": 99.9997,
+      "free_energy_trace": [
+        2.7900267,
+        1.2642307,
+        0.5728546,
+        0.2595747,
+        0.1176198,
+        0.0532965,
+        0.02415,
+        0.010943,
+        0.0049585,
+        0.0022468,
+        0.0010181,
+        0.0004613,
+        0.000209,
+        9.47e-05,
+        4.29e-05,
+        1.94e-05,
+        8.8e-06
+      ],
+      "monotonic_lyapunov_decay": true
+    },
+    "KINSHIP": {
+      "fast_MRR": 0.844,
+      "faithful_ode_MRR": 0.8442,
+      "abs_mrr_diff": 0.0002,
+      "fast_H10": 98.42,
+      "faithful_ode_H10": 98.51,
+      "faithful_train_sec": 5.552,
+      "faithful_eval_sec": 0.254,
+      "grid_final_ortho_err": 1e-07,
+      "free_energy_start": 1.1351315,
+      "free_energy_end": 3.6e-06,
+      "free_energy_reduction_pct": 99.9997,
+      "free_energy_trace": [
+        1.1351315,
+        0.5143564,
+        0.2330677,
+        0.1056088,
+        0.047854,
+        0.0216838,
+        0.0098255,
+        0.0044522,
+        0.0020174,
+        0.0009141,
+        0.0004142,
+        0.0001877,
+        8.5e-05,
+        3.85e-05,
+        1.75e-05,
+        7.9e-06,
+        3.6e-06
+      ],
+      "monotonic_lyapunov_decay": true
+    },
+    "WN18RR": {
+      "fast_MRR": 0.4434,
+      "faithful_ode_MRR": 0.4508,
+      "abs_mrr_diff": 0.0074,
+      "fast_H10": 50.92,
+      "faithful_ode_H10": 51.2,
+      "faithful_train_sec": 32.305,
+      "faithful_eval_sec": 1.811,
+      "grid_final_ortho_err": 4e-07,
+      "free_energy_start": 0.0313874,
+      "free_energy_end": 1e-07,
+      "free_energy_reduction_pct": 99.9997,
+      "free_energy_trace": [
+        0.0313874,
+        0.0142224,
+        0.0064445,
+        0.0029202,
+        0.0013232,
+        0.0005996,
+        0.0002717,
+        0.0001231,
+        5.58e-05,
+        2.53e-05,
+        1.15e-05,
+        5.2e-06,
+        2.4e-06,
+        1.1e-06,
+        5e-07,
+        2e-07,
+        1e-07
+      ],
+      "monotonic_lyapunov_decay": true
+    }
+  }
+}
