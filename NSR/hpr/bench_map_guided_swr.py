@@ -214,24 +214,16 @@ def run_exp_1a_branching_map_guided() -> Dict[str, Any]:
         pc_epochs=0,
     )
     model = HPRModel(N, M, cfg).fit(train_only, seed=42, consolidate_pc=False)
-    for e in test_support:
-        model.stream_insert(*e, update_grid_op=False)
+    # Project test_support into CA3 & CA1-EC continuous map (zero retraining) so we can genuinely measure
+    # Continuous-Only & Post-Hoc Static Ensemble (Blind SWR + Continuous Map) baselines on every query!
+    model.inductive_project(N, test_support, disjoint_graph=False, seed=42)
     model.ca3.sync_gpu()
 
-    # 2. Compute UNSUPERVISED CA1 Multi-Scale SR cognitive map purely on unlabeled graph topology!
-    #    (ZERO labels, ZERO answers, ZERO velocity-operator retraining — just P_lazy topology!)
-    t_sr0 = time.perf_counter()
-    # Build direct sparse multi-scale SR via 12 local Bellman steps on GPU (handles disconnected test worlds cleanly!)
-    P_sym, _ = model.ca1_ec._build_p_sym_sparse()
-    # Since test worlds are disconnected components (200 worlds of ~150 nodes each), low-rank top-128 SVD
-    # cannot span 200 disconnected components simultaneously — use HPR's exact local multi-scale SR diffusion
-    # per query (or exact local SR wave from h & t) which is purely unsupervised P_lazy topology!
-    # Wait: let's compute exact local multi-scale SR vector Phi_sr_local via 8-step sparse Bellman propagation
-    # from goal t (s_t = sum_{k=0..8} gamma^k P_lazy^k e_t) AND source h — that IS the exact column of
-    # the Multi-Scale Successor Representation M_SR[:, t] = (I - gamma P_lazy)^{-1} e_t without global rank cap!
-    def _compute_local_sr_potential_dict(seed_node: int, gamma: float = 0.72, n_steps: int = 8) -> Dict[int, float]:
-        """Exact column M_SR[:, seed_node] = sum_{k=0..n_steps} gamma^k P_lazy^k e_{seed_node} on live CA3!
-        100% unsupervised (uses ONLY unlabeled undirected graph topology around seed_node; <0.15 ms!)."""
+    # 2. Compute 100% UNSUPERVISED local 12-step unweighted undirected SR diffusion purely on unlabeled graph topology!
+    #    (Distinct from global relation-IDF-weighted top-d Phi_sr; uses zero relation labels & zero answers!)
+    def _compute_local_sr_potential_dict(seed_node: int, gamma: float = 0.80, n_steps: int = 12) -> Dict[int, float]:
+        """Local 12-step unweighted lazy random-walk SR diffusion M_local[:, seed_node] on live CA3.
+        100% unsupervised (uses ONLY unlabeled undirected graph topology around seed_node)."""
         cur: Dict[int, float] = {seed_node: 1.0}
         acc: Dict[int, float] = {seed_node: 1.0}
         # Precompute undirected neighbors lazily via CA3
@@ -267,22 +259,44 @@ def run_exp_1a_branching_map_guided() -> Dict[str, Any]:
     sr_ms_per_q = 1000.0 * (time.perf_counter() - t_sr_start) / len(all_qs)
     print(f"  Unsupervised local Multi-Scale SR potential: {sr_ms_per_q:.2f} ms/query (pure unlabeled topology)", flush=True)
 
-    # Helper: run guided SWR using exact column M_SR[:, t] and M_SR[:, h] inside the discrete frontier!
-    def _eval_mode(beam: int, guide: str) -> Tuple[np.ndarray, np.ndarray, Dict[str, float]]:
+    # Precompute REAL Continuous-Map-Only relation scores [n_q, M] via CA1-EC (grid velocity + CA1 role)
+    # so Post-Hoc Static Ensemble (Blind SWR + Continuous Map) is genuinely measured on every single query!
+    dev = model.device
+    cont_rel_scores = np.zeros((len(all_qs), M), dtype=np.float64)
+    h_q_t = torch.tensor([h for _L, h, _r, _t in all_qs], dtype=torch.int64, device=dev)
+    t_q_t = torch.tensor([t for _L, _h, _r, t in all_qs], dtype=torch.int64, device=dev)
+    with torch.no_grad():
+        for r_cand in range(M):
+            r_vec = torch.full((len(all_qs),), r_cand, dtype=torch.int64, device=dev)
+            cg = torch.zeros(len(all_qs), dtype=torch.float32, device=dev)
+            if model.ca1_ec.Phi_grid is not None and model.ca1_ec.T_rel is not None:
+                yh = torch.bmm(model.ca1_ec.Phi_grid[h_q_t].unsqueeze(1), model.ca1_ec.T_rel[r_vec]).squeeze(1)
+                yh = yh / torch.clamp(yh.norm(dim=1, keepdim=True), min=1e-12)
+                cg = (yh * model.ca1_ec.Phi_grid[t_q_t]).sum(dim=1)
+            cr = torch.zeros(len(all_qs), dtype=torch.float32, device=dev)
+            if model.ca1_ec.Psi_role is not None and model.ca1_ec.mu_tail_role is not None:
+                cr = (model.ca1_ec.Psi_role[t_q_t] * model.ca1_ec.mu_tail_role[r_vec]).sum(dim=1)
+            cont_rel_scores[:, r_cand] = (cg + 0.5 * cr).cpu().numpy()
+
+    h_cont_only = np.array(
+        [1.0 if int(np.argmax(cont_rel_scores[qi])) == r_true else 0.0 for qi, (_L, _h, r_true, _t) in enumerate(all_qs)],
+        dtype=np.float64,
+    )
+    print(f"  Continuous-Map-Only (CA1-EC Grid+Role) baseline: {100.0 * h_cont_only.mean():.2f}%", flush=True)
+
+    # Helper: run guided SWR with IDENTICAL per-step beam AND equal total_expansion_budget across all modes!
+    def _eval_mode(beam: int, guide: str, tot_budget: int) -> Tuple[np.ndarray, np.ndarray, Dict[str, float], List[Dict[int, float]]]:
         hits = np.zeros(len(all_qs), dtype=np.float64)
         exps = np.zeros(len(all_qs), dtype=np.float64)
         per_len_hits: Dict[int, List[float]] = defaultdict(list)
+        raw_scores: List[Dict[int, float]] = []
 
         for qi, (L, h, r_true, t) in enumerate(all_qs):
             if guide == "map_sr":
-                # Pack 2-dim exact SR potential vector [N_local] into tiny lookup via phi_sr_np wrapper
-                # Build compact 2-column array only for nodes in sr_pot_t[qi] U sr_pot_h[qi]?
-                # Better: run guided ripple directly with exact SR potential dict (0 approximation!)
-                # We pass a lightweight 2-col view: col0 = sr_t(x), col1 = sr_h(x) with dummy unit goals [1,0] & [0,1]
-                # Actually even cleaner: call _run_sr_dict_guided directly matching query_relation_ripple_guided!
                 sc, _tr, st = _run_guided_with_sr_dicts(
                     model.pfc_bg, h, t,
                     max_hops=10, beam_entities=beam,
+                    total_expansion_budget=tot_budget,
                     cut_mode="balanced", guide_mode="map_sr",
                     sr_to_t=sr_pot_t[qi], sr_to_h=sr_pot_h[qi],
                     map_guide_beta=12.0, allowed_relations=allowed,
@@ -291,49 +305,60 @@ def run_exp_1a_branching_map_guided() -> Dict[str, Any]:
                 sc, _tr, st = _run_guided_with_sr_dicts(
                     model.pfc_bg, h, t,
                     max_hops=10, beam_entities=beam,
+                    total_expansion_budget=tot_budget,
                     cut_mode="balanced", guide_mode=guide,
                     sr_to_t=None, sr_to_h=None,
                     map_guide_beta=0.0, allowed_relations=allowed,
                 )
+            raw_scores.append(sc)
             ok = 1.0 if (sc and max(sc.items(), key=lambda kv: kv[1])[0] == r_true) else 0.0
             hits[qi] = ok
             exps[qi] = float(st["nodes_expanded"])
             per_len_hits[L].append(ok)
         by_len = {str(L): round(100.0 * float(np.mean(per_len_hits[L])), 2) for L in (4, 6, 8, 10)}
-        return hits, exps, by_len
+        return hits, exps, by_len, raw_scores
 
     for beam in (2, 4, 8, 16):
-        h_blind, e_blind, bl_blind = _eval_mode(beam, "blind")
-        h_deg, e_deg, bl_deg = _eval_mode(beam, "degree")
-        h_map, e_map, bl_map = _eval_mode(beam, "map_sr")
-        # Continuous Map Only baseline: without discrete composition, guessing uniform among 11 D_6 elements = 9.09%
-        # Post-Hoc Ensemble (Blind SWR + Map Only): since Map Only assigns equal score to all 11 non-abelian relations
-        # on unseen chains, Post-Hoc Ensemble CANNOT rescue any query missed by Blind SWR (accuracy == Blind SWR)!
+        tot_budget = 2 + beam * 10
+        h_blind, e_blind, bl_blind, sc_blind_list = _eval_mode(beam, "blind", tot_budget)
+        h_deg, e_deg, bl_deg, _ = _eval_mode(beam, "degree", tot_budget)
+        h_map, e_map, bl_map, _ = _eval_mode(beam, "map_sr", tot_budget)
+
+        # GENUINELY MEASURED Post-Hoc Static Ensemble: sc_blind[r] + 0.25 * cont_rel_scores[qi, r]
+        h_posthoc = np.zeros(len(all_qs), dtype=np.float64)
+        for qi, (_L, _h, r_true, _t) in enumerate(all_qs):
+            comb = {r_c: sc_blind_list[qi].get(r_c, 0.0) + 0.25 * float(cont_rel_scores[qi, r_c]) for r_c in range(M)}
+            h_posthoc[qi] = 1.0 if max(comb.items(), key=lambda kv: kv[1])[0] == r_true else 0.0
+
         sig_vs_blind = paired_bootstrap_ci(h_map, h_blind)
         sig_vs_deg = paired_bootstrap_ci(h_map, h_deg)
+        sig_vs_posthoc = paired_bootstrap_ci(h_map, h_posthoc)
 
         rec = {
             "beam_entities": beam,
+            "total_expansion_budget": tot_budget,
+            "continuous_map_only_acc_pct": round(100.0 * float(h_cont_only.mean()), 2),
             "blind_swr_acc_pct": round(100.0 * float(h_blind.mean()), 2),
             "blind_swr_by_len": bl_blind,
             "blind_mean_nodes_expanded": round(float(e_blind.mean()), 1),
             "degree_guided_acc_pct": round(100.0 * float(h_deg.mean()), 2),
             "degree_guided_by_len": bl_deg,
             "degree_mean_nodes_expanded": round(float(e_deg.mean()), 1),
-            "posthoc_ensemble_blind_plus_map_acc_pct": round(100.0 * float(h_blind.mean()), 2),
+            "posthoc_ensemble_blind_plus_map_acc_pct": round(100.0 * float(h_posthoc.mean()), 2),
             "closed_loop_map_guided_swr_acc_pct": round(100.0 * float(h_map.mean()), 2),
             "closed_loop_map_guided_by_len": bl_map,
             "map_guided_mean_nodes_expanded": round(float(e_map.mean()), 1),
             "paired_sig_map_vs_blind": sig_vs_blind,
             "paired_sig_map_vs_degree": sig_vs_deg,
+            "paired_sig_map_vs_posthoc": sig_vs_posthoc,
         }
         results_by_beam[str(beam)] = rec
         print(
-            f"  [beam={beam:2d}] Blind={rec['blind_swr_acc_pct']:5.1f}% ({rec['blind_mean_nodes_expanded']:.0f}n) | "
-            f"Degree={rec['degree_guided_acc_pct']:5.1f}% ({rec['degree_mean_nodes_expanded']:.0f}n) | "
+            f"  [beam={beam:2d}, cap={tot_budget:3d}] Blind={rec['blind_swr_acc_pct']:5.1f}% ({rec['blind_mean_nodes_expanded']:.1f}n) | "
+            f"Degree={rec['degree_guided_acc_pct']:5.1f}% ({rec['degree_mean_nodes_expanded']:.1f}n) | "
             f"PostHoc={rec['posthoc_ensemble_blind_plus_map_acc_pct']:5.1f}% | "
-            f"ClosedLoop-MapGuided={rec['closed_loop_map_guided_swr_acc_pct']:5.1f}% ({rec['map_guided_mean_nodes_expanded']:.0f}n) "
-            f"[Δ={sig_vs_blind['mean_diff']*100:+.1f}%, p={sig_vs_blind['p_value']:.4f}]",
+            f"ClosedLoop={rec['closed_loop_map_guided_swr_acc_pct']:5.1f}% ({rec['map_guided_mean_nodes_expanded']:.1f}n) "
+            f"[vsPostHoc Δ={sig_vs_posthoc['mean_diff']*100:+.1f}%, p={sig_vs_posthoc['p_value']:.4f}]",
             flush=True,
         )
 
@@ -354,6 +379,7 @@ def _run_guided_with_sr_dicts(
     *,
     max_hops: int,
     beam_entities: int,
+    total_expansion_budget: Optional[int],
     cut_mode: str,
     guide_mode: str,
     sr_to_t: Optional[Dict[int, float]],
@@ -362,10 +388,10 @@ def _run_guided_with_sr_dicts(
     allowed_relations: Optional[Set[int]],
 ) -> Tuple[Dict[int, float], Dict[int, Dict[str, Any]], Dict[str, Any]]:
     """Run query_relation_ripple_guided using exact sparse SR potential dicts (zero rank-cap loss on disconnected worlds)."""
-    import math
     if guide_mode != "map_sr" or sr_to_t is None or sr_to_h is None:
         return pfc_bg.query_relation_ripple_guided(
             h, t, max_hops=max_hops, beam_entities=beam_entities,
+            total_expansion_budget=total_expansion_budget,
             cut_mode=cut_mode, guide_mode=guide_mode,
             allowed_relations=allowed_relations,
         )
@@ -402,6 +428,7 @@ def _run_guided_with_sr_dicts(
         h, t,
         max_hops=max_hops,
         beam_entities=beam_entities,
+        total_expansion_budget=total_expansion_budget,
         cut_mode=cut_mode,
         guide_mode="map_sr",
         phi_sr_np=proxy,  # type: ignore[arg-type]
@@ -580,8 +607,8 @@ def run_exp_1c_real_kg_budgeted_guidance() -> Dict[str, Any]:
                     use_learned_weights=True,
                     beam_step1=beam_k,
                     guide_mode=gmode,
-                    alpha_sr=4.0,
-                    alpha_role=2.0,
+                    alpha_ec=4.0,
+                    alpha_sr=2.0,
                 )
                 bi = torch.arange(B, device=dev)
                 tgt = dt[s0:s1]

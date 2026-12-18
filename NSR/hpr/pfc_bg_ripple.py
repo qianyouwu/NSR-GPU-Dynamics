@@ -1285,8 +1285,8 @@ class PFCBasalGangliaRipple:
         T_rel: Optional[torch.Tensor],
         psi_role: Optional[torch.Tensor],
         mu_head_role: Optional[torch.Tensor],
+        alpha_ec: float,
         alpha_sr: float,
-        alpha_role: float,
     ) -> torch.Tensor:
         """Compute per-candidate intermediate expansion priority strictly over expandable (x, r_next) states."""
         if guide_mode == "degree":
@@ -1311,11 +1311,11 @@ class PFCBasalGangliaRipple:
                         pred = torch.bmm(pred.unsqueeze(1), T_rel[r_next2[c0:c1]]).squeeze(1)
                     pred = pred / torch.clamp(pred.norm(dim=1, keepdim=True), min=1e-12)
                     ec_sim[c0:c1] = (pred * goal_grid_vec[b_idx[c0:c1]]).sum(dim=1).clamp(min=0.0)
-                bonus = bonus + float(alpha_sr) * ec_sim
+                bonus = bonus + float(alpha_ec) * ec_sim
             # 2. CA1 Multi-Scale SR Goal-Region Proximity: Phi_sr[x] . bar_s_q[b]
             if goal_sr_vec is not None and phi_sr is not None:
                 h_sr = (phi_sr[x_ents] * goal_sr_vec[b_idx]).sum(dim=1).clamp(min=0.0)
-                bonus = bonus + float(alpha_role) * h_sr
+                bonus = bonus + float(alpha_sr) * h_sr
             return base * bonus
         return w_path
 
@@ -1336,8 +1336,8 @@ class PFCBasalGangliaRipple:
         T_rel: Optional[torch.Tensor] = None,
         psi_role: Optional[torch.Tensor] = None,
         mu_head_role: Optional[torch.Tensor] = None,
-        alpha_sr: float = 4.0,
-        alpha_role: float = 2.0,
+        alpha_ec: float = 4.0,
+        alpha_sr: float = 2.0,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Fast GPU Striatal-Gated Recursive Ripple returning (s_rip2 [B, N], s_rip3plus [B, N]).
 
@@ -1415,7 +1415,7 @@ class PFCBasalGangliaRipple:
                                 goal_sr_vec=goal_sr_vec, phi_sr=phi_sr,
                                 goal_grid_vec=goal_grid_vec, phi_grid=phi_grid, T_rel=T_rel,
                                 psi_role=psi_role, mu_head_role=mu_head_role,
-                                alpha_sr=alpha_sr, alpha_role=alpha_role,
+                                alpha_ec=alpha_ec, alpha_sr=alpha_sr,
                             )
                             keep2 = self._select_top_per_query(b_x, prio2, int(beam_step1))
                             x_all, b_x, r2_x, w_x = x_all[keep2], b_x[keep2], r2_x[keep2], w_x[keep2]
@@ -1518,7 +1518,7 @@ class PFCBasalGangliaRipple:
                                             goal_sr_vec=goal_sr_vec, phi_sr=phi_sr,
                                             goal_grid_vec=goal_grid_vec, phi_grid=phi_grid, T_rel=T_rel,
                                             psi_role=psi_role, mu_head_role=mu_head_role,
-                                            alpha_sr=alpha_sr, alpha_role=alpha_role,
+                                            alpha_ec=alpha_ec, alpha_sr=alpha_sr,
                                         )
                                         keep3 = self._select_top_per_query(bx1, prio3, int(beam_step1))
                                         x1, bx1, r2_x1, r3_x1, wx1 = (

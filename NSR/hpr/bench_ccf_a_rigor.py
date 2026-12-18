@@ -115,6 +115,10 @@ def _collect_oof_features(
     N, M = model_base.N, model_base.M
     rng = np.random.default_rng(seed)
     ext = [(h, r, t) for h, r, t in meta_triples] + [(t, r + M, h) for h, r, t in meta_triples]
+    # Build full meta_known (both fwd & inv) so OOF baselines mask ALL sibling true tails symmetrically with CLS-PC!
+    meta_known: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
+    for h, r, t in ext:
+        meta_known[(int(h), int(r))].add(int(t))
     if len(ext) > max_samples:
         picks = rng.choice(len(ext), size=max_samples, replace=False)
         ext = [ext[int(i)] for i in picks]
@@ -146,9 +150,14 @@ def _collect_oof_features(
         valid_ent[bi, hb.to(torch.int64)] = False
         for j in range(B):
             hj, rj = int(arr[s0 + j, 0]), int(arr[s0 + j, 1])
-            kn = all_base_known.get((hj, rj))
-            if kn:
-                mids = [int(x) for x in kn if int(x) < N]
+            kn_base = all_base_known.get((hj, rj))
+            kn_meta = meta_known.get((hj, rj))
+            if kn_base or kn_meta:
+                mids = []
+                if kn_base:
+                    mids.extend(int(x) for x in kn_base if int(x) < N)
+                if kn_meta:
+                    mids.extend(int(x) for x in kn_meta if int(x) < N)
                 if mids:
                     valid_ent[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = False
         sc_masked = torch.where(valid_ent, sc, torch.full_like(sc, -1e9))
@@ -254,6 +263,7 @@ def _eval_custom_weights_bidir(
         "bidir_mean_MRR": round(float(rr_mean.mean()), 4),
         "bidir_H10": round(50.0 * float(h10_t.mean() + h10_h.mean()), 2),
         "tail_macro_rel_MRR": round(macro_rel, 4),
+        "discrete_unreachable_pct": round(100.0 * float(unreach_mask.mean()), 2),
         "reach_tail_MRR": round(float(rr_t[reach_t].mean()), 4) if bool(reach_t.any()) else 0.0,
         "unreach_tail_MRR": round(float(rr_t[unreach_mask].mean()), 4) if bool(unreach_mask.any()) else 0.0,
     }
@@ -384,11 +394,19 @@ def run_part_b_5split_inductive_ci() -> Dict[str, Any]:
     out: Dict[str, Any] = {"seeds": seeds, "partial_inductive": {}, "disjoint_inductive": {}}
 
     def _agg(vals: List[float]) -> Dict[str, float]:
+        from scipy import stats as _sp_stats
         a = np.asarray(vals, dtype=np.float64)
         mean = float(a.mean())
         std = float(a.std(ddof=1)) if len(a) > 1 else 0.0
-        ci95 = 1.96 * std / max(1.0, np.sqrt(len(a)))
-        return {"mean": round(mean, 4), "std": round(std, 4), "ci95_half": round(float(ci95), 4)}
+        # Exact Student-t 95% CI critical value (t_{0.975, df=4} = 2.7764 for 5 splits!)
+        t_crit = float(_sp_stats.t.ppf(0.975, df=max(1, len(a) - 1))) if len(a) > 1 else 0.0
+        ci95 = t_crit * std / max(1.0, np.sqrt(len(a)))
+        return {
+            "mean": round(mean, 4),
+            "std": round(std, 4),
+            "ci95_t_half": round(float(ci95), 4),
+            "t_crit": round(t_crit, 4),
+        }
 
     # B1: Partial-Inductive across 5 independent 20%-entity holdouts (strictly official test edges!)
     for name in ("KINSHIP", "WN18RR", "FB15K-237"):
@@ -453,6 +471,9 @@ def run_part_b_5split_inductive_ci() -> Dict[str, Any]:
 
             per_seed_records.append({
                 "seed": sd,
+                "n_held_entities": len(held),
+                "n_eligible_deg2": len(elig),
+                "held_of_total_N_pct": round(100.0 * len(held) / max(1, N), 2),
                 "n_queries": len(test_ind),
                 "proj_sec": round(proj_s, 4),
                 "nsr_fair": round(float(m_nsr["MRR"]), 4),
@@ -536,6 +557,7 @@ def run_part_b_5split_inductive_ci() -> Dict[str, Any]:
             nsr.learn_WRR_hebbian(seed=sd)
             nsr.learn_C_layer(seed=sd, reset=True)
             nsr.N = n2
+            nsr.NZ = n2 * nsr.K
             nsr.encode_triples_array(np.ascontiguousarray(g2_sup, dtype=np.int32), already_unique=False)
             eu, er, ev, _ = nsr._erz_transitions_all_gpu(nsr_cfg.C_learning_T, nsr_cfg.C_activity_threshold)
             nsr._build_erz_transition_csr_gpu(eu, er, ev)
@@ -583,23 +605,66 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
         m_inc.stream_insert(*e, update_grid_op=True)  # re-insert deleted!
     m_inc.ca3.sync_gpu(need_pair_index=False)
 
-    # Compare GPU score_batch_gpu against a fresh from-scratch model on exact same edge set!
+    # Compare FULL CA3 state (d_triples_ext, CSR indptr/dst, pair index, 1-hop AND independent ripple!)
     final_edges = sorted(m_inc.ca3._triples_set)
     m_ref = HPRModel(N, M, cfg)
     m_ref.ca3.encode_triples(final_edges)
-    # Copy learned operators to compare PURE CA3 CSR + 1-hop + ripple exactness!
-    m_ref.ca3.d_W_RR_pos = m_inc.ca3.d_W_RR_pos
-    m_ref.ca3.d_W_RR_neg = m_inc.ca3.d_W_RR_neg
-    m_ref.pfc_bg = m_inc.pfc_bg  # shares binary algebra; override ca3 ref temporarily
-    q_h = torch.tensor([x[0] for x in test[:64]], dtype=torch.int32, device=m_inc.device)
-    q_r = torch.tensor([x[1] for x in test[:64]], dtype=torch.int32, device=m_inc.device)
+    m_ref.ca3.d_W_RR_pos = m_inc.ca3.d_W_RR_pos.clone()
+    m_ref.ca3.d_W_RR_neg = m_inc.ca3.d_W_RR_neg.clone()
+    # Independent PFC-BG on m_ref.ca3 (zero shared reference!) with copied binary algebra tensors
+    m_ref.pfc_bg.n_binary_rules = m_inc.pfc_bg.n_binary_rules
+    m_ref.pfc_bg.d_out_indptr = m_inc.pfc_bg.d_out_indptr.clone()
+    m_ref.pfc_bg.d_out_r1 = m_inc.pfc_bg.d_out_r1.clone()
+    m_ref.pfc_bg.d_out_r2 = m_inc.pfc_bg.d_out_r2.clone()
+    m_ref.pfc_bg.d_out_conf = m_inc.pfc_bg.d_out_conf.clone()
+
+    ext_eq = bool(torch.equal(m_inc.ca3.d_triples_ext, m_ref.ca3.d_triples_ext))
+    csr_eq = bool(
+        torch.equal(m_inc.ca3.d_ent_rel_indptr, m_ref.ca3.d_ent_rel_indptr)
+        and torch.equal(m_inc.ca3.d_ent_rel_ids, m_ref.ca3.d_ent_rel_ids)
+        and torch.equal(m_inc.ca3.d_ent_rel_tgt_indptr, m_ref.ca3.d_ent_rel_tgt_indptr)
+        and torch.equal(m_inc.ca3.d_ent_rel_tgts, m_ref.ca3.d_ent_rel_tgts)
+    )
+    assert ext_eq and csr_eq, f"CSR/ext mismatch: ext={ext_eq}, csr={csr_eq}"
+
+    # Verify across ALL test queries (not just 64!) for BOTH 1-hop AND 2-/3-hop ripple!
+    q_h = torch.tensor([x[0] for x in test], dtype=torch.int32, device=m_inc.device)
+    q_r = torch.tensor([x[1] for x in test], dtype=torch.int32, device=m_inc.device)
     p1_i, n1_i = m_inc.ca3.score_1hop_batch_gpu(q_h, q_r)
     p1_r, n1_r = m_ref.ca3.score_1hop_batch_gpu(q_h, q_r)
     diff_1hop = max(float((p1_i - p1_r).abs().max().item()), float((n1_i - n1_r).abs().max().item()))
-    assert diff_1hop == 0.0, f"Incremental GPU CA3 sync mismatch: {diff_1hop}"
-    assert int(m_inc.ca3.d_triples_ext.shape[0]) == int(m_ref.ca3.d_triples_ext.shape[0])
-    print(f"  [PASS] GPU-incremental CA3 sync exact parity: diff_1hop={diff_1hop:.2e}, E_ext={int(m_inc.ca3.d_triples_ext.shape[0])}", flush=True)
-    return {"diff_1hop_vs_full_rebuild": diff_1hop, "passed": True}
+
+    r2_i, r3_i = m_inc.pfc_bg.score_tail_ripple_batch_gpu(q_h[:256], q_r[:256])
+    r2_r, r3_r = m_ref.pfc_bg.score_tail_ripple_batch_gpu(q_h[:256], q_r[:256])
+    diff_ripple = max(float((r2_i - r2_r).abs().max().item()), float((r3_i - r3_r).abs().max().item()))
+
+    # Also verify lazy pair_index rebuild exactness!
+    m_inc.ca3.sync_gpu(need_pair_index=True)
+    m_ref.ca3.sync_gpu(need_pair_index=True)
+    pair_eq = bool(
+        torch.equal(m_inc.ca3.d_pair_keys, m_ref.ca3.d_pair_keys)
+        and torch.equal(m_inc.ca3.d_pair_indptr, m_ref.ca3.d_pair_indptr)
+        and torch.equal(m_inc.ca3.d_pair_rels, m_ref.ca3.d_pair_rels)
+    )
+
+    assert diff_1hop == 0.0 and diff_ripple == 0.0 and pair_eq, (
+        f"Incremental GPU CA3 sync mismatch: 1hop={diff_1hop}, rip={diff_ripple}, pair={pair_eq}"
+    )
+    print(
+        f"  [PASS] Full GPU-incremental CA3 parity: ext={ext_eq} csr={csr_eq} pair={pair_eq} "
+        f"diff_1hop={diff_1hop:.2e} diff_ripple={diff_ripple:.2e} "
+        f"(all {len(test)} test q, E_ext={int(m_inc.ca3.d_triples_ext.shape[0])})",
+        flush=True,
+    )
+    return {
+        "n_test_queries_checked": len(test),
+        "d_triples_ext_exact": ext_eq,
+        "csr_full_exact": csr_eq,
+        "pair_index_exact": pair_eq,
+        "diff_1hop_vs_full_rebuild": diff_1hop,
+        "diff_ripple_vs_full_rebuild": diff_ripple,
+        "passed": True,
+    }
 
 
 def main() -> None:

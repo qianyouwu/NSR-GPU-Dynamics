@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 
 from evaluate import build_filter_known, load_dataset  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402
+from hpr.bench_map_guided_swr import paired_bootstrap_ci  # noqa: E402
 
 
 ANYBURL_CACHE = Path(tempfile.gettempdir()) / "anyburl_official"
@@ -130,6 +131,8 @@ def _parse_and_eval_anyburl_predictions(
         t = int(parts[2].split("_", 1)[1])
         head_line = lines[i + 1]
         tail_line = lines[i + 2]
+        assert head_line.startswith("Heads:"), f"Unexpected AnyBURL head line: {head_line[:40]!r}"
+        assert tail_line.startswith("Tails:"), f"Unexpected AnyBURL tail line: {tail_line[:40]!r}"
         i += 3
 
         def _parse_side(ln: str) -> List[Tuple[int, float]]:
@@ -209,10 +212,13 @@ def _parse_and_eval_anyburl_predictions(
 
     tail_s = _summ(rt_a)
     head_s = _summ(rh_a)
-    mean_mrr = round(0.5 * (tail_s["MRR"] + head_s["MRR"]), 4)
+    rr_tail = 1.0 / rt_a
+    rr_head = 1.0 / rh_a
+    rr_mean = 0.5 * (rr_tail + rr_head)
+    mean_mrr = round(float(rr_mean.mean()), 4)
     native_tail_mrr = round(float(np.mean(t_native_rr)), 4)
     native_head_mrr = round(float(np.mean(h_native_rr)), 4)
-    return {
+    metrics = {
         "n_queries": len(test_triples),
         "tail": tail_s,
         "head": head_s,
@@ -222,6 +228,7 @@ def _parse_and_eval_anyburl_predictions(
         "tail_top100_coverage": round(t_cov / max(1, len(test_triples)), 4),
         "head_top100_coverage": round(h_cov / max(1, len(test_triples)), 4),
     }
+    return metrics, rr_tail, rr_mean
 
 
 def _run_anyburl_experiment(
@@ -273,6 +280,7 @@ def _run_anyburl_experiment(
             )
 
         snap_results: Dict[str, Any] = {"learn_wall_sec": round(learn_wall, 2)}
+        snap_rrs: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
         for s in snapshots:
             r_file = work / f"rules-{s}"
             if not r_file.exists():
@@ -302,15 +310,15 @@ def _run_anyburl_experiment(
                     f"AnyBURL Apply ({s}s) produced no predictions (rc={proc_a.returncode}): "
                     f"stdout={proc_a.stdout[-500:]} stderr={proc_a.stderr[-300:]}"
                 )
-            metrics = _parse_and_eval_anyburl_predictions(
+            metrics, rr_t, rr_m = _parse_and_eval_anyburl_predictions(
                 p_pred, test_triples, all_known_tail, all_known_head, N
             )
             metrics["apply_wall_sec"] = round(apply_wall, 2)
-            # Count learned rules
             with open(r_file, "r", encoding="utf-8") as rf:
                 metrics["n_rules"] = sum(1 for _ in rf)
             snap_results[f"anyburl_{s}s"] = metrics
-        return snap_results
+            snap_rrs[f"anyburl_{s}s"] = (rr_t, rr_m)
+        return snap_results, snap_rrs
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -327,6 +335,47 @@ def _build_head_known(
     return known
 
 
+@torch.no_grad()
+def _eval_hpr_per_query_rr(
+    model: HPRModel,
+    triples: Sequence[Tuple[int, int, int]],
+    known: Mapping[Tuple[int, int], Set[int]],
+    bs: int,
+) -> Tuple[Dict[str, float], np.ndarray]:
+    dev = model.device
+    N = model.N
+    arr = np.ascontiguousarray(triples, dtype=np.int32)
+    dh = torch.from_numpy(arr[:, 0]).to(dev)
+    dr = torch.from_numpy(arr[:, 1]).to(dev)
+    dt = torch.from_numpy(arr[:, 2]).to(dev, dtype=torch.int64)
+    ranks = np.empty(len(arr), dtype=np.float64)
+    for s0 in range(0, len(arr), bs):
+        s1 = min(len(arr), s0 + bs)
+        B = s1 - s0
+        bi = torch.arange(B, device=dev)
+        tgt = dt[s0:s1]
+        sc = model.cortex.score_batch_gpu(dh[s0:s1], dr[s0:s1], use_learned_weights=True)
+        ts = sc[bi, tgt].clone()
+        for j in range(B):
+            kn = known.get((int(arr[s0 + j, 0]), int(arr[s0 + j, 1])))
+            if kn:
+                mids = [int(x) for x in kn if int(x) != int(arr[s0 + j, 2]) and int(x) < N]
+                if mids:
+                    sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+        sc[bi, tgt] = ts
+        gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
+        eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+        ranks[s0:s1] = (1.0 + gt + 0.5 * eq).cpu().numpy()
+    rr = 1.0 / ranks
+    summ = {
+        "MRR": round(float(rr.mean()), 4),
+        "Hits@1": round(float((ranks <= 1.0).mean() * 100.0), 2),
+        "Hits@3": round(float((ranks <= 3.0).mean() * 100.0), 2),
+        "Hits@10": round(float((ranks <= 10.0).mean() * 100.0), 2),
+    }
+    return summ, rr
+
+
 def _eval_hpr_both_directions(
     model: HPRModel,
     test_triples: Sequence[Tuple[int, int, int]],
@@ -334,26 +383,17 @@ def _eval_hpr_both_directions(
     all_known_head: Mapping[Tuple[int, int], Set[int]],
     M: int,
     bs: int,
-) -> Dict[str, Any]:
-    m_t = model.evaluate_filtered_gpu(test_triples, all_known_tail, batch_size=bs)
+) -> Tuple[Dict[str, Any], np.ndarray, np.ndarray]:
+    m_t, rr_t = _eval_hpr_per_query_rr(model, test_triples, all_known_tail, bs)
     inv_test = [(t, r + M, h) for h, r, t in test_triples]
     inv_known = {(t, r + M): hs for (t, r), hs in all_known_head.items()}
-    m_h = model.evaluate_filtered_gpu(inv_test, inv_known, batch_size=bs)
+    m_h, rr_h = _eval_hpr_per_query_rr(model, inv_test, inv_known, bs)
+    rr_mean = 0.5 * (rr_t + rr_h)
     return {
-        "tail": {
-            "MRR": round(float(m_t["MRR"]), 4),
-            "Hits@1": round(float(m_t["Hits@1"]), 2),
-            "Hits@3": round(float(m_t["Hits@3"]), 2),
-            "Hits@10": round(float(m_t["Hits@10"]), 2),
-        },
-        "head": {
-            "MRR": round(float(m_h["MRR"]), 4),
-            "Hits@1": round(float(m_h["Hits@1"]), 2),
-            "Hits@3": round(float(m_h["Hits@3"]), 2),
-            "Hits@10": round(float(m_h["Hits@10"]), 2),
-        },
-        "mean_MRR": round(0.5 * (float(m_t["MRR"]) + float(m_h["MRR"])), 4),
-    }
+        "tail": m_t,
+        "head": m_h,
+        "mean_MRR": round(float(rr_mean.mean()), 4),
+    }, rr_t, rr_mean
 
 
 def main() -> None:
@@ -384,20 +424,25 @@ def main() -> None:
         t0 = time.perf_counter()
         hpr = HPRModel(N, M, cfg).fit(train_all, seed=42, consolidate_pc=True)
         hpr_fit_s = time.perf_counter() - t0
-        hpr_tr = _eval_hpr_both_directions(hpr, test_all, known_t, known_h, M, bs)
+        hpr_tr, rr_hpr_tr_t, rr_hpr_tr_m = _eval_hpr_both_directions(hpr, test_all, known_t, known_h, M, bs)
         hpr_tr["fit_sec"] = round(hpr_fit_s, 2)
         del hpr
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        ab_tr = _run_anyburl_experiment(
+        ab_tr, ab_tr_rrs = _run_anyburl_experiment(
             jar, train_all, train_all, valid_all, test_all, known_t, known_h, N, snaps, workers
         )
-        results["transductive"][name] = {"hpr": hpr_tr, **ab_tr}
+        sig_tr = {}
+        for sk, (ab_rt, ab_rm) in ab_tr_rrs.items():
+            sig_tr[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_tr_m, ab_rm)
+            sig_tr[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_tr_t, ab_rt)
+        results["transductive"][name] = {"hpr": hpr_tr, **ab_tr, "paired_sig": sig_tr}
         print(
             f"  [Transductive {name:9s}] HPR({hpr_fit_s:.1f}s): Tail={hpr_tr['tail']['MRR']:.4f} Mean={hpr_tr['mean_MRR']:.4f} | "
             + " | ".join(
-                f"AB-{s}s: Tail={ab_tr[f'anyburl_{s}s']['tail']['MRR']:.4f} Mean={ab_tr[f'anyburl_{s}s']['mean_MRR']:.4f}"
+                f"AB-{s}s: Tail={ab_tr[f'anyburl_{s}s']['tail']['MRR']:.4f} Mean={ab_tr[f'anyburl_{s}s']['mean_MRR']:.4f} "
+                f"(p_mean={sig_tr[f'hpr_vs_anyburl_{s}s_mean']['p_value']:.4f})"
                 for s in snaps if f"anyburl_{s}s" in ab_tr
             ),
             flush=True,
@@ -421,7 +466,7 @@ def main() -> None:
         tp0 = time.perf_counter()
         hpr_i.inductive_project(N, support, disjoint_graph=False, seed=42)
         proj_s = time.perf_counter() - tp0
-        hpr_ind = _eval_hpr_both_directions(hpr_i, test_ind, known_t, known_h, M, bs)
+        hpr_ind, rr_hpr_ind_t, rr_hpr_ind_m = _eval_hpr_both_directions(hpr_i, test_ind, known_t, known_h, M, bs)
         hpr_ind["fit_seen_sec"] = round(time.perf_counter() - t1, 2)
         hpr_ind["proj_sec"] = round(proj_s, 4)
         del hpr_i
@@ -429,20 +474,28 @@ def main() -> None:
             torch.cuda.empty_cache()
 
         # AnyBURL frozen rules (learned ONLY on train_seen, applied to train_seen + support!)
-        ab_ind = _run_anyburl_experiment(
+        ab_ind, ab_ind_rrs = _run_anyburl_experiment(
             jar, train_seen, train_seen + support, valid_all, test_ind, known_t, known_h, N, snaps, workers
         )
+        sig_ind = {}
+        for sk, (ab_rt, ab_rm) in ab_ind_rrs.items():
+            sig_ind[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_ind_m, ab_rm)
+            sig_ind[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_ind_t, ab_rt)
         results["partial_inductive_seed42"][name] = {
             "n_held_entities": len(held),
+            "n_eligible_deg2": len(elig),
+            "held_of_total_N_pct": round(100.0 * len(held) / max(1, N), 2),
             "n_support_edges": len(support),
             "n_test_ind": len(test_ind),
             "hpr_zero_retrain": hpr_ind,
             **ab_ind,
+            "paired_sig": sig_ind,
         }
         print(
             f"  [Inductive    {name:9s}] HPR-ZeroRetrain({proj_s:.3f}s): Tail={hpr_ind['tail']['MRR']:.4f} Mean={hpr_ind['mean_MRR']:.4f} | "
             + " | ".join(
-                f"AB-Frozen-{s}s: Tail={ab_ind[f'anyburl_{s}s']['tail']['MRR']:.4f} Mean={ab_ind[f'anyburl_{s}s']['mean_MRR']:.4f}"
+                f"AB-Frozen-{s}s: Tail={ab_ind[f'anyburl_{s}s']['tail']['MRR']:.4f} Mean={ab_ind[f'anyburl_{s}s']['mean_MRR']:.4f} "
+                f"(p_mean={sig_ind[f'hpr_vs_anyburl_{s}s_mean']['p_value']:.4f}, p_tail={sig_ind[f'hpr_vs_anyburl_{s}s_tail']['p_value']:.4f})"
                 for s in snaps if f"anyburl_{s}s" in ab_ind
             ),
             flush=True,

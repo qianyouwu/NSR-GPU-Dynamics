@@ -415,7 +415,8 @@ class CA1ECPredictiveMap:
         """
         dev = self.device
         old_N = self.N
-        N_new = max(old_N, int(new_num_entities))
+        # For disjoint_graph=True, shrink/resize strictly to the new graph's entity universe (zero phantom entities!)
+        N_new = int(new_num_entities) if disjoint_graph else max(old_N, int(new_num_entities))
         M, K = self.M, self.K
 
         # First encode new edges into CA3 memory (O(1) per edge)

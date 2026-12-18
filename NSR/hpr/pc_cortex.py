@@ -74,8 +74,8 @@ class PredictiveCodingCortex:
         ablation_mask: Optional[Sequence[float]] = None,
         beam_step1: int = 0,
         guide_mode: str = "blind",
-        alpha_sr: float = 3.0,
-        alpha_role: float = 2.0,
+        alpha_ec: float = 4.0,
+        alpha_sr: float = 2.0,
     ) -> Tuple[torch.Tensor, ...]:
         """Compute all 7 cortical channel matrices [B, N] on GPU.
 
@@ -184,8 +184,8 @@ class PredictiveCodingCortex:
             T_rel=self.ca1_ec.T_rel,
             psi_role=self.ca1_ec.Psi_role,
             mu_head_role=self.ca1_ec.mu_head_role,
+            alpha_ec=alpha_ec,
             alpha_sr=alpha_sr,
-            alpha_role=alpha_role,
         )
         c_rip2 = self._div_norm_row(c_rip2_raw, 0.50)
         c_rip3 = self._div_norm_row(c_rip3_raw, 0.50)
@@ -210,8 +210,8 @@ class PredictiveCodingCortex:
         use_learned_weights: bool = True,
         beam_step1: int = 0,
         guide_mode: str = "blind",
-        alpha_sr: float = 3.0,
-        alpha_role: float = 2.0,
+        alpha_ec: float = 4.0,
+        alpha_sr: float = 2.0,
         uncertainty_gate: bool = False,
         gate_strength: float = 0.5,
     ) -> torch.Tensor:
@@ -222,8 +222,8 @@ class PredictiveCodingCortex:
             ablation_mask=ablation_mask,
             beam_step1=beam_step1,
             guide_mode=guide_mode,
+            alpha_ec=alpha_ec,
             alpha_sr=alpha_sr,
-            alpha_role=alpha_role,
         )
         r64 = r_batch.to(torch.int64)
         W = self.W_pc[r64] if use_learned_weights else self.prior_w.unsqueeze(0).expand(len(r64), NUM_CHANNELS)

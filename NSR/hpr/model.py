@@ -238,8 +238,8 @@ class HPRModel:
         use_learned_weights: bool = True,
         beam_step1: int = 0,
         guide_mode: str = "blind",
-        alpha_sr: float = 3.0,
-        alpha_role: float = 2.0,
+        alpha_ec: float = 4.0,
+        alpha_sr: float = 2.0,
         uncertainty_gate: bool = False,
         gate_strength: float = 0.5,
     ) -> Dict[str, float]:
@@ -271,8 +271,8 @@ class HPRModel:
                 use_learned_weights=use_learned_weights,
                 beam_step1=beam_step1,
                 guide_mode=guide_mode,
+                alpha_ec=alpha_ec,
                 alpha_sr=alpha_sr,
-                alpha_role=alpha_role,
                 uncertainty_gate=uncertainty_gate,
                 gate_strength=gate_strength,
             )  # [B, N]
