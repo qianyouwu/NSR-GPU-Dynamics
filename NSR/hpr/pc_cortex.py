@@ -246,6 +246,65 @@ class PredictiveCodingCortex:
         pi_disc = torch.tanh(d_max) * (1.0 - ent).clamp(min=0.0, max=1.0)
         return (1.0 + float(gate_strength) * pi_disc) * disc + (1.0 - 0.5 * float(gate_strength) * pi_disc) * cont + inh
 
+    @torch.no_grad()
+    def score_batch_adaptive_gpu(
+        self,
+        h_batch: torch.Tensor,
+        r_batch: torch.Tensor,
+        *,
+        margin_threshold: float = 0.35,
+        beam_step1: int = 0,
+        guide_mode: str = "blind",
+        alpha_ec: float = 4.0,
+        alpha_sr: float = 2.0,
+        use_learned_weights: bool = True,
+    ) -> Tuple[torch.Tensor, int]:
+        """Confidence-Gated Adaptive Compute Allocation (Early-Exit Depth-3).
+
+        Stage 1 runs fast 1-hop CA3 + CA1-EC continuous map + Depth-2 ripple (skipping Depth-3).
+        Queries whose preliminary top-1 vs top-2 margin exceeds ``margin_threshold`` early-exit
+        with ZERO Depth-3 compute; only uncertain/high-error queries trigger full Depth-3 SWR!
+        Returns (fused_scores [B, N], n_depth3_invoked).
+        """
+        B = int(h_batch.numel())
+        if B == 0:
+            return torch.zeros((0, self.ca3.N), dtype=torch.float32, device=self.device), 0
+
+        # Stage 1: fast 1-hop + CA1-EC + Depth-2 only (max_hops=2 skips expensive Depth-3!)
+        c_wrr, c_rip2, _c_rip3_zero, c_grid, c_sr, c_role, c_inh = self.compute_channel_tensors_gpu(
+            h_batch, r_batch,
+            max_hops=2,
+            beam_step1=beam_step1,
+            guide_mode=guide_mode,
+            alpha_ec=alpha_ec,
+            alpha_sr=alpha_sr,
+        )
+        r64 = r_batch.to(torch.int64)
+        W = self.W_pc[r64] if use_learned_weights else self.prior_w.unsqueeze(0).expand(B, NUM_CHANNELS)
+        out = (
+            c_wrr * W[:, 0:1]
+            + c_rip2 * W[:, 1:2]
+            + c_grid * W[:, 3:4]
+            + c_sr * W[:, 4:5]
+            + c_role * W[:, 5:6]
+            + c_inh * W[:, 6:7]
+        )
+
+        # Predictive certainty: top-1 minus top-2 somatic margin (zero peeking at ground truth!)
+        top2, _ = torch.topk(out, k=min(2, out.shape[1]), dim=1)
+        margin = top2[:, 0] - top2[:, 1] if top2.shape[1] >= 2 else top2[:, 0]
+        unc_mask = margin < float(margin_threshold)
+        n_unc = int(unc_mask.sum().item())
+        if n_unc > 0:
+            unc_idx = torch.nonzero(unc_mask, as_tuple=False).squeeze(1)
+            _, c_rip3_raw_sub = self.pfc_bg.score_tail_ripple_batch_gpu(
+                h_batch[unc_idx], r_batch[unc_idx],
+                max_hops=3, beam_step1=beam_step1, guide_mode="blind", skip_depth2=True,
+            )
+            c_rip3_sub = self._div_norm_row(c_rip3_raw_sub, 0.50)
+            out[unc_idx] = out[unc_idx] + c_rip3_sub * W[unc_idx, 2:3]
+        return out, n_unc
+
     # ------------------------------------------------------------------
     # Local 3-Factor Predictive-Coding Consolidation (ZERO Backprop!)
     # ------------------------------------------------------------------

@@ -56,81 +56,183 @@ from hpr.bench_map_guided_swr import paired_bootstrap_ci  # noqa: E402
 from hpr.pc_cortex import NUM_CHANNELS  # noqa: E402
 
 
-def _fit_oof_pairwise_ranker(
+def _fit_oof_adam_listnet(
     F_pos: torch.Tensor,
     F_neg: torch.Tensor,
     M_neg: torch.Tensor,
     active_dims: Sequence[int],
     *,
+    rel_ids: Optional[torch.Tensor] = None,
+    num_rels: int = 0,
     init_w: Optional[torch.Tensor] = None,
-    non_negative_exc: bool = False,
-    l2_reg: float = 0.01,
-    n_steps: int = 160,
-    lr: float = 0.40,
+    shrink_target: Optional[torch.Tensor] = None,
+    l2_reg: float = 0.005,
+    hier_reg_sum: float = 0.0,
+    n_steps: int = 300,
+    lr: float = 0.05,
 ) -> torch.Tensor:
-    """Convex L2-regularized Listwise InfoNCE / Softmax ranker strictly on OOF features (zero backprop!)."""
+    """Standard PyTorch autograd Adam ListNet ranker (global [7] or per-relation [K, 7], NO Dale's Law).
+
+    Trained on the BIT-FOR-BIT IDENTICAL cached 85/15 OOF tensors (F_pos, F_neg, M_neg, R_all)
+    as HPR's backprop-free 3-factor local PC rule!
+    """
     dev = F_pos.device
-    w = torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
     mask = torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
     for d in active_dims:
         mask[d] = 1.0
-        w[d] = float(init_w[d].item()) if init_w is not None else (-0.5 if d == 6 else 0.5)
     valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
-    n_valid = float(valid_row.sum().clamp(min=1).item())
+    n_valid = valid_row.sum().clamp(min=1.0)
     neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
 
-    for step in range(n_steps):
-        eta = lr / (1.0 + 0.015 * step)
-        vp = (F_pos * w[None, :]).sum(dim=1, keepdim=True)            # [n_s, 1]
-        vn = (F_neg * w[None, None, :]).sum(dim=2) + neg_mask_inf    # [n_s, k_neg]
-        logits = torch.cat([vp, vn], dim=1)                          # [n_s, 1 + k_neg]
-        probs = torch.softmax(logits, dim=1)
-        p_neg = probs[:, 1:] * M_neg                                 # [n_s, k_neg]
-        # Exact gradient of -log(p_pos) w.r.t. w: (1 - p_pos)*F_pos - sum_k p_neg_k * F_neg_k
-        exp_neg_F = (p_neg.unsqueeze(2) * F_neg).sum(dim=1)          # [n_s, 7]
-        grad_rows = (1.0 - probs[:, 0:1]) * F_pos - exp_neg_F
-        grad = (grad_rows * valid_row.unsqueeze(1)).sum(dim=0) / n_valid
-        grad = grad - l2_reg * w
-        w = (w + eta * grad) * mask
-        if non_negative_exc:
-            w[:6].clamp_(min=0.0, max=8.0)
-            w[6].clamp_(min=-8.0, max=0.0)
-    return w
+    with torch.enable_grad():
+        if rel_ids is None:
+            w0 = torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
+            if init_w is not None:
+                w0.copy_(init_w.detach())
+            w_param = torch.nn.Parameter(w0 * mask)
+            opt = torch.optim.Adam([w_param], lr=lr)
+            for _ in range(n_steps):
+                opt.zero_grad()
+                w_eff = w_param * mask
+                vp = (F_pos * w_eff[None, :]).sum(dim=1, keepdim=True)
+                vn = (F_neg * w_eff[None, None, :]).sum(dim=2) + neg_mask_inf
+                log_p = torch.log_softmax(torch.cat([vp, vn], dim=1), dim=1)[:, 0]
+                loss = -(log_p * valid_row).sum() / n_valid + l2_reg * (w_eff * w_eff).sum()
+                loss.backward()
+                opt.step()
+            return (w_param.detach() * mask).clone()
+        else:
+            assert num_rels > 0
+            base = init_w.detach().clone() if init_w is not None else torch.zeros(NUM_CHANNELS, dtype=torch.float32, device=dev)
+            W0 = base.unsqueeze(0).expand(num_rels, NUM_CHANNELS).clone() * mask[None, :]
+            W_param = torch.nn.Parameter(W0)
+            target = shrink_target.detach() if shrink_target is not None else base
+            opt = torch.optim.Adam([W_param], lr=lr)
+            for _ in range(n_steps):
+                opt.zero_grad()
+                W_eff = W_param * mask[None, :]
+                Wr = W_eff[rel_ids]
+                vp = (F_pos * Wr).sum(dim=1, keepdim=True)
+                vn = (F_neg * Wr.unsqueeze(1)).sum(dim=2) + neg_mask_inf
+                log_p = torch.log_softmax(torch.cat([vp, vn], dim=1), dim=1)[:, 0]
+                nll = -(log_p * valid_row).sum() / n_valid
+                if hier_reg_sum > 0.0:
+                    reg = (hier_reg_sum / n_valid) * ((W_eff - target[None, :]) ** 2).sum()
+                else:
+                    reg = l2_reg * (W_eff * W_eff).mean()
+                loss = nll + reg
+                loss.backward()
+                opt.step()
+            return (W_param.detach() * mask[None, :]).clone()
 
 
 @torch.no_grad()
-def _collect_oof_features(
+def _fit_hpr_local_3factor_from_cached(
+    F_pos: torch.Tensor,
+    F_neg: torch.Tensor,
+    M_neg: torch.Tensor,
+    R_all: torch.Tensor,
+    prior_w: torch.Tensor,
+    K: int,
+    *,
+    pc_epochs: int = 12,
+    lr_base: float = 0.25,
+    homeo: float = 0.005,
+) -> torch.Tensor:
+    """Exact HPR 2-phase PV-softmax + Empirical-Bayes 3-factor local PC rule (ZERO backprop, strict Dale's Law)
+    run directly on the EXACT SAME cached (F_pos, F_neg, M_neg, R_all) tensors as Adam ListNet baselines!"""
+    dev = F_pos.device
+    has_valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
+    n_valid_tot = float(has_valid_row.sum().clamp(min=1.0).item())
+    neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
+
+    # Phase 1: Global baseline calibration
+    w_glob = prior_w.clone()
+    n_glob_steps = max(80, int(pc_epochs) * 10)
+    for st in range(n_glob_steps):
+        eta = max(0.30, lr_base) / (1.0 + 0.015 * st)
+        vp = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
+        vn = (F_neg * w_glob[None, None, :]).sum(dim=2) + neg_mask_inf
+        probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+        p_neg = probs[:, 1:] * M_neg
+        drive = (1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
+        g_glob = (drive * has_valid_row.unsqueeze(1)).sum(dim=0) / n_valid_tot
+        w_glob = w_glob + eta * (g_glob - 0.01 * (w_glob - prior_w))
+        w_glob[:6].clamp_(min=0.0, max=8.0)
+        w_glob[6].clamp_(min=-8.0, max=0.0)
+
+    # Phase 2: Per-relation specialization with Empirical-Bayes shrinkage tau_eb=25
+    W_pc = w_glob.unsqueeze(0).expand(K, NUM_CHANNELS).clone()
+    rel_counts = torch.zeros(K, dtype=torch.float32, device=dev)
+    rel_counts.index_add_(0, R_all, has_valid_row)
+    tau_eb = 25.0
+    n_rel_steps = max(60, int(pc_epochs) * 8)
+    for st in range(n_rel_steps):
+        eta = max(0.25, lr_base) / (1.0 + 0.02 * st)
+        W_r = W_pc[R_all]
+        vp = (F_pos * W_r).sum(dim=1, keepdim=True)
+        vn = (F_neg * W_r.unsqueeze(1)).sum(dim=2) + neg_mask_inf
+        probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+        p_neg = probs[:, 1:] * M_neg
+        drive = ((1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)) * has_valid_row.unsqueeze(1)
+        grad_sum = torch.zeros_like(W_pc)
+        grad_sum.index_add_(0, R_all, drive)
+        grad_rel = grad_sum / (rel_counts.unsqueeze(1) + tau_eb)
+        W_pc = W_pc + eta * (grad_rel - max(0.015, homeo * 3.0) * (W_pc - w_glob[None, :]))
+        W_pc[:, :6].clamp_(min=0.0, max=8.0)
+        W_pc[:, 6].clamp_(min=-8.0, max=0.0)
+    return W_pc
+
+
+@torch.no_grad()
+def _collect_shared_oof_features(
     model_base: HPRModel,
     meta_triples: Sequence[Tuple[int, int, int]],
     all_base_known: Mapping[Tuple[int, int], Set[int]],
     *,
     hard_prior_w: Optional[torch.Tensor] = None,
-    max_samples: int = 6000,
+    max_samples: int = 20000,
     k_hard: int = 8,
     k_rand: int = 48,
     seed: int = 42,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Extract unbiased 100% OOF 7-channel features (positive + k_hard own-stream hard + k_rand uniform negatives)."""
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Extract ONE shared relation-stratified 100% OOF 7-channel feature tensor set
+    (F_pos, F_neg, M_neg, R_all) — matching HPR's exact 85/15 CLS episodic-replay protocol!"""
     dev = model_base.device
-    N, M = model_base.N, model_base.M
+    N, M, K = model_base.N, model_base.M, 2 * model_base.M
     rng = np.random.default_rng(seed)
     ext = [(h, r, t) for h, r, t in meta_triples] + [(t, r + M, h) for h, r, t in meta_triples]
-    # Build full meta_known (both fwd & inv) so OOF baselines mask ALL sibling true tails symmetrically with CLS-PC!
     meta_known: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
     for h, r, t in ext:
         meta_known[(int(h), int(r))].add(int(t))
-    if len(ext) > max_samples:
-        picks = rng.choice(len(ext), size=max_samples, replace=False)
-        ext = [ext[int(i)] for i in picks]
 
-    arr = np.asarray(ext, dtype=np.int32)
+    arr_all = np.asarray(ext, dtype=np.int32)
+    if len(arr_all) > max_samples:
+        # Exact relation-stratified subsampling (identical to PredictiveCodingCortex.consolidate_local_pc!)
+        per_r = max(4, max_samples // max(1, K))
+        picks = []
+        for r in range(K):
+            idx = np.flatnonzero(arr_all[:, 1] == r)
+            if len(idx) == 0:
+                continue
+            if len(idx) <= per_r:
+                picks.append(idx)
+            else:
+                picks.append(rng.choice(idx, size=per_r, replace=False))
+        sel = np.concatenate(picks)
+        if len(sel) > max_samples:
+            sel = rng.choice(sel, size=max_samples, replace=False)
+        arr = arr_all[sel]
+    else:
+        arr = arr_all
+
     bs = 64 if N > 30_000 else 128
     kh = min(k_hard, max(1, N - 2))
     kr = min(k_rand, max(1, N - 2))
-    fp_l, fn_l, mn_l = [], [], []
+    fp_l, fn_l, mn_l, r_l = [], [], [], []
     pw = model_base.cortex.prior_w if hard_prior_w is None else hard_prior_w
     gen = torch.Generator(device=dev)
-    gen.manual_seed(seed + 777)
+    gen.manual_seed(seed + 1337)
 
     for s0 in range(0, len(arr), bs):
         s1 = min(len(arr), s0 + bs)
@@ -164,7 +266,6 @@ def _collect_oof_features(
         tv, hard_ids = torch.topk(sc_masked, k=kh, dim=1)
         hard_v = (tv > -1e8).to(torch.float32)
 
-        # Unbiased uniform random negatives (prevents hard-negative sign-flipping on sparse KGs!)
         rand_ids = torch.randint(0, N, (B, kr), generator=gen, device=dev, dtype=torch.int64)
         rand_v = valid_ent.gather(1, rand_ids).to(torch.float32)
 
@@ -173,8 +274,9 @@ def _collect_oof_features(
         fp_l.append(torch.stack([c[bi, tb] for c in chans], dim=1))
         fn_l.append(torch.stack([torch.gather(c, 1, nids) for c in chans], dim=2))
         mn_l.append(vneg)
+        r_l.append(rb.to(torch.int64))
 
-    return torch.cat(fp_l, 0), torch.cat(fn_l, 0), torch.cat(mn_l, 0)
+    return torch.cat(fp_l, 0), torch.cat(fn_l, 0), torch.cat(mn_l, 0), torch.cat(r_l, 0)
 
 
 @torch.no_grad()
@@ -185,6 +287,7 @@ def _eval_custom_weights_bidir(
     known_rev: Mapping[Tuple[int, int], Set[int]],
     *,
     w_global: Optional[torch.Tensor] = None,
+    W_per_rel: Optional[torch.Tensor] = None,
     use_learned_pc: bool = False,
     uncertainty_gate: bool = False,
     rel_freq_scores: Optional[torch.Tensor] = None,
@@ -220,6 +323,11 @@ def _eval_custom_weights_bidir(
                     sc = model.cortex.score_batch_gpu(
                         dh[s0:s1], dr[s0:s1], use_learned_weights=True, uncertainty_gate=True, gate_strength=0.5
                     )
+                elif W_per_rel is not None:
+                    W = W_per_rel[dr[s0:s1].to(torch.int64)]
+                    sc = torch.zeros_like(chans[0])
+                    for i in range(NUM_CHANNELS):
+                        sc.addcmul_(chans[i], W[:, i : i + 1])
                 elif use_learned_pc:
                     W = model.cortex.W_pc[dr[s0:s1].to(torch.int64)]
                     sc = torch.zeros_like(chans[0])
@@ -271,22 +379,24 @@ def _eval_custom_weights_bidir(
 
 
 def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
-    print("\n=== Part A: Strict Out-of-Fold Single-Stream Refits, Linear Stacking & Relation-Freq ===", flush=True)
+    print("\n=== Part A (P0-3): 100% Equal 85/15 Split & Identical 20K OOF Tensors — Backprop Per-Rel ListNet vs 3-Factor Local PC ===", flush=True)
     out: Dict[str, Any] = {}
 
     for name in ("KINSHIP", "WN18RR", "FB15K-237", "YAGO3-10"):
         data = load_dataset(name, None)
         N, M = data["N"], data["M"]
+        K = 2 * M
         train, valid, test = list(dict.fromkeys(data["train"])), data["valid"], data["test"]
         known_fwd = build_filter_known(train, valid, test)
         known_rev: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
         for h, r, t in train + valid + test:
             known_rev[(t, r + M)].add(h)
+        head_clusters = np.asarray([h for h, _r, _t in test], dtype=np.int64)
 
-        # 1. Strict 80/20 OOF split strictly inside `train` (ZERO valid/test leakage!)
+        # 1. ONE SINGLE 85/15 OOF split strictly inside `train` — IDENTICAL across ALL fusion baselines & HPR!
         rng = np.random.default_rng(42)
         perm = rng.permutation(len(train))
-        cut = int(0.80 * len(train))
+        cut = int(0.85 * len(train))
         train_base = [train[int(i)] for i in perm[:cut]]
         train_meta = [train[int(i)] for i in perm[cut:]]
         base_known: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
@@ -303,38 +413,52 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
         pw_disc = pw_full * torch.tensor([1, 1, 1, 0, 0, 0, 1], dtype=torch.float32, device=model_base.device)
         pw_cont = pw_full * torch.tensor([0, 0, 0, 1, 1, 1, 0], dtype=torch.float32, device=model_base.device)
 
-        F_p_d, F_n_d, M_n_d = _collect_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_disc, max_samples=6000, seed=42
+        # Collect BIT-FOR-BIT IDENTICAL 20,000-sample OOF tensors for Global Linear, Per-Rel Linear (Adam), and HPR 3-Factor PC!
+        F_p_all, F_n_all, M_n_all, R_all = _collect_shared_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_full, max_samples=20000, seed=42
         )
-        w_disc_oof = _fit_oof_pairwise_ranker(
-            F_p_d, F_n_d, M_n_d, [0, 1, 2, 6], init_w=pw_disc, non_negative_exc=True
+        n_oof_used = int(F_p_all.shape[0])
+
+        # Own-stream hard-neg OOF tensors (same 85/15 split, same 20K budget) for single-stream refits
+        F_p_d, F_n_d, M_n_d, _ = _collect_shared_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_disc, max_samples=20000, seed=42
         )
+        w_disc_oof = _fit_oof_adam_listnet(F_p_d, F_n_d, M_n_d, [0, 1, 2, 6], init_w=pw_disc, l2_reg=0.005)
         del F_p_d, F_n_d, M_n_d
 
-        F_p_c, F_n_c, M_n_c = _collect_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_cont, max_samples=6000, seed=43
+        F_p_c, F_n_c, M_n_c, _ = _collect_shared_oof_features(
+            model_base, train_meta, base_known, hard_prior_w=pw_cont, max_samples=20000, seed=42
         )
-        w_cont_oof = _fit_oof_pairwise_ranker(
-            F_p_c, F_n_c, M_n_c, [3, 4, 5], init_w=pw_cont, non_negative_exc=True
-        )
+        w_cont_oof = _fit_oof_adam_listnet(F_p_c, F_n_c, M_n_c, [3, 4, 5], init_w=pw_cont, l2_reg=0.005)
         del F_p_c, F_n_c, M_n_c
 
-        F_p_a, F_n_a, M_n_a = _collect_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_full, max_samples=6000, seed=44
+        # ALL FOUR fusion learners trained on the BIT-FOR-BIT IDENTICAL (F_p_all, F_n_all, M_n_all, R_all) tensors!
+        w_lin_glob = _fit_oof_adam_listnet(
+            F_p_all, F_n_all, M_n_all, [0, 1, 2, 3, 4, 5, 6], init_w=pw_full, l2_reg=0.005, n_steps=300, lr=0.05
         )
-        w_lin_oof = _fit_oof_pairwise_ranker(
-            F_p_a, F_n_a, M_n_a, [0, 1, 2, 3, 4, 5, 6], init_w=pw_full, non_negative_exc=False
+        W_rel_adam_plain = _fit_oof_adam_listnet(
+            F_p_all, F_n_all, M_n_all, [0, 1, 2, 3, 4, 5, 6],
+            rel_ids=R_all, num_rels=K, init_w=w_lin_glob, l2_reg=0.01, hier_reg_sum=0.0, n_steps=300, lr=0.03,
         )
-        del model_base, F_p_a, F_n_a, M_n_a
+        W_rel_adam_hier = _fit_oof_adam_listnet(
+            F_p_all, F_n_all, M_n_all, [0, 1, 2, 3, 4, 5, 6],
+            rel_ids=R_all, num_rels=K, init_w=w_lin_glob, shrink_target=w_lin_glob,
+            hier_reg_sum=1.0, n_steps=300, lr=0.03,
+        )
+        W_hpr_3factor = _fit_hpr_local_3factor_from_cached(
+            F_p_all, F_n_all, M_n_all, R_all, pw_full, K,
+            pc_epochs=cfg.pc_epochs, lr_base=cfg.pc_lr, homeo=cfg.pc_homeo_reg,
+        )
+        del model_base, F_p_all, F_n_all, M_n_all, R_all
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        # 2. Fit full-train HPR and evaluate ALL baselines on identical official test set!
-        model_full = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
+        # 2. Build ONE full-train HPR backbone (consolidate_pc=False) & evaluate ALL 8 weight rules on identical test set!
+        model_full = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=False)
+        model_full.cortex.W_pc = W_hpr_3factor.clone()
         dev = model_full.device
 
         # Relation-Frequency Prior P(t | r) built strictly from `train` (both fwd & inv!)
-        rf = torch.zeros((2 * M, N), dtype=torch.float32, device=dev)
         tr_np = np.asarray(train, dtype=np.int64)
         rf_cpu = np.zeros((2 * M, N), dtype=np.float32)
         np.add.at(rf_cpu, (tr_np[:, 1], tr_np[:, 2]), 1.0)
@@ -348,37 +472,48 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
         m_disc, rr_disc = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, w_global=w_disc_oof, batch_size=bs)
         m_cont, rr_cont = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, w_global=w_cont_oof, batch_size=bs)
         m_fix, rr_fix = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, w_global=w_fixed, batch_size=bs)
-        m_lin, rr_lin = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, w_global=w_lin_oof, batch_size=bs)
-        m_pc, rr_pc = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, use_learned_pc=True, batch_size=bs)
-        m_gate, rr_gate = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, uncertainty_gate=True, batch_size=bs)
+        m_lin, rr_lin = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, w_global=w_lin_glob, batch_size=bs)
+        m_rel_plain, rr_rel_plain = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, W_per_rel=W_rel_adam_plain, batch_size=bs)
+        m_rel_hier, rr_rel_hier = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, W_per_rel=W_rel_adam_hier, batch_size=bs)
+        m_pc, rr_pc = _eval_custom_weights_bidir(model_full, test, known_fwd, known_rev, W_per_rel=W_hpr_3factor, batch_size=bs)
 
+        best_single_rr = rr_disc if float(rr_disc.mean()) >= float(rr_cont.mean()) else rr_cont
         ds_res = {
+            "oof_protocol": {
+                "split_ratio": "85/15_identical_for_all",
+                "n_oof_samples_identical": n_oof_used,
+                "k_hard": 8,
+                "k_rand": 48,
+                "sibling_masking": "train_core+train_meta_symmetric",
+            },
             "oof_weights": {
                 "discrete_oof": [round(float(x), 4) for x in w_disc_oof.cpu().tolist()],
                 "continuous_oof": [round(float(x), 4) for x in w_cont_oof.cpu().tolist()],
-                "linear_stack_oof": [round(float(x), 4) for x in w_lin_oof.cpu().tolist()],
+                "global_linear_oof": [round(float(x), 4) for x in w_lin_glob.cpu().tolist()],
+                "hpr_3factor_mean": [round(float(x), 4) for x in W_hpr_3factor.mean(dim=0).cpu().tolist()],
+                "per_rel_adam_hier_mean": [round(float(x), 4) for x in W_rel_adam_hier.mean(dim=0).cpu().tolist()],
             },
             "rel_freq_prior": m_rf,
             "discrete_only_oof_refit": m_disc,
             "continuous_only_oof_refit": m_cont,
             "fixed_prior_fusion": m_fix,
             "global_linear_ranker_oof": m_lin,
+            "per_rel_linear_adam_plain_l2": m_rel_plain,
+            "per_rel_linear_adam_hier_l2": m_rel_hier,
             "hpr_per_rel_3factor_pc": m_pc,
-            "hpr_uncertainty_gated": m_gate,
-            "sig_pc_vs_best_single_stream": paired_bootstrap_ci(
-                rr_pc, rr_disc if float(rr_disc.mean()) >= float(rr_cont.mean()) else rr_cont
-            ),
-            "sig_pc_vs_fixed_prior": paired_bootstrap_ci(rr_pc, rr_fix),
-            "sig_pc_vs_linear_oof": paired_bootstrap_ci(rr_pc, rr_lin),
-            "sig_gated_vs_fixed_prior": paired_bootstrap_ci(rr_gate, rr_fix),
+            "sig_pc_vs_best_single_stream": paired_bootstrap_ci(rr_pc, best_single_rr, clusters=head_clusters),
+            "sig_pc_vs_fixed_prior": paired_bootstrap_ci(rr_pc, rr_fix, clusters=head_clusters),
+            "sig_pc_vs_global_linear_oof": paired_bootstrap_ci(rr_pc, rr_lin, clusters=head_clusters),
+            "sig_pc_vs_per_rel_adam_plain": paired_bootstrap_ci(rr_pc, rr_rel_plain, clusters=head_clusters),
+            "sig_pc_vs_per_rel_adam_hier": paired_bootstrap_ci(rr_pc, rr_rel_hier, clusters=head_clusters),
         }
         out[name] = ds_res
         print(
-            f"  [{name:9s} Bidir Mean(H+T)] RelFreq={m_rf['bidir_mean_MRR']:.4f} | "
-            f"Disc-OOF={m_disc['bidir_mean_MRR']:.4f} | Cont-OOF={m_cont['bidir_mean_MRR']:.4f} | "
-            f"Fixed={m_fix['bidir_mean_MRR']:.4f} | LinStack-OOF={m_lin['bidir_mean_MRR']:.4f} | "
-            f"HPR-PC={m_pc['bidir_mean_MRR']:.4f} | HPR-Gate={m_gate['bidir_mean_MRR']:.4f} "
-            f"(PC vs best single p={ds_res['sig_pc_vs_best_single_stream']['p_value']:.4f})",
+            f"  [{name:9s} | Equal 85/15 {n_oof_used:5d}s] Fixed={m_fix['bidir_mean_MRR']:.4f} | "
+            f"GlobLin={m_lin['bidir_mean_MRR']:.4f} | PerRelAdam(L2)={m_rel_plain['bidir_mean_MRR']:.4f} | "
+            f"PerRelAdam(Hier)={m_rel_hier['bidir_mean_MRR']:.4f} | HPR-3Fac={m_pc['bidir_mean_MRR']:.4f} "
+            f"[vs GlobLin Δ={ds_res['sig_pc_vs_global_linear_oof']['mean_diff']:+.4f} p={ds_res['sig_pc_vs_global_linear_oof']['p_value']:.4f} | "
+            f"vs HierAdam Δ={ds_res['sig_pc_vs_per_rel_adam_hier']['mean_diff']:+.4f} p={ds_res['sig_pc_vs_per_rel_adam_hier']['p_value']:.4f}]",
             flush=True,
         )
         del model_full, rf
@@ -611,9 +746,11 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
     m_ref.ca3.encode_triples(final_edges)
     m_ref.ca3.d_W_RR_pos = m_inc.ca3.d_W_RR_pos.clone()
     m_ref.ca3.d_W_RR_neg = m_inc.ca3.d_W_RR_neg.clone()
-    # Independent PFC-BG on m_ref.ca3 (zero shared reference!) with copied binary algebra tensors
+    # Independent PFC-BG on m_ref.ca3 (zero shared reference!) with deep-copied binary algebra tensors
     m_ref.pfc_bg.n_binary_rules = m_inc.pfc_bg.n_binary_rules
-    m_ref.pfc_bg.comp_by_out = dict(m_inc.pfc_bg.comp_by_out)
+    m_ref.pfc_bg.comp_by_out = {
+        rk: (a.copy(), b.copy(), c.copy()) for rk, (a, b, c) in m_inc.pfc_bg.comp_by_out.items()
+    }
     m_ref.pfc_bg.d_out_indptr = m_inc.pfc_bg.d_out_indptr.clone()
     m_ref.pfc_bg.d_out_r1 = m_inc.pfc_bg.d_out_r1.clone()
     m_ref.pfc_bg.d_out_r2 = m_inc.pfc_bg.d_out_r2.clone()
@@ -628,16 +765,23 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
     )
     assert ext_eq and csr_eq, f"CSR/ext mismatch: ext={ext_eq}, csr={csr_eq}"
 
-    # Verify across ALL test queries (not just 64!) for BOTH 1-hop AND 2-/3-hop ripple!
+    # Verify across ALL test queries (all 1,074!) for BOTH 1-hop AND 2-/3-hop ripple!
     q_h = torch.tensor([x[0] for x in test], dtype=torch.int32, device=m_inc.device)
     q_r = torch.tensor([x[1] for x in test], dtype=torch.int32, device=m_inc.device)
     p1_i, n1_i = m_inc.ca3.score_1hop_batch_gpu(q_h, q_r)
     p1_r, n1_r = m_ref.ca3.score_1hop_batch_gpu(q_h, q_r)
     diff_1hop = max(float((p1_i - p1_r).abs().max().item()), float((n1_i - n1_r).abs().max().item()))
 
-    r2_i, r3_i = m_inc.pfc_bg.score_tail_ripple_batch_gpu(q_h[:256], q_r[:256])
-    r2_r, r3_r = m_ref.pfc_bg.score_tail_ripple_batch_gpu(q_h[:256], q_r[:256])
-    diff_ripple = max(float((r2_i - r2_r).abs().max().item()), float((r3_i - r3_r).abs().max().item()))
+    diff_ripple = 0.0
+    for s0 in range(0, len(test), 256):
+        s1 = min(len(test), s0 + 256)
+        r2_i, r3_i = m_inc.pfc_bg.score_tail_ripple_batch_gpu(q_h[s0:s1], q_r[s0:s1])
+        r2_r, r3_r = m_ref.pfc_bg.score_tail_ripple_batch_gpu(q_h[s0:s1], q_r[s0:s1])
+        diff_ripple = max(
+            diff_ripple,
+            float((r2_i - r2_r).abs().max().item()),
+            float((r3_i - r3_r).abs().max().item()),
+        )
 
     # Also verify lazy pair_index rebuild exactness!
     m_inc.ca3.sync_gpu(need_pair_index=True)
@@ -671,7 +815,11 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
 def main() -> None:
     out_path = ROOT / "NSR" / "Results" / "hpr_bench_ccf_a_rigor.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    if "--part-a-only" in sys.argv and out_path.exists():
+    if "--part-ac-only" in sys.argv and out_path.exists():
+        results = json.loads(out_path.read_text(encoding="utf-8"))
+        results["part_c_gpu_inc_parity"] = run_part_c_incremental_gpu_sync_parity()
+        results["part_a_oof_rigorous_baselines"] = run_part_a_oof_rigorous_baselines()
+    elif "--part-a-only" in sys.argv and out_path.exists():
         results = json.loads(out_path.read_text(encoding="utf-8"))
         results["part_a_oof_rigorous_baselines"] = run_part_a_oof_rigorous_baselines()
     elif "--part-b-only" in sys.argv and out_path.exists():

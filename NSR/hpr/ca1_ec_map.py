@@ -19,7 +19,8 @@ Biologically grounded in:
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -189,6 +190,10 @@ class CA1ECPredictiveMap:
 
         # Learn Multi-Scale Entity-ID-Invariant CA1 Relational Role Fields Psi_role [N, S * K]
         self._fit_ca1_role_fields(P_sym)
+        # Cache exact baseline subspace residual right after fit() so Davis-Kahan drift delta starts at 0.0!
+        self._baseline_subspace_residual = 0.0
+        base_dk = self.compute_spectral_drift_residual()
+        self._baseline_subspace_residual = float(base_dk["subspace_residual_fro"])
         return self
 
     @torch.no_grad()
@@ -399,6 +404,7 @@ class CA1ECPredictiveMap:
         new_edges: Sequence[Tuple[int, int, int]],
         *,
         disjoint_graph: bool = False,
+        remap_velocity_ops: bool = False,
         seed: int = 42,
     ) -> None:
         """Place brand-new UNSEEN entities onto the CA1-EC Cognitive Map with ZERO retraining!
@@ -431,14 +437,20 @@ class CA1ECPredictiveMap:
         self.N = N_new
 
         if disjoint_graph:
-            # Transfer learned role prototypes & recompute ONLY entity-side CA1 roles on the disjoint graph!
+            # Transfer learned role prototypes & recompute local CA1-EC map on the disjoint graph!
             saved_mu_tail = self.mu_tail_role.clone() if self.mu_tail_role is not None else None
             saved_mu_head = self.mu_head_role.clone() if self.mu_head_role is not None else None
             saved_spec = self.role_spec.clone() if self.role_spec is not None else None
             saved_hom = self.rel_homophily.clone() if self.rel_homophily is not None else None
-            # Build local spectral grid for SR proximity on the disjoint graph (NO refitting T_r since entity space changed!)
-            self.fit(seed=seed, compute_velocity_ops=False)
-            self.T_rel = None  # Grid basis rotated on disjoint graph -> rely on transferred CA1 Role + SR + PFC-BG Ripple!
+            # Biological hippocampal remapping:
+            #   * remap_velocity_ops=False: pure zero-shot transfer (T_rel = None, relies on CA1 Role + SR + PFC-BG Ripple)
+            #   * remap_velocity_ops=True:  local closed-form ridge velocity operators T_r^(2) on G_2's support edges
+            #     (zero backprop, zero test edges, keeping cortical C, W_RR±, mu_role, and W_pc 100% frozen from G_1!)
+            self.fit(seed=seed, compute_velocity_ops=bool(remap_velocity_ops))
+            if not remap_velocity_ops:
+                self.T_rel = None
+                self.A_inv = None
+                self._T_rel64 = None
             if saved_mu_tail is not None:
                 self.mu_tail_role = saved_mu_tail
             if saved_mu_head is not None:
@@ -568,3 +580,89 @@ class CA1ECPredictiveMap:
         s_sr[b_idx, h64] = 0.0
         s_role[b_idx, h64] = 0.0
         return s_grid, s_sr, s_role
+
+    # ------------------------------------------------------------------
+    # 7. Davis-Kahan Observable Spectral Drift Residual & Adaptive Sleep Trigger
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def compute_spectral_drift_residual(self) -> Dict[str, float]:
+        """Compute exact Davis-Kahan observable subspace residual of frozen V_grid under live CA3 graph!
+
+        Under Theorem 1 (Davis-Kahan sin-Theta perturbation):
+            R_sub = || P'_lazy V - V (V^T P'_lazy V) ||_F / || V ||_F
+        equals 0 when V spans an exact invariant subspace of P'_lazy, and grows monotonically
+        with streaming topological perturbation ||Delta P||_F / delta_d.
+        Requires ONE sparse SpMM + ONE d x d matmul (~2-5 ms on GPU, ZERO eigendecomposition!).
+        """
+        self.ca3.sync_gpu()
+        if self.V_grid is None or self.V_grid.numel() == 0:
+            return {"subspace_residual_fro": 0.0, "rayleigh_eig_drift_rms": 0.0, "probe_ms": 0.0}
+        dev = self.device
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        P_sym, _ = self._build_p_sym_sparse()
+        V = self.V_grid
+        # Align row count if N grew slightly without refresh
+        N_cur = int(self.ca3.N)
+        if V.shape[0] < N_cur:
+            V_pad = torch.zeros((N_cur, V.shape[1]), dtype=V.dtype, device=dev)
+            V_pad[: V.shape[0]] = V
+            V = V_pad
+        elif V.shape[0] > N_cur:
+            V = V[:N_cur]
+        PV = 0.5 * V + 0.5 * torch.sparse.mm(P_sym, V)
+        # Orthonormalize V projection cleanly (exact V^T V = I for fixed basis, safe under Nyström extensions)
+        G = V.t() @ V
+        M_ray = V.t() @ PV
+        # Projected component V @ (G^-1 M_ray) -> exact orthogonal projection onto span(V)
+        try:
+            proj_coeff = torch.linalg.solve(G + 1e-6 * torch.eye(G.shape[0], device=dev), M_ray)
+        except Exception:
+            proj_coeff = M_ray
+        resid = PV - V @ proj_coeff
+        v_norm = float(V.norm().clamp(min=1e-12).item())
+        res_fro = float(resid.norm().item()) / v_norm
+        ray_eigs = torch.diagonal(proj_coeff)
+        if self.eigvals is not None and self.eigvals.numel() == ray_eigs.numel():
+            eig_rms = float((ray_eigs - self.eigvals).pow(2).mean().sqrt().item())
+        else:
+            eig_rms = 0.0
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        probe_ms = (time.perf_counter() - t0) * 1000.0
+        base_r = float(getattr(self, "_baseline_subspace_residual", 0.0))
+        delta_r = max(0.0, res_fro - base_r)
+        return {
+            "subspace_residual_fro": round(res_fro, 6),
+            "baseline_residual_fro": round(base_r, 6),
+            "delta_subspace_residual_fro": round(delta_r, 6),
+            "rayleigh_eig_drift_rms": round(eig_rms, 6),
+            "probe_ms": round(probe_ms, 3),
+        }
+
+    @torch.no_grad()
+    def adaptive_refresh_if_drifted(
+        self,
+        *,
+        residual_threshold: float = 0.015,
+        seed: int = 42,
+    ) -> Dict[str, Any]:
+        """Theory-driven sleep trigger: refresh grid + velocity operators ONLY if delta Davis-Kahan residual > threshold."""
+        probe = self.compute_spectral_drift_residual()
+        triggered = probe["delta_subspace_residual_fro"] > float(residual_threshold)
+        refresh_sec = 0.0
+        if triggered:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            self.fit(seed=seed, compute_velocity_ops=True)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            refresh_sec = time.perf_counter() - t0
+        return {
+            **probe,
+            "threshold": float(residual_threshold),
+            "triggered": bool(triggered),
+            "refresh_sec": round(refresh_sec, 4),
+        }

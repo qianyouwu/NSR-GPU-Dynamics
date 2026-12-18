@@ -423,9 +423,15 @@ def main() -> None:
         # 1. Official Transductive
         t0 = time.perf_counter()
         hpr = HPRModel(N, M, cfg).fit(train_all, seed=42, consolidate_pc=True)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         hpr_fit_s = time.perf_counter() - t0
+        te_tr0 = time.perf_counter()
         hpr_tr, rr_hpr_tr_t, rr_hpr_tr_m = _eval_hpr_both_directions(hpr, test_all, known_t, known_h, M, bs)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         hpr_tr["fit_sec"] = round(hpr_fit_s, 2)
+        hpr_tr["eval_sec"] = round(time.perf_counter() - te_tr0, 2)
         del hpr
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -433,10 +439,11 @@ def main() -> None:
         ab_tr, ab_tr_rrs = _run_anyburl_experiment(
             jar, train_all, train_all, valid_all, test_all, known_t, known_h, N, snaps, workers
         )
+        head_cl_tr = np.asarray([h for h, _r, _t in test_all], dtype=np.int64)
         sig_tr = {}
         for sk, (ab_rt, ab_rm) in ab_tr_rrs.items():
-            sig_tr[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_tr_m, ab_rm)
-            sig_tr[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_tr_t, ab_rt)
+            sig_tr[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_tr_m, ab_rm, clusters=head_cl_tr)
+            sig_tr[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_tr_t, ab_rt, clusters=head_cl_tr)
         results["transductive"][name] = {"hpr": hpr_tr, **ab_tr, "paired_sig": sig_tr}
         print(
             f"  [Transductive {name:9s}] HPR({hpr_fit_s:.1f}s): Tail={hpr_tr['tail']['MRR']:.4f} Mean={hpr_tr['mean_MRR']:.4f} | "
@@ -460,15 +467,25 @@ def main() -> None:
         support = [(h, r, t) for h, r, t in train_all if (h in held or t in held)]
         test_ind = [(h, r, t) for h, r, t in test_all if (h in held or t in held)]
 
-        # HPR zero-retrain projection
+        # HPR zero-retrain projection + exact end-to-end eval timing
         t1 = time.perf_counter()
         hpr_i = HPRModel(N, M, cfg).fit(train_seen, seed=42, consolidate_pc=True)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         tp0 = time.perf_counter()
         hpr_i.inductive_project(N, support, disjoint_graph=False, seed=42)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         proj_s = time.perf_counter() - tp0
+        te0 = time.perf_counter()
         hpr_ind, rr_hpr_ind_t, rr_hpr_ind_m = _eval_hpr_both_directions(hpr_i, test_ind, known_t, known_h, M, bs)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        eval_s = time.perf_counter() - te0
         hpr_ind["fit_seen_sec"] = round(time.perf_counter() - t1, 2)
         hpr_ind["proj_sec"] = round(proj_s, 4)
+        hpr_ind["eval_sec"] = round(eval_s, 4)
+        hpr_ind["total_ind_sec"] = round(proj_s + eval_s, 4)
         del hpr_i
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -477,10 +494,11 @@ def main() -> None:
         ab_ind, ab_ind_rrs = _run_anyburl_experiment(
             jar, train_seen, train_seen + support, valid_all, test_ind, known_t, known_h, N, snaps, workers
         )
+        head_cl_ind = np.asarray([h for h, _r, _t in test_ind], dtype=np.int64)
         sig_ind = {}
         for sk, (ab_rt, ab_rm) in ab_ind_rrs.items():
-            sig_ind[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_ind_m, ab_rm)
-            sig_ind[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_ind_t, ab_rt)
+            sig_ind[f"hpr_vs_{sk}_mean"] = paired_bootstrap_ci(rr_hpr_ind_m, ab_rm, clusters=head_cl_ind)
+            sig_ind[f"hpr_vs_{sk}_tail"] = paired_bootstrap_ci(rr_hpr_ind_t, ab_rt, clusters=head_cl_ind)
         results["partial_inductive_seed42"][name] = {
             "n_held_entities": len(held),
             "n_eligible_deg2": len(elig),

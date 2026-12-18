@@ -155,11 +155,16 @@ class HPRModel:
         new_edges: Sequence[Triple],
         *,
         disjoint_graph: bool = False,
+        remap_velocity_ops: bool = False,
         seed: int = 42,
     ) -> "HPRModel":
         """Project unseen entities onto CA1-EC Cognitive Map & CA3 with ZERO retraining."""
         self.ca1_ec.project_inductive_entities(
-            new_num_entities, new_edges, disjoint_graph=disjoint_graph, seed=seed
+            new_num_entities,
+            new_edges,
+            disjoint_graph=disjoint_graph,
+            remap_velocity_ops=remap_velocity_ops,
+            seed=seed,
         )
         self.N = self.ca3.N
         return self

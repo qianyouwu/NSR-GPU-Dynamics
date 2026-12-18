@@ -605,6 +605,8 @@ class PFCBasalGangliaRipple:
                 return base * math.exp(float(map_guide_beta) * sim)
             if guide_mode == "degree":
                 return base / (1.0 + 0.1 * _deg_ent(x))
+            if guide_mode == "high_degree":
+                return base * (1.0 + 0.1 * _deg_ent(x))
             return base
 
         fwd_best: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = {}
@@ -1293,24 +1295,33 @@ class PFCBasalGangliaRipple:
             return w_path * torch.pow(nxt_deg.clamp(min=1.0), -max(0.5, float(deg_rho)))
         if guide_mode == "map_guided":
             # Exact same base as Blind (w_path), multiplied ONLY by closed-loop CA1-EC geometric foresight!
-            # (So any gain over Blind is 100% attributable to continuous-map guidance inside discrete SWR!)
+            # Vectorized via unique (b, r_next[, r_next2]) backward projection:
+            #   <Phi_grid[x] T_r2 [T_r3], g_b> = <Phi_grid[x], g_b [T_r3^T] T_r2^T>
+            # Reduces bmm count by ~100-200x (eliminates 100GB+ redundant T_rel indexing!).
             base = w_path
             bonus = torch.ones_like(w_path)
-            # 1. Entorhinal Velocity Path-Integration Consistency:
-            #    Depth-2: cos(Phi_grid[x] @ T_{r2}, yhat_q[b])
-            #    Depth-3: cos(Phi_grid[x] @ T_{r2} @ T_{r3}, yhat_q[b])
             if goal_grid_vec is not None and phi_grid is not None and T_rel is not None:
-                n_cand = int(x_ents.numel())
-                ec_sim = torch.zeros(n_cand, dtype=torch.float32, device=x_ents.device)
-                ch = 32768
-                for c0 in range(0, n_cand, ch):
-                    c1 = min(n_cand, c0 + ch)
-                    gx = phi_grid[x_ents[c0:c1]]
-                    pred = torch.bmm(gx.unsqueeze(1), T_rel[r_next[c0:c1]]).squeeze(1)
-                    if r_next2 is not None:
-                        pred = torch.bmm(pred.unsqueeze(1), T_rel[r_next2[c0:c1]]).squeeze(1)
-                    pred = pred / torch.clamp(pred.norm(dim=1, keepdim=True), min=1e-12)
-                    ec_sim[c0:c1] = (pred * goal_grid_vec[b_idx[c0:c1]]).sum(dim=1).clamp(min=0.0)
+                K = int(T_rel.shape[0])
+                if r_next2 is None:
+                    u_key = b_idx * K + r_next
+                else:
+                    u_key = (b_idx * K + r_next) * K + r_next2
+                uniq_keys, inv_idx = torch.unique(u_key, return_inverse=True)
+                if r_next2 is None:
+                    u_b = torch.div(uniq_keys, K, rounding_mode="floor")
+                    u_r1 = uniq_keys - u_b * K
+                    # q_back[u] = g_{u_b} @ T_{u_r1}^T = (T_{u_r1} @ g_{u_b}^T)^T
+                    q_back = torch.bmm(T_rel[u_r1], goal_grid_vec[u_b].unsqueeze(2)).squeeze(2)
+                else:
+                    u_br1 = torch.div(uniq_keys, K, rounding_mode="floor")
+                    u_r2 = uniq_keys - u_br1 * K
+                    u_b = torch.div(u_br1, K, rounding_mode="floor")
+                    u_r1 = u_br1 - u_b * K
+                    # q_back[u] = g_{u_b} @ T_{u_r2}^T @ T_{u_r1}^T
+                    tmp = torch.bmm(T_rel[u_r2], goal_grid_vec[u_b].unsqueeze(2))  # [U, d, 1]
+                    q_back = torch.bmm(T_rel[u_r1], tmp).squeeze(2)
+                q_back = q_back / torch.clamp(q_back.norm(dim=1, keepdim=True), min=1e-12)
+                ec_sim = (phi_grid[x_ents] * q_back[inv_idx]).sum(dim=1).clamp(min=0.0)
                 bonus = bonus + float(alpha_ec) * ec_sim
             # 2. CA1 Multi-Scale SR Goal-Region Proximity: Phi_sr[x] . bar_s_q[b]
             if goal_sr_vec is not None and phi_sr is not None:
@@ -1338,6 +1349,7 @@ class PFCBasalGangliaRipple:
         mu_head_role: Optional[torch.Tensor] = None,
         alpha_ec: float = 4.0,
         alpha_sr: float = 2.0,
+        skip_depth2: bool = False,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Fast GPU Striatal-Gated Recursive Ripple returning (s_rip2 [B, N], s_rip3plus [B, N]).
 
@@ -1367,7 +1379,7 @@ class PFCBasalGangliaRipple:
         r_hi = self.d_out_indptr[r64 + 1].to(torch.int64)
         r_cnt = r_hi - r_lo
         tot_r = int(r_cnt.sum().item())
-        if tot_r > 0:
+        if tot_r > 0 and not skip_depth2:
             b_r = torch.repeat_interleave(torch.arange(B, dtype=torch.int64, device=dev), r_cnt)
             seg0 = torch.cumsum(r_cnt, dim=0) - r_cnt
             idx_r = r_lo[b_r] + (torch.arange(tot_r, device=dev) - seg0[b_r])
