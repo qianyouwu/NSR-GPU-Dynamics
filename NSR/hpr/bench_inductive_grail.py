@@ -66,11 +66,39 @@ DISPLAY_NAME = {
 }
 
 
+def _ensure_grail_repo() -> Path:
+    """Clone kkteru/grail shallowly once (or reuse cache) to avoid raw.githubusercontent.com 503s."""
+    repo_dir = GRAIL_CACHE / "grail_repo"
+    if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
+        return repo_dir / "data"
+    GRAIL_CACHE.mkdir(parents=True, exist_ok=True)
+    for attempt in range(4):
+        try:
+            subprocess.run(
+                ["git", "clone", "--depth", "1", "https://github.com/kkteru/grail.git", str(repo_dir)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+            )
+            if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
+                return repo_dir / "data"
+        except Exception:
+            time.sleep(2 * (attempt + 1))
+    return GRAIL_CACHE
+
+
 def _download_file(url: str, dst: Path) -> None:
     if dst.exists() and dst.stat().st_size > 0:
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
-    urllib.request.urlretrieve(url, str(dst))
+    last_err: Optional[Exception] = None
+    for attempt in range(5):
+        try:
+            urllib.request.urlretrieve(url, str(dst))
+            if dst.exists() and dst.stat().st_size > 0:
+                return
+        except Exception as e:
+            last_err = e
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Failed to download {url}: {last_err}")
 
 
 def _read_txt_triples(path: Path) -> List[Tuple[str, str, str]]:
@@ -84,8 +112,9 @@ def _read_txt_triples(path: Path) -> List[Tuple[str, str, str]]:
 
 def load_grail_split(split_key: str) -> Dict[str, Any]:
     """Download & index official kkteru/grail transductive G_1 and disjoint inductive G_2."""
-    d_tr = GRAIL_CACHE / split_key
-    d_in = GRAIL_CACHE / f"{split_key}_ind"
+    data_root = _ensure_grail_repo()
+    d_tr = data_root / split_key
+    d_in = data_root / f"{split_key}_ind"
     for fn in ("train.txt", "valid.txt", "test.txt"):
         _download_file(f"{GRAIL_RAW_BASE}/{split_key}/{fn}", d_tr / fn)
         _download_file(f"{GRAIL_RAW_BASE}/{split_key}_ind/{fn}", d_in / fn)
