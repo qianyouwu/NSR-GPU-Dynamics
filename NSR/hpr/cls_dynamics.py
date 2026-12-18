@@ -1572,14 +1572,18 @@ class HPRCLSDynamics:
             all_rep = old_anchors + new_wake if (n_old > 0 and n_new > 0) else list(live_set)
             if self.Phi_grid is not None and self.T_slow is not None and len(all_rep) > 0:
                 ea = np.asarray(all_rep, dtype=np.int64)
-                eh = torch.from_numpy(ea[:, 0]).to(self.device)
-                er = torch.from_numpy(ea[:, 1]).to(self.device)
-                et = torch.from_numpy(ea[:, 2]).to(self.device)
-                ph = self.Phi_grid[eh]
-                pt = self.Phi_grid[et]
-                pred = torch.bmm(ph.unsqueeze(1), self.T_slow[er].transpose(1, 2)).squeeze(1)
-                cos = (pred * pt).sum(dim=1) / (pred.norm(dim=1).clamp(min=1e-6) * pt.norm(dim=1).clamp(min=1e-6))
-                surp = (1.0 - cos.clamp(-1.0, 1.0)).clamp(min=0.05)
+                surp_chunks = []
+                for s0 in range(0, len(ea), 4096):
+                    s1 = min(len(ea), s0 + 4096)
+                    eh = torch.from_numpy(ea[s0:s1, 0]).to(self.device)
+                    er = torch.from_numpy(ea[s0:s1, 1]).to(self.device)
+                    et = torch.from_numpy(ea[s0:s1, 2]).to(self.device)
+                    ph = self.Phi_grid[eh]
+                    pt = self.Phi_grid[et]
+                    pred = torch.bmm(ph.unsqueeze(1), self.T_slow[er].transpose(1, 2)).squeeze(1)
+                    cos = (pred * pt).sum(dim=1) / (pred.norm(dim=1).clamp(min=1e-6) * pt.norm(dim=1).clamp(min=1e-6))
+                    surp_chunks.append((1.0 - cos.clamp(-1.0, 1.0)).clamp(min=0.05))
+                surp = torch.cat(surp_chunks, dim=0)
                 surp = (surp / surp.mean().clamp(min=1e-6)).cpu().tolist()
                 replay_edges = all_rep
                 replay_w = [float(x) for x in surp]
