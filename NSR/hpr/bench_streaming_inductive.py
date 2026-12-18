@@ -52,9 +52,9 @@ from evaluate import build_filter_known, evaluate_filtered_tail, load_dataset  #
 from hpr import HPRConfig, HPRModel  # noqa: E402
 from hpr.bench_anyburl import (  # noqa: E402
     _build_head_known,
-    _ensure_anyburl_jar,
     _parse_and_eval_anyburl_predictions,
     _write_triples_tsv,
+    ensure_anyburl_jar,
 )
 
 
@@ -235,7 +235,7 @@ def _make_4wave_streaming_inductive_schedule(
 
 def run_part_2_streaming_inductive_benchmark() -> Dict[str, Any]:
     print("\n=== Part 2: New Flagship Benchmark — 4-Wave Streaming Inductive KG Reasoning ===", flush=True)
-    jar = _ensure_anyburl_jar()
+    jar = ensure_anyburl_jar()
     out: Dict[str, Any] = {"anyburl_jar": jar.name, "datasets": {}}
 
     for name, dk_tau, ab_sec in (("KINSHIP", 0.015, 10), ("WN18RR", 0.015, 20), ("FB15K-237", 0.015, 30)):

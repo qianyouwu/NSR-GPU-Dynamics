@@ -42,8 +42,8 @@ from evaluate import build_filter_known  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402
 from hpr.bench_anyburl import (  # noqa: E402
     _build_head_known,
-    _ensure_anyburl_jar,
     _run_anyburl_experiment,
+    ensure_anyburl_jar,
 )
 from hpr.bench_map_guided_swr import paired_bootstrap_ci  # noqa: E402
 
@@ -285,7 +285,7 @@ def _eval_nsr_fair_disjoint(
 
 def main() -> None:
     print("=== P1-4: Standard Fully-Inductive KG Benchmarks (GraIL WN18RR_v1..v4 & FB15K-237_v1..v4) ===", flush=True)
-    jar = _ensure_anyburl_jar()
+    jar = ensure_anyburl_jar()
     ab_sec = 20  # 8 threads on small 2K-13K edge GraIL graphs converges cleanly in 20s!
     results: Dict[str, Any] = {
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
