@@ -1,0 +1,298 @@
+{
+  "device": "NVIDIA A100-SXM4-40GB",
+  "part_a_compute_pareto_roles_tier1": {
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "datasets": {
+      "WN18RR": {
+        "tau_dk": 0.058469,
+        "aggregate_3seeds": {
+          "fast_roles_only": {
+            "mean_new_online_MRR": 0.3258,
+            "std_new": 0.0049,
+            "final_old_online_MRR": 0.4108,
+            "std_old": 0.0202,
+            "hmean_online": 0.3632,
+            "mean_adapt_sec": 1.673,
+            "mean_total_sec": 8.659,
+            "adapt_speedup_vs_always": 1.87,
+            "mean_consolidations": 0.0,
+            "mean_shock_f1": 0.0,
+            "utility_tot_a50_l02": 0.3522,
+            "utility_adapt_a50_l02": 0.3576
+          },
+          "fast_both_fixed_basis": {
+            "mean_new_online_MRR": 0.3276,
+            "std_new": 0.0051,
+            "final_old_online_MRR": 0.4046,
+            "std_old": 0.0203,
+            "hmean_online": 0.3619,
+            "mean_adapt_sec": 2.152,
+            "mean_total_sec": 10.409,
+            "adapt_speedup_vs_always": 1.46,
+            "mean_consolidations": 0.0,
+            "mean_shock_f1": 0.0,
+            "utility_tot_a50_l02": 0.3467,
+            "utility_adapt_a50_l02": 0.3524
+          },
+          "always_consolidate": {
+            "mean_new_online_MRR": 0.3262,
+            "std_new": 0.0054,
+            "final_old_online_MRR": 0.4019,
+            "std_old": 0.0208,
+            "hmean_online": 0.36,
+            "mean_adapt_sec": 3.135,
+            "mean_total_sec": 10.722,
+            "adapt_speedup_vs_always": 1.0,
+            "mean_consolidations": 8.0,
+            "mean_shock_f1": 0.545,
+            "utility_tot_a50_l02": 0.3441,
+            "utility_adapt_a50_l02": 0.3441
+          },
+          "periodic_roles_tier1": {
+            "mean_new_online_MRR": 0.3272,
+            "std_new": 0.0065,
+            "final_old_online_MRR": 0.4019,
+            "std_old": 0.0208,
+            "hmean_online": 0.3606,
+            "mean_adapt_sec": 2.371,
+            "mean_total_sec": 10.162,
+            "adapt_speedup_vs_always": 1.32,
+            "mean_consolidations": 3.0,
+            "mean_shock_f1": 0.333,
+            "utility_tot_a50_l02": 0.3456,
+            "utility_adapt_a50_l02": 0.3494
+          },
+          "hpr_dual_timescale_roles_tier1": {
+            "mean_new_online_MRR": 0.329,
+            "std_new": 0.0065,
+            "final_old_online_MRR": 0.4019,
+            "std_old": 0.0208,
+            "hmean_online": 0.3617,
+            "mean_adapt_sec": 2.278,
+            "mean_total_sec": 9.076,
+            "adapt_speedup_vs_always": 1.38,
+            "mean_consolidations": 3.0,
+            "mean_shock_f1": 1.0,
+            "utility_tot_a50_l02": 0.3486,
+            "utility_adapt_a50_l02": 0.351
+          }
+        }
+      },
+      "FB15K-237": {
+        "tau_dk": 0.028157,
+        "aggregate_3seeds": {
+          "fast_roles_only": {
+            "mean_new_online_MRR": 0.3209,
+            "std_new": 0.0129,
+            "final_old_online_MRR": 0.2729,
+            "std_old": 0.0191,
+            "hmean_online": 0.2946,
+            "mean_adapt_sec": 4.943,
+            "mean_total_sec": 14.718,
+            "adapt_speedup_vs_always": 2.8,
+            "mean_consolidations": 0.0,
+            "mean_shock_f1": 0.0,
+            "utility_tot_a50_l02": 0.2844,
+            "utility_adapt_a50_l02": 0.2897
+          },
+          "fast_both_fixed_basis": {
+            "mean_new_online_MRR": 0.339,
+            "std_new": 0.0124,
+            "final_old_online_MRR": 0.2441,
+            "std_old": 0.0156,
+            "hmean_online": 0.2836,
+            "mean_adapt_sec": 13.716,
+            "mean_total_sec": 21.409,
+            "adapt_speedup_vs_always": 1.01,
+            "mean_consolidations": 0.0,
+            "mean_shock_f1": 0.0,
+            "utility_tot_a50_l02": 0.2734,
+            "utility_adapt_a50_l02": 0.2717
+          },
+          "always_consolidate": {
+            "mean_new_online_MRR": 0.3287,
+            "std_new": 0.0164,
+            "final_old_online_MRR": 0.3003,
+            "std_old": 0.0211,
+            "hmean_online": 0.3136,
+            "mean_adapt_sec": 13.83,
+            "mean_total_sec": 23.569,
+            "adapt_speedup_vs_always": 1.0,
+            "mean_consolidations": 8.0,
+            "mean_shock_f1": 0.545,
+            "utility_tot_a50_l02": 0.2945,
+            "utility_adapt_a50_l02": 0.2945
+          },
+          "periodic_roles_tier1": {
+            "mean_new_online_MRR": 0.3299,
+            "std_new": 0.0161,
+            "final_old_online_MRR": 0.3003,
+            "std_old": 0.0211,
+            "hmean_online": 0.314,
+            "mean_adapt_sec": 8.532,
+            "mean_total_sec": 18.841,
+            "adapt_speedup_vs_always": 1.62,
+            "mean_consolidations": 3.33,
+            "mean_shock_f1": 0.413,
+            "utility_tot_a50_l02": 0.2991,
+            "utility_adapt_a50_l02": 0.3028
+          },
+          "hpr_dual_timescale_roles_tier1": {
+            "mean_new_online_MRR": 0.3374,
+            "std_new": 0.0135,
+            "final_old_online_MRR": 0.3003,
+            "std_old": 0.0211,
+            "hmean_online": 0.3175,
+            "mean_adapt_sec": 8.777,
+            "mean_total_sec": 18.05,
+            "adapt_speedup_vs_always": 1.58,
+            "mean_consolidations": 3.33,
+            "mean_shock_f1": 0.952,
+            "utility_tot_a50_l02": 0.3035,
+            "utility_adapt_a50_l02": 0.3062
+          }
+        }
+      }
+    }
+  },
+  "part_b_equal_edge_count_6wave_stream": {
+    "k_edges_per_wave_exact": 4000,
+    "val_tau_dk": 0.031033,
+    "val_benign_dk": [
+      0.021675,
+      0.017022,
+      0.014373
+    ],
+    "val_high_drift_dk": [
+      0.053383,
+      0.04345,
+      0.04039
+    ],
+    "patterns": {
+      "42": [
+        false,
+        true,
+        false,
+        true,
+        false,
+        true
+      ],
+      "43": [
+        true,
+        false,
+        false,
+        true,
+        true,
+        false
+      ],
+      "44": [
+        false,
+        false,
+        true,
+        true,
+        false,
+        true
+      ]
+    },
+    "aggregate_3seeds": {
+      "no_refresh": {
+        "mean_6wave_MRR": 0.3619,
+        "final_wave6_MRR": 0.4019,
+        "mean_triggers_of_6": 0.0,
+        "mean_high_drift_F1": 0.0,
+        "mean_adapt_sec": 19.673,
+        "triggered_waves_per_seed": [
+          [],
+          [],
+          []
+        ]
+      },
+      "edge_count_every_8000": {
+        "mean_6wave_MRR": 0.3759,
+        "final_wave6_MRR": 0.4278,
+        "mean_triggers_of_6": 3.0,
+        "mean_high_drift_F1": 0.667,
+        "mean_adapt_sec": 20.456,
+        "triggered_waves_per_seed": [
+          [
+            2,
+            4,
+            6
+          ],
+          [
+            2,
+            4,
+            6
+          ],
+          [
+            2,
+            4,
+            6
+          ]
+        ]
+      },
+      "dk_adaptive_equal_edges": {
+        "mean_6wave_MRR": 0.3764,
+        "final_wave6_MRR": 0.4278,
+        "mean_triggers_of_6": 3.33,
+        "mean_high_drift_F1": 0.841,
+        "mean_adapt_sec": 19.921,
+        "triggered_waves_per_seed": [
+          [
+            2,
+            4,
+            6
+          ],
+          [
+            1,
+            4,
+            6
+          ],
+          [
+            2,
+            3,
+            4,
+            6
+          ]
+        ]
+      },
+      "always_6of6": {
+        "mean_6wave_MRR": 0.3781,
+        "final_wave6_MRR": 0.4278,
+        "mean_triggers_of_6": 6.0,
+        "mean_high_drift_F1": 0.667,
+        "mean_adapt_sec": 20.692,
+        "triggered_waves_per_seed": [
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        ]
+      }
+    }
+  }
+}
