@@ -29,13 +29,26 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT / "NSR" / "NSR_assistant") not in sys.path:
+    sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 
-from NSR.hpr.bench_inductive_grail import SPLITS as GRAIL_SPLITS, load_grail_split
-from NSR.hpr.bench_map_guided_swr import paired_bootstrap_ci
-from NSR.hpr.bench_standard_kgs import build_filter_known, load_kg_dataset
-from NSR.hpr.cls_dynamics import CLSDynamicsConfig, HPRCLSDynamics
-from NSR.hpr.config import HPRConfig
-from NSR.hpr.model import HPRModel
+from evaluate import build_filter_known, load_dataset  # noqa: E402
+from NSR.hpr.bench_inductive_grail import SPLITS as GRAIL_SPLITS, load_grail_split  # noqa: E402
+from NSR.hpr.bench_map_guided_swr import paired_bootstrap_ci  # noqa: E402
+from NSR.hpr.cls_dynamics import CLSDynamicsConfig, HPRCLSDynamics  # noqa: E402
+from NSR.hpr.config import HPRConfig  # noqa: E402
+from NSR.hpr.model import HPRModel  # noqa: E402
+
+
+def load_kg_dataset(name: str) -> Dict[str, Any]:
+    data = load_dataset(name, None)
+    return {
+        "N": int(data["N"]),
+        "M": int(data["M"]),
+        "train": list(dict.fromkeys(data["train"])),
+        "valid": list(data["valid"]),
+        "test": list(data["test"]),
+    }
 
 
 def _auroc(y_true: np.ndarray, y_score: np.ndarray) -> float:
