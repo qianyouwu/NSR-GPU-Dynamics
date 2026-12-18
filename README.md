@@ -1,200 +1,156 @@
 <div align="center">
 
-<img src="docs/assets/nsr-logo.png" width="130" alt="Neural Structural Reasoner logo">
+<img src="docs/assets/nsr-logo.png" width="120" alt="NSR logo">
 
-# Neural Structural Reasoner
+# NSR-GPU-Dynamics
 
-### A Brain-inspired Architecture for Reasoning over Structured Knowledge
+### Faithful GPU Neural Dynamics, True Base+Delta Streaming, Eq. (8) Aggregation Fix & Bio-Inspired Successors for Neural Structural Reasoner
 
-**NeurIPS 2026 · Poster**
+**Extended Research & Systems Fork by [Qianyou Wu (巫谦佑)](https://github.com/qianyouwu)**  
+Built upon the NeurIPS 2026 paper **Neural Structural Reasoner** ([`navbrainlab/Neural-Structural-Reasoner-NSR`](https://github.com/navbrainlab/Neural-Structural-Reasoner-NSR) by Zixing Jia, Yuhang Pan, and Ni Ji)
 
-[Zixing Jia](https://horserunningwild.github.io/)<sup>1,2,3,4,*</sup> ·
-Yuhang Pan<sup>1,2,3,*</sup> ·
-[Ni Ji](https://cibr.ac.cn/teamDetail/cibrTeamteam/7eaf96c5b298444b84328680fb1b7a15/Ni%20Ji)<sup>1,2,3,†</sup>
-
-<sup>* Equal contribution · † Corresponding author</sup>
-
-**[Paper](https://arxiv.org/abs/2609.36620)** ·
-**[Project](https://horserunningwild.github.io/NSR/project/)** ·
-**[Interactive Blog](https://horserunningwild.github.io/NSR/)** ·
-**[Video](https://horserunningwild.github.io/NSR/project/#presentation)** ·
-**[Slides](https://horserunningwild.github.io/NSR/assets/neurips-slides.pptx)**
+[![Original Paper](https://img.shields.io/badge/Original_Paper-arXiv:2609.36620-b31b1b.svg)](https://arxiv.org/abs/2609.36620)
+[![Upstream Snapshot](https://img.shields.io/badge/Upstream_Baseline-branch:upstream--nsr-2ea44f.svg)](../../tree/upstream-nsr)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 </div>
 
-<details>
-<summary>Author affiliations</summary>
+---
 
-1. Beijing Institute for Brain Research, Chinese Academy of Medical Sciences & Peking Union Medical College
-2. Chinese Institute for Brain Research, Beijing
-3. Beijing Key Laboratory of Brain Science and Brain-Machine Interface
-4. Sun Yat-sen University
+> [!NOTE]
+> **Upstream Attribution & Integrity Guarantee**  
+> This repository is an independent research and GPU systems extension built on top of the official NeurIPS 2026 release of **Neural Structural Reasoner (NSR)** by Zixing Jia, Yuhang Pan, and Ni Ji ([`navbrainlab/Neural-Structural-Reasoner-NSR`](https://github.com/navbrainlab/Neural-Structural-Reasoner-NSR)).
+> - The **100% untouched original upstream repository** is permanently preserved on branch [`upstream-nsr`](../../tree/upstream-nsr) and tag `upstream/nsr-neurips2026` (`git diff upstream-nsr..main` shows every change).
+> - All original reference implementations (`NSR/NSR_Dynamic.py`, `NSR/NSR_Simplified.py`, `NSR/NSR_assistant/evaluate.py`) remain **completely unmodified** on `main` as bit-exact verification oracles.
+
+---
+
+## Repository Branch Guide
+
+To keep engineering acceleration cleanly separated from distinct next-generation neuro-symbolic architectures, active work is organized into **5 clean branches** (with retired exploratory prototypes preserved losslessly via `archive/*` Git tags):
+
+| Branch | Role | Description |
+| :--- | :--- | :--- |
+| **`main`** *(default)* | **Faithful NSR GPU + Streaming** | Zero-loss CUDA faithful ERZ/WTA engine (`NSR_Dynamic_Scalable.py`), Paper Eq. (8) full-path `sum` fix & 3–8 hop dynamics, GPU-resident `Base+Delta` streaming engine (`NSR_Dynamic_Streaming.py`), and same-machine Colab L4 5-seed fair benchmarks. |
+| [`upstream-nsr`](../../tree/upstream-nsr) | **Original Paper Baseline** | Read-only snapshot of upstream `navbrainlab/Neural-Structural-Reasoner-NSR` (NeurIPS 2026 camera-ready). |
+| [`feat/hpr-predictive-map`](../../tree/feat/hpr-predictive-map) | **Next-Gen Architecture (HPR)** | *Hippocampal Predictive-Map & Cortico-Striatal Ripple Reasoner*: dual-stream zero-backprop architecture (CA3–PFC recursive $O(K^2)$ SWR + CA1–EC multi-scale SR/grid/role cognitive map) targeting arbitrary-depth $L=2\dots 10$ chaining, zero-retraining inductive generalization, dynamic Tolman detours, and LOO contradiction auditing. |
+| [`feat/episodic-time-cells`](../../tree/feat/episodic-time-cells) | **Temporal & CLS Replay** | Extends 4-layer `E–R–Z–C` to 6-layer `E–R–Z–B–T–C` with Hippocampal Time Cells (`T`), Episodic Binding (`B`), and Complementary Learning Systems (CLS) sleep replay consolidation. |
+| [`feat/spiking-episodic-nsr`](../../tree/feat/spiking-episodic-nsr) | **Biophysical SNN** | Converts the 6-layer episodic circuit into binary-spike LIF neurons (50 Hz gamma windows), two-compartment NMDA plateau gating, Bi & Poo asymmetric STDP, biological refractory echo cancellation, and TTFS spiking WTA. |
+
+<details>
+<summary>Archived exploratory tags (preserved losslessly without cluttering active branches)</summary>
+
+- `upstream/nsr-neurips2026` — exact original camera-ready snapshot (`e640271`)
+- `archive/gpu-iteration-baseline` — pre-streaming GPU faithful-dynamics milestone (`3ae855f`, merged into `main`)
+- `archive/true-gpu-incremental-streaming` — GPU Base+Delta streaming milestone (`c09d9a2`, merged into `main`)
+- `archive/tem-latent-nsr` — Tolman–Eichenbaum shared structural latent basis prototype (evolved into HPR's CA1–EC stream)
+- `archive/ei-fol-nsr` — Excitatory-Inhibitory dendritic shunting, BetaE FOL engine, and E/I contradiction audit (core E/I mechanisms absorbed into HPR)
+- `archive/backup-dec12-wip` — Dec 12 multi-arch fatbin snapshot
 
 </details>
 
 ---
 
-**NSR represents structured knowledge in neural connectivity and performs reasoning through network dynamics.** Dedicated populations represent entities, entity–relation bindings, relations, and their compositions. Local learning discovers relational structure, while the resulting inference paths can be inspected step by step.
+## Headline Contributions on `main`
 
-![From a knowledge-graph triple to neural connectivity and entity readout](docs/assets/overview.svg)
+All accelerations on `main` preserve **100% faithful neural dynamics** (`W_ZZ` / `W_ZR` / `W_EZ` synapses, 5-step synchronous ERZ evolution, inverse-relation `Z→Z` return hop, and WTA competition) with **zero static adjacency shortcuts** and **bit-exact numerical equivalence** against `NSR/NSR_Dynamic.py`.
 
-*Conceptual overview: encode a fact, preserve its relational structure, and retrieve an entity through the network. This schematic illustrates the mechanism; it is not a recorded activation trace.*
+### 1. Zero-Loss GPU Acceleration & Complexity Reduction (`NSR_Dynamic_Scalable.py` + `nsr_dynamic_scalable.cu`)
+- **Compacted Z-Subspace** $O(N\cdot K) \to O(|T|)$ (unencoded Z cells provably stay identically `0` under $\eta_Z \ge 1.0$, zero generalization loss).
+- **Implicit $O(K^4)/O(K^3)$ C-Layer Operators**: eliminates the `403.8 GB` dense `W_comp_comp_fix = np.eye(K²)` allocation on FB15K-237 with zero-VRAM implicit operators + adaptive sparse CSR rules.
+- **3-Step Decoupled C-Layer Learning & Nsight-Guided 3-Tier CUDA Kernels**: tiny 1-thread/query (`tiny_thread`), shared-memory sub-block (`small_batch`), block-cooperative global arena + exact dense fallback (`sparse_batch`), edge-parallel return hop (`26×` kernel speedup, occupancy `11.8% → 89.3%`), dead-final-step elimination, and pure-GPU CSR Top-K / filtered evaluation.
 
-- **Explicit structure.** Entities retain their identities, and facts are encoded as connections between entity–relation bindings.
-- **Inspectable reasoning.** Relation associations and compositions support inference paths with identifiable intermediate entities and relations.
-- **Efficient learning.** Local learning and an accelerated graph implementation provide competitive link prediction with low reported training times.
+| Scale / Dataset | Stage | Original CPU `NSR_Dynamic` | GPU `NSR_Dynamic_Scalable` | Speedup | Exactness |
+| :--- | :--- | ---: | ---: | ---: | :---: |
+| **KINSHIP** | C-layer / 1,074q eval | `146.30 s` / `17.85 s` | **`0.013 s`** / **`0.011 s`** | **11,254× / 1,623×** | `ΔMRR = 0.0000` |
+| **FB15K-237** | C-layer / 20,438q eval | OOM (`403.8 GB`) | **`0.026 s`** / **`0.185 s`** | — | Verified |
+| **YAGO3-10** | C-layer / 4,982q eval | OOM | **`0.044 s`** / **`0.046 s`** | — | Verified |
+| **20M Edges (2M Entities)** | C-layer / 500q eval | OOM | **`0.318 s`** (`4.12 GB`) / **`2.84 ms`** | — | Hits@1 `98.2%` |
 
-The [academic Project page](https://horserunningwild.github.io/NSR/project/) presents the method, experiments, and talk. The [interactive Blog](https://horserunningwild.github.io/NSR/) explores triple encoding and recorded neural dynamics through hands-on visualizations.
+*(RTX 3060 Laptop 6 GB, 5 paper seeds `[42–46]`; see [docs/dynamic-nsr-progress-report.md](docs/dynamic-nsr-progress-report.md) and [docs/ncu_profiles/ncu_summary.csv](docs/ncu_profiles/ncu_summary.csv).)*
 
-## Model at a glance
+### 2. Paper Eq. (8) Full-Path `sum` Aggregation Fix & $L=3\dots 8$ Multi-Hop Dynamics
+- Located a structural mismatch in the public release (`NSR_Dynamic.py` L321/620/1058, `NSR_Simplified.py` L1499): `agg_mode="add"` hard-coded `max` inside both 1-hop and 2-hop channels, causing it to degenerate to `max` on leak-free **FB15K-237** (`no-C MRR ≈ 0.0001`).
+- Implementing full-path `agg_mode="sum"` and extending faithful dynamics to $L=3\dots 8$ hops (3-hop MITM + return-guided closed walks + $(L+1)$-step GPU WTA):
+  - Reproduces Appendix C.5 Kinship `(person80, term16, ?)`: target `person25` jumps from `0.6406` (losing to `0.6625`) to **`32.91 >> 1.55`**.
+  - Boosts **pure neural-dynamics FB15K-237 MRR (zero fallbacks)** from **`0.2257` → `0.2716` (2-hop `sum`) → `0.3020` (default 3-hop) → `0.3423` (relaxed 3-hop)**, surpassing the public static simplified version with dual fallbacks (`0.2636`).
+- Diagnosed the WN18RR / YAGO3-10 gap vs. paper Table 2 as physical 1–3 hop coverage ceilings (`40.7%` / `60.9%`), the 3-step WTA intrinsic activation floor ($c > 0.0334$), and the absence of non-dynamical `tail_fallback` / `Concepts_Fallback` priors. See [docs/aggregation-mismatch-report.md](docs/aggregation-mismatch-report.md).
 
-| Population | Represents | Biological inspiration |
-| :-- | :-- | :-- |
-| **E** | Entity identities | Hippocampus (HPC) |
-| **Z** | Entity–directed-relation bindings | Entorhinal cortex (EC) |
-| **R** | Relations and their inverses | Anterior temporal lobe (ATL) |
-| **C** | Compositional relations | Prefrontal cortex (PFC) |
+### 3. True GPU-Resident Base+Delta Incremental Streaming (`NSR_Dynamic_Streaming.py` + `nsr_streaming_kernels.cu`)
+- Replaces full-graph CSR re-sorting, full-graph return hops, and single-threaded Python triangle loops with **~3,310 lines of dedicated CUDA**: GPU `Base CSR + Delta Overlay` (`O(log d)` tombstone/delta edit), provable **2-cell ERZ locality**, local inverse-R return hop, 3-stage telescoping GPU triangle intersection into lock-free sparse hash tables, and zero-rebuild live queries.
+- **Bit-exact (`max|diff| = 0.0e+00`)** against from-scratch retraining in `running_mean` mode across WN18RR, FB15K-237, CoDEx-L, Hetionet (1.8M edges), and 20M-edge graphs:
 
-Given a triple `(h, r, t)`, NSR connects the corresponding R and Z neurons and writes bidirectional connections between `Z(h, r)` and `Z(t, r⁻¹)`. E–Z connections are fixed by the architecture. Subsequent learning estimates relation associations and compositional rules; a query `(h, r, ?)` produces scores over candidate tail entities.
+| Dataset / Scale | Old Prototype Init / Update | **New GPU Streaming Init / p50 Update** | Speedup vs. Full GPU Retrain | Peak VRAM |
+| :--- | :--- | :--- | ---: | ---: |
+| **FB15K-237** (272K edges) | `159 s` / `453 ms` | **`0.21 s`** / **`6.58 ms`** | **14.9×** (`23.3×` w/ `W_RR`) | `0.50 GB` |
+| **CoDEx-L** (551K edges) | `253 s` / `1,197 ms` | **`0.21 s`** / **`6.62 ms`** | **19.8×** (`37.6×` w/ `W_RR`) | `0.43 GB` |
+| **Hetionet** (1.80M edges) | `> 20 min` timeout | **`0.65 s`** / **`6.73 ms`** | **45.3×** (`116.9×` w/ `W_RR`) | `1.04 GB` |
+| **20M Edges** (+10K Hub) | infeasible | **`3.98 s`** / **`1.79 ms`** (`3.54 ms` Hub) | **1,915×** | `5.32 GB` |
 
-These brain correspondences motivate the design; they are not a claim of biological equivalence. See the [paper](Neural_Structural_Reasoner.pdf) for the dynamics and learning equations, or try the [interactive encoding demo](https://horserunningwild.github.io/NSR/project/#method).
+*(Colab Tesla T4 `sm_75`; full scale / hub-degree / batch-size crossover analysis in [docs/streaming-gpu-incremental-report.md](docs/streaming-gpu-incremental-report.md).)*
 
-## Getting started
+### 4. Same-Machine Fair Colab L4 5-Seed Benchmark (`NSR/fair_benchmark/`)
+- Apples-to-apples 5-seed benchmark on a single NVIDIA L4 (`22 GiB`) + 12-vCPU Xeon node comparing the full NSR family (original CPU, OpenMP CPU, Simplified GPU, Faithful Dynamic GPU) against GPU-accelerated PyKEEN embeddings (`ConvE` accelerated 33×–45×, `RotatE`, `DistMult`, `ComplEx`), 12-thread symbolic miners (`AnyBURL-23-1x`, `AMIE3`), and GNN/neural-rule baselines (`NBFNet-PyG` fused RSPMM, `RNNLogic`). See [docs/fair-colab-l4-benchmark-report.md](docs/fair-colab-l4-benchmark-report.md).
 
-The core model runs on **CPU** and requires only **NumPy and SciPy**. Python **3.11** was used to verify the examples below. Run commands from the repository root.
+---
 
+## Quick Start
+
+### 1. Build CUDA Kernels (for GPU engines on your local/Colab GPU arch)
 ```bash
-git clone https://github.com/navbrainlab/Neural-Structural-Reasoner-NSR.git
-cd Neural-Structural-Reasoner-NSR
-
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install numpy scipy
+python NSR/build_cuda.py
 ```
 
-### Encode and query a small graph
-
-Save the following as a Python script in the repository root, or paste it into a Python session started there:
-
+### 2. Run Faithful GPU Dynamics (`NSR_Dynamic_Scalable.py`)
 ```python
-from NSR.NSR_Dynamic import NSRConfig, NSRDynamicERZC
+from NSR.NSR_Dynamic_Scalable import NSRConfig, NSRDynamicERZC
 
-entities = ["Paris", "France", "Europe"]
-relations = ["capital_of", "located_in"]
-
-model = NSRDynamicERZC(
-    num_entities=len(entities),
-    num_relations=len(relations),
-    cfg=NSRConfig(),
-)
-
-# Each triple is (head_entity_id, relation_id, tail_entity_id).
-triples = [(0, 0, 1), (1, 1, 2)]
+triples = [(0, 0, 1), (1, 1, 2)]  # (Paris, capital_of, France), (France, located_in, Europe)
+model = NSRDynamicERZC(num_entities=3, num_relations=2, cfg=NSRConfig())
 model.encode_triples(triples)
-
-# Query: (Paris, capital_of, ?)
-scores = model.query(0, 0, use_C_layer=False)
-print({entities[entity_id]: score for entity_id, score in scores.items()})
-# {'France': 1.0}
+model.learn_WRR_hebbian()
+model.learn_C_layer()
+scores = model.query(0, 0, use_C_layer=True, agg_mode="sum")
 ```
 
-This example demonstrates encoding and retrieving an observed fact. Learning relation associations and compositions is a separate stage; the benchmark command below runs encoding, learning, and evaluation. Returned scores are ranking scores, not calibrated probabilities.
-
-### Train and evaluate on Nations
-
-Install PyKEEN for the standard benchmark datasets:
-
-```bash
-python -m pip install pykeen==1.11.1
-
-python NSR/NSR_assistant/evaluate.py \
-  --model-file NSR/NSR_Simplified.py \
-  --dataset NATIONS \
-  --params-json NSR/Results/fixed_params/nations_v2_best.json \
-  --output-dir runs/nations \
-  --seed 42
-```
-
-This trains NSR using the bundled parameter file and performs **filtered tail prediction** on the test split, both with and without the C layer. It writes `runs/nations/nations_result.json`, including MRR, Hits@1/3/10, and separate training and evaluation timings. Hits values in this JSON are percentages.
-
-This is a runnable experiment with the released implementation and parameters; it is not a guarantee of reproducing every number in the paper. For all CLI options:
-
-```bash
-python NSR/NSR_assistant/evaluate.py --help
-```
-
-<details>
-<summary>Other datasets and environment notes</summary>
-
-- The evaluation script supports `NATIONS`, `KINSHIP`, `WN18RR`, `FB15K`, `FB15K-237`, and `YAGO3-10` through PyKEEN. Dataset availability and downloads are handled by PyKEEN; larger graphs require substantially more memory and compute than Nations.
-- `KINSHIP_1990` requires local `train.data`, `valid.data`, and `test.data` files, supplied with `--kinship1990-dir /path/to/KINSHIP_1990`. Each line can be `relation(head, tail)` or whitespace-separated `head relation tail`. These splits are not bundled here.
-- The examples were checked with Python 3.11.15, NumPy 2.0.2, and SciPy 1.17.1; the Nations run additionally used PyKEEN 1.11.1 and PyTorch 2.4.0 on CPU. PyTorch is used by the dataset tooling; the core NSR modules use NumPy/SciPy.
-- The shell setup above uses macOS/Linux syntax. On Windows, activate the virtual environment with `.venv\Scripts\Activate.ps1` in PowerShell.
-
-</details>
-
-## Implementations
-
-Both modules expose `NSRConfig` and `NSRDynamicERZC`.
-
-| Module | Purpose |
-| :-- | :-- |
-| [`NSR_Dynamic.py`](NSR/NSR_Dynamic.py) | Stepwise E/R/Z neural dynamics, with relation and composition learning. Useful for studying the mechanism and activity trajectories. |
-| [`NSR_Simplified.py`](NSR/NSR_Simplified.py) | Accelerated graph operations for E/R/Z queries, with configurable learning algorithms and sparse storage. Recommended for benchmark experiments. |
-
-To use the accelerated implementation in the small example, change the import to `from NSR.NSR_Simplified import NSRConfig, NSRDynamicERZC`.
-
-For a fresh model and training triples, the main workflow is:
-
+### 3. Run True GPU Streaming Engine (`NSR_Dynamic_Streaming.py`)
 ```python
-model.encode_triples(triples)
-model.learn_WRR_hebbian(triples, seed=42)
-model.learn_C_layer(seed=42)
-scores = model.query(0, 0, use_C_layer=True, agg_mode="add")
+from NSR.NSR_Dynamic_Scalable import NSRConfig
+from NSR.NSR_Dynamic_Streaming import NSRDynamicStreaming
+
+stream = NSRDynamicStreaming(num_entities=3, num_relations=2, cfg=NSRConfig(C_hebbian_mode="running_mean"), triples=[(0, 0, 1)])
+stream.insert_fact(1, 1, 2)
+scores = stream.query(0, 0)
 ```
 
-`NSR_Simplified` offers `online`, `count`, and `matrix` algorithms for C-layer learning. Its optional `cooccurrence` algorithm for R–R learning is a separate estimator and is not identical to online Oja updates. See the [implementation guide (中文)](NSR/Introduction.md) for configuration, memory controls, and algorithm-specific details.
-
-## Reported results
-
-NSR combines competitive link prediction with efficient training. The following values are from **Tables 1–2 of the [paper](Neural_Structural_Reasoner.pdf)**:
-
-| Dataset | MRR ↑ | Hits@1 (%) ↑ | Reported training time ↓ |
-| :-- | --: | --: | --: |
-| Nations | 0.8142 | 71.64 | **3 s** |
-| Kinship | 0.6515 | 54.21 | **11 s** |
-| YAGO3-10 | 0.5893 | 52.80 | **0.3 h (18 min)** |
-| FB15k-237 | 0.3649 | 28.45 | **0.6 h (36 min)** |
-
-Reported timings use the accelerated implementation, rather than stepwise neural simulation. Cross-method times depend on the reported hardware and experimental protocols and are not hardware-normalized. Explore the [full accuracy–training-time comparison](https://horserunningwild.github.io/NSR/project/#results) for the baselines and experimental context.
-
-The repository also contains [saved experiment summaries](NSR/Final_Results.md) and [detailed run records](NSR/Results/NSR_Simplified_Report.md). These include different configurations and historical runs, so their values should not be treated as interchangeable with the paper tables.
-
-## Repository guide
-
-```text
-Neural_Structural_Reasoner.pdf     Paper
-NSR/
-├── NSR_Dynamic.py                Neural dynamics implementation
-├── NSR_Simplified.py             Accelerated implementation
-├── Introduction.md              Detailed implementation guide (中文)
-├── NSR_assistant/
-│   ├── evaluate.py              Fixed-parameter training and evaluation
-│   ├── tune_dynamic.py          Dynamic-model parameter search
-│   └── tune_wrr_with_cached_c.py R–R tuning with cached C-layer weights
-├── Results/                     Saved parameters, reports, and run outputs
-└── Interpretability/            Single-fact update audit and saved results
+### 4. Verification & Regression Suites
+```bash
+python NSR/verify_erz_kernels_exact.py
+python NSR/verify_dynamic_scalable.py
+python NSR/verify_dynamic_streaming.py --with-fb15k237
+python NSR/verify_dynamic_multihop.py
 ```
 
-- **Model and configuration:** [Implementation guide](NSR/Introduction.md)
-- **Interpretability:** [Audit methodology](NSR/Interpretability/Introduction.md) · [Saved audit results](NSR/Interpretability/Interpre_Results.md)
-- **Research notebooks:** [Model exploration](NSR/NSR_Test.ipynb) · [Knowledge-graph experiments](NSR/Test_On_KGs.ipynb)
+*(For the original CPU-only reference usage, see `NSR/NSR_Dynamic.py`, `NSR/NSR_Simplified.py`, [NSR/Introduction.md](NSR/Introduction.md), or the untouched [`upstream-nsr`](../../tree/upstream-nsr) branch.)*
 
-The notebooks and legacy comparison scripts preserve earlier research workflows; some refer to modules or datasets outside this release. NeuralLP audit reruns also require the external baseline code, checkpoints, and environment. The standalone API and `evaluate.py` above are the recommended starting points for a fresh clone.
+---
+
+## Technical Reports & Artifacts (`docs/`)
+
+| Document | Topic |
+| :--- | :--- |
+| [docs/dynamic-nsr-progress-report.md](docs/dynamic-nsr-progress-report.md) · [PDF](docs/巫谦佑_NSR神经动力学GPU加速与实验分析报告.pdf) | Concise overview of faithful GPU acceleration, Eq. (8) fix, 3-hop dynamics, and 5-seed benchmarks |
+| [docs/streaming-gpu-incremental-report.md](docs/streaming-gpu-incremental-report.md) | True GPU-resident `Base+Delta` streaming engine, 2-cell ERZ locality, and crossover analysis up to 20M edges |
+| [docs/aggregation-mismatch-report.md](docs/aggregation-mismatch-report.md) | Detailed audit of public `agg_mode="add"` vs. Paper Eq. (8) full-path `sum` aggregation |
+| [docs/fair-colab-l4-benchmark-report.md](docs/fair-colab-l4-benchmark-report.md) | Same-machine Colab L4 5-seed fair comparison against PyKEEN, AnyBURL, AMIE3, NBFNet, and RNNLogic |
+| [docs/gpu-iteration-report.md](docs/gpu-iteration-report.md) | Initial GPU iteration log (Task Packages 1–4, gated multi-channel ablations, 15M/20M stress tests) |
+| [docs/ncu_profiles/ncu_summary.csv](docs/ncu_profiles/ncu_summary.csv) | Nsight Compute (`ncu`) hardware kernel telemetry (`v0_baseline` vs. `ckpt06_optimized`) |
+
+---
 
 ## Citation
 
-If NSR is useful in your research, please cite:
+If you use the original **Neural Structural Reasoner** model or paper, please cite the original authors:
 
 ```bibtex
 @misc{jia2026neuralstructuralreasoner,
@@ -210,4 +166,4 @@ If NSR is useful in your research, please cite:
 
 ## License
 
-This repository is released under the [MIT License](LICENSE).
+This repository inherits the [MIT License](LICENSE) of the upstream NSR codebase.
