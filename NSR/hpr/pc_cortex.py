@@ -72,12 +72,16 @@ class PredictiveCodingCortex:
         t_loo_batch: Optional[torch.Tensor] = None,
         max_hops: Optional[int] = None,
         ablation_mask: Optional[Sequence[float]] = None,
+        beam_step1: int = 0,
+        guide_mode: str = "blind",
+        alpha_sr: float = 3.0,
+        alpha_role: float = 2.0,
     ) -> Tuple[torch.Tensor, ...]:
         """Compute all 7 cortical channel matrices [B, N] on GPU.
 
-        When ``t_loo_batch`` is provided (during local PC consolidation or LOO contradiction
-        auditing), computes **exact Hat-Matrix Leave-One-Out** for ``c_grid`` on the target
-        triple ``(h_b, r_b, t_b)`` so in-sample ridge leverage never biases cortical weights!
+        Computes the continuous CA1-EC cognitive map FIRST so that when ``beam_step1 > 0``
+        and ``guide_mode == 'map_guided'``, the continuous map actively guides PFC-BG
+        discrete ripple expansion (closed-loop cognitive-map-guided search)!
         """
         dev = self.device
         B = int(h_batch.numel())
@@ -88,14 +92,7 @@ class PredictiveCodingCortex:
         c_wrr = self._div_norm_row(c_wrr_raw, 0.05)
         c_inh = torch.tanh(c_inh_raw)
 
-        # 2. PFC-BG Striatal-Gated Recursive Ripple (Depth 2 & Depth 3+, with LOO self-edge guard!)
-        c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(
-            h_batch, r_batch, max_hops=max_hops, exclude_direct_t=t_loo_batch
-        )
-        c_rip2 = self._div_norm_row(c_rip2_raw, 0.50)
-        c_rip3 = self._div_norm_row(c_rip3_raw, 0.50)
-
-        # 3. CA1-EC Multi-Scale Predictive Map (Grid Velocity T_r + SR Proximity + Role)
+        # 2. CA1-EC Multi-Scale Predictive Map FIRST (enables closed-loop guidance of discrete SWR!)
         c_grid, c_sr, c_role = self.ca1_ec.score_batch_gpu(h_batch, r_batch)
 
         # Exact Target-Column Hat-Matrix Leave-One-Out adjustment for c_grid strictly in float64!
@@ -130,8 +127,7 @@ class PredictiveCodingCortex:
             b_idx = torch.arange(B, device=dev)
             c_grid[b_idx, t64] = loo_score
 
-        # Exact Scale-0 Leave-One-Out adjustment for c_role on (h_b, r_b, t_loo_b) so low-degree
-        # entities don't get in-sample self-edge leakage during PC consolidation or contradiction auditing!
+        # Exact Scale-0 Leave-One-Out adjustment for c_role on (h_b, r_b, t_loo_b)
         if (
             t_loo_batch is not None
             and self.ca1_ec.Psi_role is not None
@@ -142,7 +138,6 @@ class PredictiveCodingCortex:
             t64 = t_loo_batch.to(torch.int64)
             M = self.ca3.M
             r_inv = torch.where(r64 < M, r64 + M, r64 - M)
-            # Count deg(t_b, r_inv_b) via live CA3 (B <= 128 -> < 0.05 ms)
             t_cpu = t64.cpu().tolist()
             ri_cpu = r_inv.cpu().tolist()
             cnts = torch.tensor(
@@ -150,13 +145,40 @@ class PredictiveCodingCortex:
                 dtype=torch.float32,
                 device=dev,
             )
-            # Exact fractional drop in Scale-0 log(1 + deg) when removing 1 edge
             drop_frac = (torch.log1p(cnts) - torch.log(cnts)) / torch.clamp(torch.log1p(cnts), min=1e-6)
             psi_val = self.ca1_ec.Psi_role[t64, r_inv].to(torch.float32)
             mu_val = self.ca1_ec.mu_tail_role[r64, r_inv].to(torch.float32)
             self_contrib = self.ca1_ec.role_spec[r64] * psi_val * mu_val * drop_frac
             b_idx = torch.arange(B, device=dev)
             c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_contrib, min=0.0)
+
+        # Build continuous-map expected goal-region embedding in CA1 SR space (ZERO test leakage!)
+        goal_sr_vec = None
+        if beam_step1 > 0 and guide_mode == "map_guided" and self.ca1_ec.Phi_sr is not None and B > 0:
+            cont_prior = c_grid + 0.5 * c_sr + 0.5 * c_role
+            k_g = min(16, N)
+            top_v, top_u = torch.topk(cont_prior, k=k_g, dim=1)
+            probs = torch.softmax(5.0 * top_v, dim=1)  # [B, k_g]
+            phi_top = self.ca1_ec.Phi_sr[top_u]        # [B, k_g, d]
+            g_sr = (probs.unsqueeze(2) * phi_top).sum(dim=1)
+            goal_sr_vec = g_sr / torch.clamp(g_sr.norm(dim=1, keepdim=True), min=1e-12)
+
+        # 3. PFC-BG Striatal-Gated Recursive Ripple (optionally Map-Guided under strict beam_step1 budget!)
+        c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(
+            h_batch, r_batch,
+            max_hops=max_hops,
+            exclude_direct_t=t_loo_batch,
+            beam_step1=int(beam_step1),
+            guide_mode=guide_mode,
+            goal_sr_vec=goal_sr_vec,
+            phi_sr=self.ca1_ec.Phi_sr,
+            psi_role=self.ca1_ec.Psi_role,
+            mu_head_role=self.ca1_ec.mu_head_role,
+            alpha_sr=alpha_sr,
+            alpha_role=alpha_role,
+        )
+        c_rip2 = self._div_norm_row(c_rip2_raw, 0.50)
+        c_rip3 = self._div_norm_row(c_rip3_raw, 0.50)
 
         chans = [c_wrr, c_rip2, c_rip3, c_grid, c_sr, c_role, c_inh]
         if ablation_mask is not None:
@@ -176,17 +198,43 @@ class PredictiveCodingCortex:
         max_hops: Optional[int] = None,
         ablation_mask: Optional[Sequence[float]] = None,
         use_learned_weights: bool = True,
+        beam_step1: int = 0,
+        guide_mode: str = "blind",
+        alpha_sr: float = 3.0,
+        alpha_role: float = 2.0,
+        uncertainty_gate: bool = False,
+        gate_strength: float = 0.5,
     ) -> torch.Tensor:
         """Return fused somatic score matrix [B, N] float32 across all N entities."""
         chans = self.compute_channel_tensors_gpu(
-            h_batch, r_batch, max_hops=max_hops, ablation_mask=ablation_mask
+            h_batch, r_batch,
+            max_hops=max_hops,
+            ablation_mask=ablation_mask,
+            beam_step1=beam_step1,
+            guide_mode=guide_mode,
+            alpha_sr=alpha_sr,
+            alpha_role=alpha_role,
         )
         r64 = r_batch.to(torch.int64)
         W = self.W_pc[r64] if use_learned_weights else self.prior_w.unsqueeze(0).expand(len(r64), NUM_CHANNELS)
-        out = torch.zeros_like(chans[0])
-        for i in range(NUM_CHANNELS):
-            out.addcmul_(chans[i], W[:, i : i + 1])
-        return out
+        if not uncertainty_gate:
+            out = torch.zeros_like(chans[0])
+            for i in range(NUM_CHANNELS):
+                out.addcmul_(chans[i], W[:, i : i + 1])
+            return out
+
+        # Precision-weighted predictive coding gate: sharp discrete certainty suppresses noisy continuous bleed
+        disc = chans[0] * W[:, 0:1] + chans[1] * W[:, 1:2] + chans[2] * W[:, 2:3]
+        cont = chans[3] * W[:, 3:4] + chans[4] * W[:, 4:5] + chans[5] * W[:, 5:6]
+        inh = chans[6] * W[:, 6:7]
+        k_e = min(16, disc.shape[1])
+        top_d, _ = torch.topk(disc.clamp(min=0.0), k=k_e, dim=1)
+        d_max = top_d[:, 0:1]
+        p_d = torch.softmax(4.0 * top_d, dim=1)
+        ent = -(p_d * torch.log(p_d.clamp(min=1e-9))).sum(dim=1, keepdim=True) / max(1e-6, float(np.log(k_e)))
+        # High discrete peak + low entropy -> high discrete precision pi_disc in [0, 1]
+        pi_disc = torch.tanh(d_max) * (1.0 - ent).clamp(min=0.0, max=1.0)
+        return (1.0 + float(gate_strength) * pi_disc) * disc + (1.0 - 0.5 * float(gate_strength) * pi_disc) * cont + inh
 
     # ------------------------------------------------------------------
     # Local 3-Factor Predictive-Coding Consolidation (ZERO Backprop!)

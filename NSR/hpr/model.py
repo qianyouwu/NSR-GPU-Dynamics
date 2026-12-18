@@ -162,6 +162,41 @@ class HPRModel:
             h, t, max_hops=max_hops, exclude_direct_edge=exclude_direct_edge, allowed_relations=allowed_relations
         )
 
+    def query_relation_ripple_guided(
+        self,
+        h: int,
+        t: int,
+        *,
+        max_hops: int = 10,
+        beam_entities: int = 16,
+        beam_rels_per_ent: int = 8,
+        cut_mode: str = "blind_adaptive",
+        guide_mode: str = "map_sr",
+        phi_sr_np: Optional[np.ndarray] = None,
+        map_guide_beta: float = 6.0,
+        total_expansion_budget: Optional[int] = None,
+        exclude_direct_edge: bool = True,
+        allowed_relations: Optional[Set[int]] = None,
+        early_stop_conf: float = 0.0,
+    ) -> Tuple[Dict[int, float], Dict[int, Dict[str, Any]], Dict[str, Any]]:
+        """Closed-loop CA1-SR Map-Guided & Strictly Blind Adaptive SWR for (h, ?, t)."""
+        if phi_sr_np is None and guide_mode == "map_sr" and self.ca1_ec.Phi_sr is not None:
+            phi_sr_np = self.ca1_ec.Phi_sr.detach().cpu().numpy()
+        return self.pfc_bg.query_relation_ripple_guided(
+            h, t,
+            max_hops=max_hops,
+            beam_entities=beam_entities,
+            beam_rels_per_ent=beam_rels_per_ent,
+            cut_mode=cut_mode,
+            guide_mode=guide_mode,
+            phi_sr_np=phi_sr_np,
+            map_guide_beta=map_guide_beta,
+            total_expansion_budget=total_expansion_budget,
+            exclude_direct_edge=exclude_direct_edge,
+            allowed_relations=allowed_relations,
+            early_stop_conf=early_stop_conf,
+        )
+
     def query_tail_live(
         self,
         h: int,
@@ -182,6 +217,12 @@ class HPRModel:
         max_hops: Optional[int] = None,
         ablation_mask: Optional[Sequence[float]] = None,
         use_learned_weights: bool = True,
+        beam_step1: int = 0,
+        guide_mode: str = "blind",
+        alpha_sr: float = 3.0,
+        alpha_role: float = 2.0,
+        uncertainty_gate: bool = False,
+        gate_strength: float = 0.5,
     ) -> Dict[str, float]:
         """Exact filtered tail-prediction evaluation across ALL N entities on GPU."""
         te = np.ascontiguousarray(test_triples, dtype=np.int32)
@@ -209,6 +250,12 @@ class HPRModel:
                 max_hops=max_hops,
                 ablation_mask=ablation_mask,
                 use_learned_weights=use_learned_weights,
+                beam_step1=beam_step1,
+                guide_mode=guide_mode,
+                alpha_sr=alpha_sr,
+                alpha_role=alpha_role,
+                uncertainty_gate=uncertainty_gate,
+                gate_strength=gate_strength,
             )  # [B, N]
             bi = torch.arange(B, device=dev)
             tgt = d_t[s0:s1]

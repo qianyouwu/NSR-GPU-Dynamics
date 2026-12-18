@@ -40,6 +40,11 @@ class CA3AssociativeMemory:
         self._out: Dict[int, Dict[int, Set[int]]] = defaultdict(lambda: defaultdict(set))
         self._rel_counts = np.zeros(self.K, dtype=np.int64)
         self._dirty_gpu: bool = True
+        self._dirty_pair_index: bool = True
+        # Incremental GPU edge buffer: S == (base \ _pending_dels) U _pending_ins (disjoint!)
+        self._d_fwd_base: Optional[torch.Tensor] = None
+        self._pending_ins: Set[Triple] = set()
+        self._pending_dels: Set[Triple] = set()
 
         # Lazy-synced GPU CSR structures
         self.d_triples_ext: Optional[torch.Tensor] = None  # [E_ext, 3] int32 (h, r, t)
@@ -73,10 +78,12 @@ class CA3AssociativeMemory:
         self._triples_set.clear()
         self._out.clear()
         self._rel_counts.fill(0)
+        self._pending_ins.clear()
+        self._pending_dels.clear()
 
         arr = np.asarray(triples, dtype=np.int32)
         if arr.ndim == 2 and len(arr) > 0:
-            arr_u = np.unique(arr, axis=0)
+            arr_u = np.ascontiguousarray(np.unique(arr, axis=0), dtype=np.int32)
             M = self.M
             out = self._out
             rc = self._rel_counts
@@ -87,8 +94,12 @@ class CA3AssociativeMemory:
                 out[t][r + M].add(h)
                 rc[r] += 1
                 rc[r + M] += 1
+            self._d_fwd_base = torch.from_numpy(arr_u).to(self.device)
+        else:
+            self._d_fwd_base = torch.zeros((0, 3), dtype=torch.int32, device=self.device)
         self._dirty_gpu = True
-        self.sync_gpu()
+        self._dirty_pair_index = True
+        self.sync_gpu(need_pair_index=False)
         return self
 
     def stream_insert(self, h: int, r: int, t: int) -> bool:
@@ -104,7 +115,12 @@ class CA3AssociativeMemory:
         self._out[t][r + self.M].add(h)
         self._rel_counts[r] += 1
         self._rel_counts[r + self.M] += 1
+        if key in self._pending_dels:
+            self._pending_dels.remove(key)
+        else:
+            self._pending_ins.add(key)
         self._dirty_gpu = True
+        self._dirty_pair_index = True
         return True
 
     def stream_delete(self, h: int, r: int, t: int) -> bool:
@@ -126,7 +142,12 @@ class CA3AssociativeMemory:
                 del self._out[t][r + self.M]
         self._rel_counts[r] = max(0, self._rel_counts[r] - 1)
         self._rel_counts[r + self.M] = max(0, self._rel_counts[r + self.M] - 1)
+        if key in self._pending_ins:
+            self._pending_ins.remove(key)
+        else:
+            self._pending_dels.add(key)
         self._dirty_gpu = True
+        self._dirty_pair_index = True
         return True
 
     def stream_edit(self, old_triple: Triple, new_triple: Triple) -> Tuple[bool, bool]:
@@ -161,15 +182,98 @@ class CA3AssociativeMemory:
     # GPU CSR Synchronization & Local Pair-Cooccurrence Statistics
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def sync_gpu(self) -> None:
-        """Pack current CA3 connectivity into GPU CSR views (lazy; skipped if clean)."""
-        if not self._dirty_gpu and self.d_ent_rel_indptr is not None:
+    def _build_pair_index_gpu(self, sh: torch.Tensor, sr: torch.Tensor, st: torch.Tensor) -> None:
+        dev = self.device
+        N, K = self.N, self.K
+        if sh.numel() == 0:
+            self.d_pair_keys = torch.zeros(0, dtype=torch.int64, device=dev)
+            self.d_pair_indptr = torch.zeros(1, dtype=torch.int32, device=dev)
+            self.d_pair_rels = torch.zeros(0, dtype=torch.int32, device=dev)
+            self._dirty_pair_index = False
             return
-        self._d_z_keys_cache = None
+        pair_key = sh * N + st
+        if N * N * K <= (1 << 62):
+            ord_p = torch.argsort(pair_key * K + sr)
+        else:
+            ord_p = torch.argsort(sr)
+            ord_p = ord_p[torch.argsort(pair_key[ord_p], stable=True)]
+        pk_s, pr_s = pair_key[ord_p], sr[ord_p]
+        is_new_p = torch.ones(len(pk_s), dtype=torch.bool, device=dev)
+        if len(pk_s) > 1:
+            is_new_p[1:] = pk_s[1:] != pk_s[:-1]
+        p_starts = torch.nonzero(is_new_p).squeeze(1)
+        p_indptr = torch.empty(len(p_starts) + 1, dtype=torch.int32, device=dev)
+        p_indptr[:-1] = p_starts.to(torch.int32)
+        p_indptr[-1] = len(pr_s)
+
+        self.d_pair_keys = pk_s[p_starts].contiguous()
+        self.d_pair_indptr = p_indptr
+        self.d_pair_rels = pr_s.to(torch.int32).contiguous()
+        self._dirty_pair_index = False
+
+    @torch.no_grad()
+    def sync_gpu(self, *, need_pair_index: bool = False) -> None:
+        """Pack current CA3 connectivity into GPU CSR views incrementally on GPU (no Python full-tuple rebuild!)."""
         dev = self.device
         N, M, K = self.N, self.M, self.K
-        arr = self.forward_triples_array()
-        if len(arr) == 0:
+        if not self._dirty_gpu and self.d_ent_rel_indptr is not None:
+            if need_pair_index and self._dirty_pair_index:
+                if self.d_triples_ext is not None and self.d_triples_ext.numel() > 0:
+                    sh = self.d_triples_ext[:, 0].to(torch.int64)
+                    sr = self.d_triples_ext[:, 1].to(torch.int64)
+                    st = self.d_triples_ext[:, 2].to(torch.int64)
+                    self._build_pair_index_gpu(sh, sr, st)
+                else:
+                    self._build_pair_index_gpu(
+                        torch.zeros(0, dtype=torch.int64, device=dev),
+                        torch.zeros(0, dtype=torch.int64, device=dev),
+                        torch.zeros(0, dtype=torch.int64, device=dev),
+                    )
+            return
+
+        self._d_z_keys_cache = None
+
+        # Apply pending delta directly to GPU base tensor (eliminates O(|E| log |E|) Python tuple sorting!)
+        if self._d_fwd_base is None:
+            arr = self.forward_triples_array()
+            self._d_fwd_base = torch.from_numpy(arr).to(dev)
+            self._pending_ins.clear()
+            self._pending_dels.clear()
+        else:
+            if self._pending_dels and self._d_fwd_base.numel() > 0:
+                del_arr = np.asarray(list(self._pending_dels), dtype=np.int32)
+                d_del = torch.from_numpy(del_arr).to(dev)
+                if len(d_del) <= 64:
+                    bh, br, bt = self._d_fwd_base[:, 0], self._d_fwd_base[:, 1], self._d_fwd_base[:, 2]
+                    keep = torch.ones(len(bh), dtype=torch.bool, device=dev)
+                    for di in range(len(d_del)):
+                        keep &= ~((bh == d_del[di, 0]) & (br == d_del[di, 1]) & (bt == d_del[di, 2]))
+                    self._d_fwd_base = self._d_fwd_base[keep].contiguous()
+                elif N * M * N <= (1 << 62):
+                    b64 = self._d_fwd_base.to(torch.int64)
+                    bk = (b64[:, 0] * M + b64[:, 1]) * N + b64[:, 2]
+                    d64 = d_del.to(torch.int64)
+                    dk = (d64[:, 0] * M + d64[:, 1]) * N + d64[:, 2]
+                    keep = ~torch.isin(bk, dk)
+                    self._d_fwd_base = self._d_fwd_base[keep].contiguous()
+                else:
+                    # Fallback for extreme N^2*M overflow with >64 deletions
+                    arr = self.forward_triples_array()
+                    self._d_fwd_base = torch.from_numpy(arr).to(dev)
+                    self._pending_ins.clear()
+                self._pending_dels.clear()
+
+            if self._pending_ins:
+                ins_arr = np.asarray(list(self._pending_ins), dtype=np.int32)
+                d_ins = torch.from_numpy(ins_arr).to(dev)
+                if self._d_fwd_base.numel() > 0:
+                    self._d_fwd_base = torch.cat([self._d_fwd_base, d_ins], dim=0).contiguous()
+                else:
+                    self._d_fwd_base = d_ins.contiguous()
+                self._pending_ins.clear()
+
+        t_arr = self._d_fwd_base
+        if t_arr.numel() == 0:
             z = torch.zeros(0, dtype=torch.int32, device=dev)
             self.d_triples_ext = torch.zeros((0, 3), dtype=torch.int32, device=dev)
             self.d_ent_rel_indptr = torch.zeros(N + 1, dtype=torch.int32, device=dev)
@@ -181,15 +285,14 @@ class CA3AssociativeMemory:
             self.d_pair_rels = z
             self.d_rel_idf = torch.ones(K, dtype=torch.float32, device=dev)
             self._dirty_gpu = False
+            self._dirty_pair_index = False
             return
 
-        t_arr = torch.from_numpy(arr).to(dev)
         eh = torch.cat([t_arr[:, 0], t_arr[:, 2]])
         er = torch.cat([t_arr[:, 1], t_arr[:, 1] + M])
         et = torch.cat([t_arr[:, 2], t_arr[:, 0]])
-        self.d_triples_ext = torch.stack([eh, er, et], dim=1).contiguous()
 
-        # 1. Sort by (h, r, t) for two-level (entity -> rel -> sorted targets) CSR
+        # 1. Sort by (h, r, t) on GPU for two-level (entity -> rel -> sorted targets) CSR
         eh64, er64, et64 = eh.to(torch.int64), er.to(torch.int64), et.to(torch.int64)
         if N * K * N <= (1 << 62):
             ord_hrt = torch.argsort((eh64 * K + er64) * N + et64)
@@ -203,6 +306,7 @@ class CA3AssociativeMemory:
         if len(sh) > 1:
             keep_e[1:] = (sh[1:] != sh[:-1]) | (sr[1:] != sr[:-1]) | (st[1:] != st[:-1])
         sh, sr, st = sh[keep_e], sr[keep_e], st[keep_e]
+        self.d_triples_ext = torch.stack([sh.to(torch.int32), sr.to(torch.int32), st.to(torch.int32)], dim=1).contiguous()
 
         hr_key = sh * K + sr
         is_new_hr = torch.ones(len(hr_key), dtype=torch.bool, device=dev)
@@ -224,25 +328,11 @@ class CA3AssociativeMemory:
         self.d_ent_rel_tgt_indptr = tgt_indptr
         self.d_ent_rel_tgts = st.to(torch.int32).contiguous()
 
-        # 2. Sort by (h*N + t, r) for instant O(log E) pair-relation lookups & W_RR learning
-        pair_key = sh * N + st
-        if N * N * K <= (1 << 62):
-            ord_p = torch.argsort(pair_key * K + sr)
+        # 2. Only build pair-relation index when requested (by learn_local_wrr), NOT during streaming query sync!
+        if need_pair_index:
+            self._build_pair_index_gpu(sh, sr, st)
         else:
-            ord_p = torch.argsort(sr)
-            ord_p = ord_p[torch.argsort(pair_key[ord_p], stable=True)]
-        pk_s, pr_s = pair_key[ord_p], sr[ord_p]
-        is_new_p = torch.ones(len(pk_s), dtype=torch.bool, device=dev)
-        if len(pk_s) > 1:
-            is_new_p[1:] = pk_s[1:] != pk_s[:-1]
-        p_starts = torch.nonzero(is_new_p).squeeze(1)
-        p_indptr = torch.empty(len(p_starts) + 1, dtype=torch.int32, device=dev)
-        p_indptr[:-1] = p_starts.to(torch.int32)
-        p_indptr[-1] = len(pr_s)
-
-        self.d_pair_keys = pk_s[p_starts].contiguous()
-        self.d_pair_indptr = p_indptr
-        self.d_pair_rels = pr_s.to(torch.int32).contiguous()
+            self._dirty_pair_index = True
 
         # 3. Relation biological salience weights: IDF = 1 / log(2 + |E_r|)
         rc_t = torch.bincount(sr, minlength=K).to(torch.float32)
@@ -261,7 +351,7 @@ class CA3AssociativeMemory:
         max_ratio: Optional[float] = None,
     ) -> "CA3AssociativeMemory":
         """Learn local 1-hop excitatory conditional W_RR^+ and anti-Hebbian W_RR^- on GPU."""
-        self.sync_gpu()
+        self.sync_gpu(need_pair_index=True)
         dev = self.device
         N, M, K = self.N, self.M, self.K
         cfg = self.cfg
@@ -411,29 +501,23 @@ class CA3AssociativeMemory:
         if B == 0 or self.d_ent_rel_indptr is None or self.d_ent_rel_tgts.numel() == 0:
             return pos_mat, neg_mat
 
-        h_cpu = h_batch.cpu().tolist()
-        r_cpu = r_batch.cpu().tolist()
-        # Gather all (b, rp, t) edges incident to queried heads h_batch in one vectorized GPU sweep
+        # Pure-GPU gather of all (b, z_idx) incident to h_batch (ZERO GPU->CPU sync!)
         er_ip = self.d_ent_rel_indptr
         er_id = self.d_ent_rel_ids
         er_tip = self.d_ent_rel_tgt_indptr
         er_tg = self.d_ent_rel_tgts
 
-        # Slice ranges on CPU (only B <= 256 heads -> <0.1 ms), scatter-add on GPU!
-        ip_cpu = er_ip.cpu().numpy()
-        tip_cpu = er_tip.cpu().numpy()
-        # Collect per-batch (z_start, z_end)
-        z_b_list, z_idx_list = [], []
-        for bi, h in enumerate(h_cpu):
-            lo, hi = int(ip_cpu[h]), int(ip_cpu[h + 1])
-            if hi > lo:
-                z_b_list.append(np.full(hi - lo, bi, dtype=np.int64))
-                z_idx_list.append(np.arange(lo, hi, dtype=np.int64))
-        if not z_idx_list:
+        h64 = h_batch.to(torch.int64)
+        z_lo = er_ip[h64].to(torch.int64)
+        z_hi = er_ip[h64 + 1].to(torch.int64)
+        z_cnt = z_hi - z_lo
+        tot_z = int(z_cnt.sum().item())
+        if tot_z == 0:
             return pos_mat, neg_mat
 
-        z_b = torch.from_numpy(np.concatenate(z_b_list)).to(dev)
-        z_idx = torch.from_numpy(np.concatenate(z_idx_list)).to(dev)
+        z_b = torch.repeat_interleave(torch.arange(B, dtype=torch.int64, device=dev), z_cnt)
+        z_seg0 = torch.cumsum(z_cnt, dim=0) - z_cnt
+        z_idx = z_lo[z_b] + (torch.arange(tot_z, device=dev) - z_seg0[z_b])
         z_rel = er_id[z_idx].to(torch.int64)
         z_rk = r_batch[z_b].to(torch.int64)
 

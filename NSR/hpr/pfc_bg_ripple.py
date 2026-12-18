@@ -60,7 +60,7 @@ class PFCBasalGangliaRipple:
     @torch.no_grad()
     def learn_binary_algebra(self) -> "PFCBasalGangliaRipple":
         """Discover local 2-hop binary algebra C(r1, r2 -> r3) strictly on GPU (zero O(K^3) dense!)."""
-        self.ca3.sync_gpu()
+        self.ca3.sync_gpu(need_pair_index=True)
         dev = self.device
         N, M, K = self.ca3.N, self.M, self.K
         cfg = self.cfg
@@ -512,6 +512,462 @@ class PFCBasalGangliaRipple:
         return scores, traces
 
     # ------------------------------------------------------------------
+    # 2B. Closed-Loop Cognitive-Map-Guided & Strictly Blind Adaptive SWR!
+    # ------------------------------------------------------------------
+    def query_relation_ripple_guided(
+        self,
+        h: int,
+        t: int,
+        *,
+        max_hops: int = 10,
+        beam_entities: int = 16,
+        beam_rels_per_ent: int = 8,
+        cut_mode: str = "blind_adaptive",
+        guide_mode: str = "map_sr",
+        phi_sr_np: Optional[np.ndarray] = None,
+        map_guide_beta: float = 6.0,
+        total_expansion_budget: Optional[int] = None,
+        exclude_direct_edge: bool = True,
+        allowed_relations: Optional[Set[int]] = None,
+        early_stop_conf: float = 0.0,
+    ) -> Tuple[Dict[int, float], Dict[int, Dict[str, Any]], Dict[str, Any]]:
+        """Closed-loop Map-Guided & Strictly Blind Adaptive SWR for (h, ?, t).
+
+        cut_mode:
+          * "balanced":       fixed half_fwd = (L+1)//2, half_rev = L - half_fwd
+          * "forward":        fixed L + 0
+          * "reverse":        fixed 0 + L
+          * "9+1":            fixed (L-1) + 1
+          * "multi_cut":      equal-budget split across balanced + (L-1)+1 + L+0
+          * "blind_adaptive": strictly blind online scheduler using ONLY observed rule
+                              support, frontier size, and observed midpoint rule-gaps
+        guide_mode:
+          * "blind":          rank frontier strictly by past path score g(x)
+          * "degree":         rank frontier by g(x) / (1 + 0.1 * deg(x))
+          * "map_sr":         rank frontier by g(x) * exp(beta * max(0, Phi_sr[x] . Phi_sr[goal]))
+        """
+        h, t = int(h), int(t)
+        L = max(1, int(max_hops))
+        decay = float(self.cfg.ripple_hop_decay)
+
+        if cut_mode == "multi_cut":
+            sub_beam = max(1, int(beam_entities) // 3)
+            sub_budget = None if total_expansion_budget is None else max(4, int(total_expansion_budget) // 3)
+            merged_sc: Dict[int, float] = {}
+            merged_tr: Dict[int, Dict[str, Any]] = {}
+            tot_exp = 0
+            for sub_mode in ("balanced", "9+1", "forward"):
+                sc_i, tr_i, st_i = self.query_relation_ripple_guided(
+                    h, t,
+                    max_hops=L,
+                    beam_entities=sub_beam,
+                    beam_rels_per_ent=beam_rels_per_ent,
+                    cut_mode=sub_mode,
+                    guide_mode=guide_mode,
+                    phi_sr_np=phi_sr_np,
+                    map_guide_beta=map_guide_beta,
+                    total_expansion_budget=sub_budget,
+                    exclude_direct_edge=exclude_direct_edge,
+                    allowed_relations=allowed_relations,
+                    early_stop_conf=0.0,
+                )
+                tot_exp += int(st_i["nodes_expanded"])
+                for rk, sv in sc_i.items():
+                    if rk not in merged_sc or sv > merged_sc[rk]:
+                        merged_sc[rk] = sv
+                        merged_tr[rk] = tr_i[rk]
+            return merged_sc, merged_tr, {
+                "nodes_expanded": tot_exp,
+                "cut_mode": "multi_cut",
+                "guide_mode": guide_mode,
+                "stopped_early": False,
+                "semigroup_gap_triggered": False,
+            }
+
+        sr_t = phi_sr_np[t] if (guide_mode == "map_sr" and phi_sr_np is not None and t < len(phi_sr_np)) else None
+        sr_h = phi_sr_np[h] if (guide_mode == "map_sr" and phi_sr_np is not None and h < len(phi_sr_np)) else None
+
+        def _deg_ent(x: int) -> int:
+            d = self.ca3._out.get(x)
+            return sum(len(s) for s in d.values()) if d is not None else 0
+
+        def _score_frontier_node(
+            x: int,
+            rdict: Dict[int, Tuple[float, int, Tuple[Any, ...]]],
+            goal_sr: Optional[np.ndarray],
+            corridor_set: Optional[Set[int]] = None,
+        ) -> float:
+            base = max(v[0] for v in rdict.values())
+            if corridor_set is not None and x in corridor_set:
+                base *= 10.0
+            if guide_mode == "map_sr" and goal_sr is not None and x < len(phi_sr_np):
+                sim = max(0.0, float(np.dot(phi_sr_np[x], goal_sr)))
+                return base * math.exp(float(map_guide_beta) * sim)
+            if guide_mode == "degree":
+                return base / (1.0 + 0.1 * _deg_ent(x))
+            return base
+
+        fwd_best: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = {}
+        fwd_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
+        rev_best: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = {}
+        rev_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
+
+        budget_rem = int(total_expansion_budget) if total_expansion_budget is not None else 10**9
+        nodes_expanded = 0
+        fwd_depth = 0
+        rev_depth = 0
+        fwd_survival = 1.0
+        rev_survival = 1.0
+
+        def _init_fwd() -> None:
+            nonlocal nodes_expanded, budget_rem, fwd_depth
+            if budget_rem <= 0:
+                return
+            nodes_expanded += 1
+            budget_rem -= 1
+            fwd_depth = 1
+            for r_step, tgts in self.ca3.outgoing_items(h):
+                for x in tgts:
+                    if x == h or (exclude_direct_edge and x == t):
+                        continue
+                    fwd_layer[x][r_step] = (1.0, 1, ("edge", h, r_step))
+                    if self.ca3.W_RR_pos is not None:
+                        row = self.ca3.W_RR_pos[r_step]
+                        for r_eq in np.flatnonzero(row > 0.0).tolist():
+                            sc_eq = float(row[r_eq])
+                            prev = fwd_layer[x].get(r_eq)
+                            if prev is None or sc_eq > prev[0]:
+                                fwd_layer[x][r_eq] = (sc_eq, 1, ("wrr", h, r_step, r_eq, sc_eq))
+            for x, rdict in fwd_layer.items():
+                fwd_best[x] = dict(rdict)
+
+        def _init_rev() -> None:
+            nonlocal nodes_expanded, budget_rem, rev_depth
+            if budget_rem <= 0:
+                return
+            nodes_expanded += 1
+            budget_rem -= 1
+            rev_depth = 1
+            for r_inv, tgts in self.ca3.outgoing_items(t):
+                r_fwd = self.inv(r_inv)
+                for x in tgts:
+                    if x == t or (exclude_direct_edge and x == h):
+                        continue
+                    rev_layer[x][r_fwd] = (1.0, 1, ("edge_rev", t, r_fwd))
+            for x, rdict in rev_layer.items():
+                rev_best[x] = dict(rdict)
+
+        def _step_fwd(corridor_set: Optional[Set[int]] = None) -> int:
+            nonlocal fwd_layer, nodes_expanded, budget_rem, fwd_depth, fwd_survival
+            if not fwd_layer or budget_rem <= 0:
+                return 0
+            cap = min(int(beam_entities), budget_rem)
+            if len(fwd_layer) > cap:
+                ranked_e = sorted(
+                    fwd_layer.items(),
+                    key=lambda kv: -_score_frontier_node(kv[0], kv[1], sr_t, corridor_set),
+                )[:cap]
+                cur_layer = dict(ranked_e)
+            else:
+                cur_layer = fwd_layer
+            fwd_depth += 1
+            next_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
+            n_exp = 0
+            n_rule_hits = 0
+            for x, rdict in cur_layer.items():
+                if x == t or budget_rem <= 0:
+                    continue
+                n_exp += 1
+                nodes_expanded += 1
+                budget_rem -= 1
+                top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+                hit_x = False
+                for r_step, tgts in self.ca3.outgoing_items(x):
+                    for r_prev, (sc_prev, _d_prev, tr_prev) in top_r:
+                        prev_src = tr_prev[1]
+                        outs = self.comp_fwd.get((r_prev, r_step))
+                        if not outs:
+                            continue
+                        for y in tgts:
+                            if y == h or y == x or y == prev_src:
+                                continue
+                            for r_new, r_conf in outs:
+                                sc_new = sc_prev * r_conf * decay
+                                if sc_new < 1e-8:
+                                    continue
+                                cur_best = fwd_best.get(y, {}).get(r_new)
+                                if cur_best is not None and cur_best[0] >= sc_new:
+                                    continue
+                                prev_nl = next_layer[y].get(r_new)
+                                if prev_nl is None or sc_new > prev_nl[0]:
+                                    next_layer[y][r_new] = (sc_new, fwd_depth, ("comp", x, r_prev, r_step, r_conf))
+                                    hit_x = True
+                if hit_x:
+                    n_rule_hits += 1
+            fwd_survival = n_rule_hits / max(1, n_exp)
+            for y, rdict in next_layer.items():
+                fb = fwd_best.setdefault(y, {})
+                for r_new, pack in rdict.items():
+                    if r_new not in fb or pack[0] > fb[r_new][0]:
+                        fb[r_new] = pack
+            fwd_layer = next_layer
+            return len(next_layer)
+
+        def _step_rev(corridor_set: Optional[Set[int]] = None) -> int:
+            nonlocal rev_layer, nodes_expanded, budget_rem, rev_depth, rev_survival
+            if not rev_layer or budget_rem <= 0:
+                return 0
+            cap = min(int(beam_entities), budget_rem)
+            if len(rev_layer) > cap:
+                ranked_e = sorted(
+                    rev_layer.items(),
+                    key=lambda kv: -_score_frontier_node(kv[0], kv[1], sr_h, corridor_set),
+                )[:cap]
+                cur_layer = dict(ranked_e)
+            else:
+                cur_layer = rev_layer
+            rev_depth += 1
+            next_rev: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
+            n_exp = 0
+            n_rule_hits = 0
+            for x, rdict in cur_layer.items():
+                if x == h or budget_rem <= 0:
+                    continue
+                n_exp += 1
+                nodes_expanded += 1
+                budget_rem -= 1
+                top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+                hit_x = False
+                for r_back, tgts in self.ca3.outgoing_items(x):
+                    r_step = self.inv(r_back)
+                    for r_after, (sc_after, _, tr_after) in top_r:
+                        next_dst = tr_after[1]
+                        outs = self.comp_fwd.get((r_step, r_after))
+                        if not outs:
+                            continue
+                        for y in tgts:
+                            if y == t or y == x or y == next_dst:
+                                continue
+                            for r_new, r_conf in outs:
+                                sc_new = sc_after * r_conf * decay
+                                if sc_new < 1e-8:
+                                    continue
+                                cur_best = rev_best.get(y, {}).get(r_new)
+                                if cur_best is not None and cur_best[0] >= sc_new:
+                                    continue
+                                prev_nr = next_rev[y].get(r_new)
+                                if prev_nr is None or sc_new > prev_nr[0]:
+                                    next_rev[y][r_new] = (sc_new, rev_depth, ("comp_rev", x, r_step, r_after, r_conf))
+                                    hit_x = True
+                if hit_x:
+                    n_rule_hits += 1
+            rev_survival = n_rule_hits / max(1, n_exp)
+            for y, rdict in next_rev.items():
+                rb = rev_best.setdefault(y, {})
+                for r_new, pack in rdict.items():
+                    if r_new not in rb or pack[0] > rb[r_new][0]:
+                        rb[r_new] = pack
+            rev_layer = next_rev
+            return len(next_rev)
+
+        def _best_observed_proof() -> Tuple[float, bool, bool]:
+            """Strictly observable proof quality using ONLY rule confidence & disagreement (ZERO label peeking!)."""
+            # Direct arrival at t (fwd) or h (rev) is always a complete step-by-step generator proof
+            direct_best = 0.0
+            if t in fwd_best:
+                for rk, (sc, d, _) in fwd_best[t].items():
+                    if d <= L and (allowed_relations is None or rk in allowed_relations):
+                        if sc > direct_best:
+                            direct_best = sc
+            if h in rev_best:
+                for rk, (sc, d, _) in rev_best[h].items():
+                    if d <= L and (allowed_relations is None or rk in allowed_relations):
+                        if sc > direct_best:
+                            direct_best = sc
+
+            shared = (set(fwd_best.keys()) & set(rev_best.keys())) - {h, t}
+            has_phys = len(shared) > 0
+            # Check observed midpoint binary-collision rule confidence & top1-vs-top2 agreement
+            mid_rel_scores: Dict[int, float] = {}
+            best_mid_rconf = 0.0
+            for m in shared:
+                f_it = sorted(fwd_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+                r_it = sorted(rev_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+                for r_a, (sc_a, d_a, _) in f_it:
+                    for r_b, (sc_b, d_b, _) in r_it:
+                        if d_a + d_b > L:
+                            continue
+                        outs = self.comp_fwd.get((r_a, r_b))
+                        if not outs:
+                            continue
+                        for r_out, r_conf in outs:
+                            if allowed_relations is not None and r_out not in allowed_relations:
+                                continue
+                            sc = sc_a * sc_b * r_conf * decay
+                            if sc > mid_rel_scores.get(r_out, 0.0):
+                                mid_rel_scores[r_out] = sc
+                            if r_conf > best_mid_rconf:
+                                best_mid_rconf = r_conf
+
+            if direct_best >= 1e-6:
+                return direct_best, True, has_phys
+            if mid_rel_scores:
+                vals = sorted(mid_rel_scores.values(), reverse=True)
+                top1 = vals[0]
+                top2 = vals[1] if len(vals) > 1 else 0.0
+                # Accept midpoint collision as confident ONLY when observed collision rule is sharp & unambiguous!
+                unambiguous = (best_mid_rconf >= 0.80) and (top1 > 1.35 * top2)
+                return top1, (top1 >= 1e-6 and unambiguous), has_phys
+            return 0.0, False, has_phys
+
+        stopped_early = False
+        semigroup_gap_triggered = False
+
+        if cut_mode in ("balanced", "forward", "reverse", "9+1"):
+            if cut_mode == "balanced":
+                half_fwd = max(1, (L + 1) // 2)
+                half_rev = max(0, L - half_fwd)
+            elif cut_mode == "forward":
+                half_fwd, half_rev = L, 0
+            elif cut_mode == "reverse":
+                half_fwd, half_rev = 0, L
+            else:
+                half_fwd = max(1, L - 1)
+                half_rev = L - half_fwd
+
+            if half_fwd >= 1:
+                _init_fwd()
+                for _ in range(2, half_fwd + 1):
+                    if _step_fwd() == 0:
+                        break
+            if half_rev >= 1:
+                _init_rev()
+                for _ in range(2, half_rev + 1):
+                    if _step_rev() == 0:
+                        break
+        else:
+            _init_fwd()
+            if L >= 2:
+                _init_rev()
+            while (fwd_layer or rev_layer) and budget_rem > 0:
+                best_sc, has_valid, has_phys = _best_observed_proof()
+                if has_valid and (early_stop_conf <= 0.0 or best_sc >= early_stop_conf):
+                    stopped_early = True
+                    break
+                if fwd_depth >= L and rev_depth >= L:
+                    break
+                if has_phys and not has_valid:
+                    semigroup_gap_triggered = True
+                    if fwd_layer and fwd_depth < L and (not rev_layer or fwd_survival >= rev_survival):
+                        if _step_fwd(corridor_set=set(rev_best.keys()) | {t}) == 0 and rev_layer and rev_depth < L:
+                            _step_rev(corridor_set=set(fwd_best.keys()) | {h})
+                    elif rev_layer and rev_depth < L:
+                        if _step_rev(corridor_set=set(fwd_best.keys()) | {h}) == 0 and fwd_layer and fwd_depth < L:
+                            _step_fwd(corridor_set=set(rev_best.keys()) | {t})
+                    else:
+                        break
+                    continue
+
+                if fwd_depth + rev_depth >= L:
+                    break
+                if fwd_layer and not rev_layer:
+                    _step_fwd()
+                elif rev_layer and not fwd_layer:
+                    _step_rev()
+                else:
+                    f_prio = (fwd_survival + 0.1) / (1.0 + len(fwd_layer))
+                    r_prio = (rev_survival + 0.1) / (1.0 + len(rev_layer))
+                    if f_prio >= r_prio:
+                        _step_fwd()
+                    else:
+                        _step_rev()
+
+        def _unwind_fwd(ent: int, rel: int, guard: int = 16) -> List[Dict[str, Any]]:
+            if guard <= 0 or ent not in fwd_best or rel not in fwd_best[ent]:
+                return []
+            sc, d, tr = fwd_best[ent][rel]
+            if tr[0] == "edge":
+                return [{"from": tr[1], "step_rel": tr[2], "to": ent, "inferred_rel": rel, "score": round(sc, 4)}]
+            if tr[0] == "wrr":
+                return [{"from": tr[1], "step_rel": tr[2], "to": ent, "inferred_rel": rel, "wrr_equiv": True, "score": round(sc, 4)}]
+            _, px, pr, sr, rcf = tr
+            return _unwind_fwd(px, pr, guard - 1) + [
+                {"from": px, "step_rel": sr, "to": ent, "composed_from": (pr, sr), "inferred_rel": rel, "rule_conf": round(rcf, 4), "score": round(sc, 4)}
+            ]
+
+        def _unwind_rev(ent: int, rel: int, guard: int = 16) -> List[Dict[str, Any]]:
+            if guard <= 0 or ent not in rev_best or rel not in rev_best[ent]:
+                return []
+            sc, d, tr = rev_best[ent][rel]
+            if tr[0] == "edge_rev":
+                return [{"from": ent, "step_rel": tr[2], "to": tr[1], "inferred_rel": rel, "score": round(sc, 4)}]
+            _, nx, sr, ar, rcf = tr
+            return [
+                {"from": ent, "step_rel": sr, "to": nx, "composed_to_tail": (sr, ar), "inferred_rel": rel, "rule_conf": round(rcf, 4), "score": round(sc, 4)}
+            ] + _unwind_rev(nx, ar, guard - 1)
+
+        scores: Dict[int, float] = {}
+        best_trace_meta: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+
+        def _consider(r_out: int, sc: float, meta: Dict[str, Any]) -> None:
+            if allowed_relations is not None and r_out not in allowed_relations:
+                return
+            prev_s = scores.get(r_out, 0.0)
+            scores[r_out] = 1.0 - (1.0 - min(0.999999, prev_s)) * (1.0 - min(0.999999, sc))
+            prev_m = best_trace_meta.get(r_out)
+            if prev_m is None or sc > prev_m[0]:
+                best_trace_meta[r_out] = (sc, meta)
+
+        if t in fwd_best:
+            for r_out, (sc, d, _) in fwd_best[t].items():
+                if d <= L:
+                    _consider(r_out, sc, {"mode": "forward_sweep", "hops": d, "steps": _unwind_fwd(t, r_out)})
+        if h in rev_best:
+            for r_out, (sc, d, _) in rev_best[h].items():
+                if d <= L:
+                    _consider(r_out, sc, {"mode": "reverse_sweep", "hops": d, "steps": _unwind_rev(h, r_out)})
+
+        shared_mids = (set(fwd_best.keys()) & set(rev_best.keys())) - {h, t}
+        for m in shared_mids:
+            f_items = sorted(fwd_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+            r_items = sorted(rev_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
+            for r_a, (sc_a, d_a, _) in f_items:
+                for r_b, (sc_b, d_b, _) in r_items:
+                    if d_a + d_b > L:
+                        continue
+                    outs = self.comp_fwd.get((r_a, r_b))
+                    if not outs:
+                        continue
+                    for r_out, r_conf in outs:
+                        sc = sc_a * sc_b * r_conf * decay
+                        if sc < 1e-8:
+                            continue
+                        _consider(
+                            r_out,
+                            sc,
+                            {
+                                "mode": "bidirectional_swr_collision",
+                                "midpoint": m,
+                                "hops": d_a + d_b,
+                                "collision_rule": (r_a, r_b, r_out, round(r_conf, 4)),
+                                "forward_steps": _unwind_fwd(m, r_a),
+                                "reverse_steps": _unwind_rev(m, r_b),
+                            },
+                        )
+
+        traces = {rk: meta for rk, (_, meta) in best_trace_meta.items()}
+        stats = {
+            "nodes_expanded": int(nodes_expanded),
+            "fwd_depth": int(fwd_depth),
+            "rev_depth": int(rev_depth),
+            "cut_mode": cut_mode,
+            "guide_mode": guide_mode,
+            "stopped_early": bool(stopped_early),
+            "semigroup_gap_triggered": bool(semigroup_gap_triggered),
+        }
+        return scores, traces, stats
+
+    # ------------------------------------------------------------------
     # 3. Striatal Go/NoGo Live Single-Query Arbitrary-Depth Tail Ripple
     #    (For live Tolman Detours & Deep L=3..8 Tail Queries on Streaming CA3!)
     # ------------------------------------------------------------------
@@ -752,6 +1208,57 @@ class PFCBasalGangliaRipple:
             return b_out[keep], dst[keep], w_out[keep]
         return b_out, dst, w_out
 
+    @staticmethod
+    @torch.no_grad()
+    def _select_top_per_query(b_idx: torch.Tensor, prio: torch.Tensor, k_cap: int) -> torch.Tensor:
+        """Vectorized per-query top-k index selector (strictly batch-size invariant!)."""
+        n = int(b_idx.numel())
+        if n <= k_cap:
+            return torch.arange(n, dtype=torch.int64, device=b_idx.device)
+        ow = torch.argsort(prio, descending=True)
+        b_s = b_idx[ow]
+        ob = torch.argsort(b_s, stable=True)
+        sel_ord = ow[ob]
+        b_ord = b_idx[sel_ord]
+        is_new = torch.ones(n, dtype=torch.bool, device=b_idx.device)
+        is_new[1:] = b_ord[1:] != b_ord[:-1]
+        grp_starts = torch.nonzero(is_new, as_tuple=False).squeeze(1)
+        grp_ids = torch.cumsum(is_new.to(torch.int64), dim=0) - 1
+        rank_in_q = torch.arange(n, device=b_idx.device) - grp_starts[grp_ids]
+        return sel_ord[rank_in_q < int(k_cap)]
+
+    @torch.no_grad()
+    def _compute_step_guidance_prio(
+        self,
+        b_idx: torch.Tensor,
+        x_ents: torch.Tensor,
+        r_next: torch.Tensor,
+        w_path: torch.Tensor,
+        *,
+        guide_mode: str,
+        goal_sr_vec: Optional[torch.Tensor],
+        phi_sr: Optional[torch.Tensor],
+        psi_role: Optional[torch.Tensor],
+        mu_head_role: Optional[torch.Tensor],
+        alpha_sr: float,
+        alpha_role: float,
+    ) -> torch.Tensor:
+        """Compute per-candidate intermediate expansion priority for budgeted discrete SWR."""
+        if guide_mode == "degree":
+            found, lo, hi = self._gpu_lookup_er_slices(x_ents, r_next)
+            nxt_deg = torch.where(found, (hi - lo).to(torch.float32), torch.full_like(w_path, 1e6))
+            return w_path / (1.0 + nxt_deg)
+        if guide_mode == "map_guided":
+            bonus = torch.ones_like(w_path)
+            if goal_sr_vec is not None and phi_sr is not None:
+                h_sr = (phi_sr[x_ents] * goal_sr_vec[b_idx]).sum(dim=1).clamp(min=0.0)
+                bonus = bonus + float(alpha_sr) * h_sr
+            if psi_role is not None and mu_head_role is not None:
+                h_role = (psi_role[x_ents].to(torch.float32) * mu_head_role[r_next].to(torch.float32)).sum(dim=1).clamp(min=0.0)
+                bonus = bonus + float(alpha_role) * h_role
+            return w_path * bonus
+        return w_path
+
     @torch.no_grad()
     def score_tail_ripple_batch_gpu(
         self,
@@ -760,6 +1267,14 @@ class PFCBasalGangliaRipple:
         *,
         max_hops: Optional[int] = None,
         exclude_direct_t: Optional[torch.Tensor] = None,
+        beam_step1: int = 0,
+        guide_mode: str = "blind",
+        goal_sr_vec: Optional[torch.Tensor] = None,
+        phi_sr: Optional[torch.Tensor] = None,
+        psi_role: Optional[torch.Tensor] = None,
+        mu_head_role: Optional[torch.Tensor] = None,
+        alpha_sr: float = 3.0,
+        alpha_role: float = 2.0,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Fast GPU Striatal-Gated Recursive Ripple returning (s_rip2 [B, N], s_rip3plus [B, N]).
 
@@ -824,6 +1339,15 @@ class PFCBasalGangliaRipple:
                     if exclude_direct_t is not None:
                         ok_x = ok_x & ~((r1_x == r64[b_x]) & (x_all == exclude_direct_t[b_x]))
                     x_all, b_x, r2_x, w_x = x_all[ok_x], b_x[ok_x], r2_x[ok_x], w_x[ok_x]
+                    if beam_step1 > 0 and x_all.numel() > 0:
+                        prio2 = self._compute_step_guidance_prio(
+                            b_x, x_all, r2_x, w_x,
+                            guide_mode=guide_mode, goal_sr_vec=goal_sr_vec,
+                            phi_sr=phi_sr, psi_role=psi_role, mu_head_role=mu_head_role,
+                            alpha_sr=alpha_sr, alpha_role=alpha_role,
+                        )
+                        keep2 = self._select_top_per_query(b_x, prio2, int(beam_step1))
+                        x_all, b_x, r2_x, w_x = x_all[keep2], b_x[keep2], r2_x[keep2], w_x[keep2]
 
                     chunk2 = 200_000
                     for c0 in range(0, len(x_all), chunk2):
@@ -906,6 +1430,17 @@ class PFCBasalGangliaRipple:
                                 )
                                 if x1.numel() == 0:
                                     return s_rip2, s_rip3
+                                if beam_step1 > 0 and x1.numel() > 0:
+                                    prio3 = self._compute_step_guidance_prio(
+                                        bx1, x1, r2_x1, wx1,
+                                        guide_mode=guide_mode, goal_sr_vec=goal_sr_vec,
+                                        phi_sr=phi_sr, psi_role=psi_role, mu_head_role=mu_head_role,
+                                        alpha_sr=alpha_sr, alpha_role=alpha_role,
+                                    )
+                                    keep3 = self._select_top_per_query(bx1, prio3, int(beam_step1))
+                                    x1, bx1, r2_x1, r3_x1, wx1 = (
+                                        x1[keep3], bx1[keep3], r2_x1[keep3], r3_x1[keep3], wx1[keep3]
+                                    )
 
                                 # Step 2: (x1, r2) -> y (carrying r3 & x1 along so step 3 never backtracks to x1!)
                                 f2, lo2, hi2 = self._gpu_lookup_er_slices(x1, r2_x1)
