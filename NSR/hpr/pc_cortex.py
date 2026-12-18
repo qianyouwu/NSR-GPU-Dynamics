@@ -241,6 +241,7 @@ class PredictiveCodingCortex:
         # [n_s, 1 + k_neg, 7] feature tensor is 4x faster AND identical to local online passes!
         feat_pos_list = []
         feat_neg_list = []
+        neg_mask_list = []
         rel_list = []
         b_arange = torch.arange(bs, device=dev)
 
@@ -268,17 +269,22 @@ class PredictiveCodingCortex:
                     mask_ids = [int(x) for x in nbrs if int(x) < N]
                     if mask_ids:
                         sc[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = -1e9
-            _, neg_ids = torch.topk(sc, k=k_neg, dim=1)  # [B, k_neg]
+            top_vals, neg_ids = torch.topk(sc, k=k_neg, dim=1)  # [B, k_neg]
+            # Strictly mask out padded/recycled -1e9 slots on small dense graphs like NATIONS!
+            valid_neg = (top_vals > -1e8).to(torch.float32)
 
             # Gather 7-channel features for positive t^+ and k_neg active competitors
             fp = torch.stack([c[bi, tb] for c in chans], dim=1)  # [B, 7]
             fn = torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2)  # [B, k_neg, 7]
             feat_pos_list.append(fp)
             feat_neg_list.append(fn)
+            neg_mask_list.append(valid_neg)
             rel_list.append(rb.to(torch.int64))
 
         F_pos = torch.cat(feat_pos_list, dim=0)   # [n_s, 7]
         F_neg = torch.cat(feat_neg_list, dim=0)   # [n_s, k_neg, 7]
+        M_neg = torch.cat(neg_mask_list, dim=0)   # [n_s, k_neg]
+        M_neg_den = M_neg.sum(dim=1, keepdim=True).clamp(min=1.0)
         R_all = torch.cat(rel_list, dim=0)        # [n_s]
 
         # Local 3-factor prediction-error plasticity passes (strictly pre x post x error; ZERO backprop!)
@@ -288,11 +294,10 @@ class PredictiveCodingCortex:
             W_r = self.W_pc[R_all]  # [n_s, 7]
             v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)  # [n_s, 1]
             v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)   # [n_s, k_neg]
-            # Superficial prediction error neurons: eps = 1 - sigmoid(v_pos - v_neg) in (0, 1)
-            eps = torch.sigmoid(v_neg - v_pos)              # [n_s, k_neg]
-            # Local 3-factor synaptic drive: mean over active competitors of eps * (phi^+ - phi^-)
+            # Superficial prediction error neurons masked strictly to legal (non-masked) negatives!
+            eps = torch.sigmoid(v_neg - v_pos) * M_neg      # [n_s, k_neg]
             diff = F_pos.unsqueeze(1) - F_neg               # [n_s, k_neg, 7]
-            drive = (eps.unsqueeze(2) * diff).mean(dim=1)   # [n_s, 7]
+            drive = (eps.unsqueeze(2) * diff).sum(dim=1) / M_neg_den  # [n_s, 7]
 
             grad_sum = torch.zeros_like(self.W_pc)
             grad_sum.index_add_(0, R_all, drive)

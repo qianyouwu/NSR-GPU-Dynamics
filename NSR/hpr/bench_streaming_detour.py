@@ -79,15 +79,27 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
                 torch.cuda.synchronize()
             del_ms.append((time.perf_counter() - ts) * 1000.0)
 
-        # Explicitly measure lazy GPU CSR resync cost (needed before next batched GPU sweep!)
+        # Explicitly measure (1) first COLD full GPU query after write (triggers sync_gpu + batch score)
+        # and (2) WARM GPU query (already synced) so end-to-end service latency is 100% transparent!
+        q_h = torch.tensor([test[int(picks[5])][0]], dtype=torch.int32, device=model.device)
+        q_r = torch.tensor([test[int(picks[5])][1]], dtype=torch.int32, device=model.device)
         model.ca3._dirty_gpu = True
         if torch.cuda.is_available():
             torch.cuda.synchronize()
-        tr0 = time.perf_counter()
-        model.ca3.sync_gpu()
+        tc0 = time.perf_counter()
+        _ = model.cortex.score_batch_gpu(q_h, q_r)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
-        csr_resync_s = time.perf_counter() - tr0
+        first_cold_query_s = time.perf_counter() - tc0
+
+        warm_ms_list = []
+        for _ in range(10):
+            tw0 = time.perf_counter()
+            _ = model.cortex.score_batch_gpu(q_h, q_r)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            warm_ms_list.append((time.perf_counter() - tw0) * 1000.0)
+        warm_query_ms = float(np.median(warm_ms_list))
 
         all_ms = np.asarray(ins_ms + del_ms, dtype=np.float64)
         res = {
@@ -102,13 +114,14 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
             "max_ms": round(float(all_ms.max()), 4),
             "insert_median_ms": round(float(np.median(ins_ms)), 4),
             "delete_median_ms": round(float(np.median(del_ms)), 4),
-            "lazy_gpu_csr_resync_sec": round(csr_resync_s, 4),
+            "first_cold_gpu_query_after_write_sec": round(first_cold_query_s, 4),
+            "warm_gpu_query_median_ms": round(warm_query_ms, 4),
         }
         results[name] = res
         print(
             f"  {name:10s}: full_init={res['full_init_sec']:6.2f}s | "
-            f"live_edit={res['median_ms']:.4f} ms (p95={res['p95_ms']:.4f} ms) | "
-            f"lazy_csr_resync={res['lazy_gpu_csr_resync_sec']:.3f}s",
+            f"write={res['median_ms']:.4f} ms | first_cold_gpu_q={res['first_cold_gpu_query_after_write_sec']:.3f}s | "
+            f"warm_gpu_q={res['warm_gpu_query_median_ms']:.2f} ms",
             flush=True,
         )
         del model

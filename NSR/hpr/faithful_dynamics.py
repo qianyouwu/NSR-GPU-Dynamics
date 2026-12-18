@@ -1169,7 +1169,7 @@ class HPRFaithfulDynamics:
         k_neg = min(int(cfg.pc_n_hard_neg), max(1, self.ca3.N - 2))
         N = self.ca3.N
         b_ar = torch.arange(bs, device=dev)
-        fp_l, fn_l, r_l = [], [], []
+        fp_l, fn_l, mn_l, r_l = [], [], [], []
         for s0 in range(0, n_s, bs):
             s1 = min(n_s, s0 + bs)
             B = s1 - s0
@@ -1187,20 +1187,23 @@ class HPRFaithfulDynamics:
                     mids = [int(x) for x in nbrs if int(x) < N]
                     if mids:
                         sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
-            _, neg_ids = torch.topk(sc, k=k_neg, dim=1)
+            top_v, neg_ids = torch.topk(sc, k=k_neg, dim=1)
+            valid_neg = (top_v > -1e8).to(torch.float32)
             fp_l.append(torch.stack([c[bi, tb] for c in chans], dim=1))
             fn_l.append(torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2))
+            mn_l.append(valid_neg)
             r_l.append(rb.to(torch.int64))
 
-        F_pos, F_neg, R_all = torch.cat(fp_l, 0), torch.cat(fn_l, 0), torch.cat(r_l, 0)
+        F_pos, F_neg, M_neg, R_all = torch.cat(fp_l, 0), torch.cat(fn_l, 0), torch.cat(mn_l, 0), torch.cat(r_l, 0)
+        M_den = M_neg.sum(dim=1, keepdim=True).clamp(min=1.0)
         rc = torch.bincount(R_all, minlength=self.K).clamp(min=1).to(torch.float32)
         for ep in range(int(cfg.pc_epochs)):
             lr = float(cfg.pc_lr) / (1.0 + 0.08 * ep)
             W_r = self.W_pc[R_all]
             v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)
             v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)
-            eps = torch.sigmoid(v_neg - v_pos)
-            drive = (eps.unsqueeze(2) * (F_pos.unsqueeze(1) - F_neg)).mean(dim=1)
+            eps = torch.sigmoid(v_neg - v_pos) * M_neg
+            drive = (eps.unsqueeze(2) * (F_pos.unsqueeze(1) - F_neg)).sum(dim=1) / M_den
             gsum = torch.zeros_like(self.W_pc)
             gsum.index_add_(0, R_all, drive)
             self.W_pc.add_(lr * (gsum / rc[:, None] - float(cfg.pc_homeo_reg) * (self.W_pc - self.prior_w[None, :])))

@@ -160,7 +160,8 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
         data = load_dataset(name, None)
         N, M = data["N"], data["M"]
         clean_train = list(dict.fromkeys(data["train"]))
-        clean_set = set(clean_train)
+        # Strictly exclude ALL known true triples (train | valid | test) from synthetic poison!
+        all_known_set = set(clean_train) | set(data["valid"]) | set(data["test"])
         known = build_filter_known(data["train"], data["valid"], data["test"])
         test = data["test"]
         bs = 64 if N > 30_000 else 128
@@ -178,7 +179,7 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
                     break
                 h, r, t = clean_train[int(idx)]
                 cand = (t, r, h) if rng.random() < 0.6 else (h, int(rng.integers(0, M)), t)
-                if cand[0] != cand[2] and cand not in clean_set and cand not in bad_set:
+                if cand[0] != cand[2] and cand not in all_known_set and cand not in bad_set:
                     bad.append(cand)
                     bad_set.add(cand)
             while len(bad) < n_bad:
@@ -186,7 +187,7 @@ def run_contradiction_audit_bench(datasets: List[str]) -> Dict[str, Any]:
                 t = int(rng.integers(0, N))
                 r = int(rng.integers(0, M))
                 cand = (h, r, t)
-                if h != t and cand not in clean_set and cand not in bad_set:
+                if h != t and cand not in all_known_set and cand not in bad_set:
                     bad.append(cand)
                     bad_set.add(cand)
 
@@ -282,6 +283,48 @@ def run_bidirectional_std_eval(datasets: List[str], seed: int = 42) -> Dict[str,
         model = HPRModel(N, M, HPRConfig(grid_dim=gdim)).fit(train, seed=seed, consolidate_pc=True)
         m_tail = model.evaluate_filtered_gpu(test, known_tail, batch_size=bs)
         m_head = model.evaluate_filtered_gpu(test_inv, known_head, batch_size=bs)
+
+        # Compute discrete-reachable vs discrete-unreachable subset MRR & Macro-Relation MRR on tail test!
+        te = np.ascontiguousarray(test, dtype=np.int32)
+        dev = model.device
+        d_h = torch.from_numpy(np.ascontiguousarray(te[:, 0])).to(dev)
+        d_r = torch.from_numpy(np.ascontiguousarray(te[:, 1])).to(dev)
+        d_t = torch.from_numpy(np.ascontiguousarray(te[:, 2])).to(dev, dtype=torch.int64)
+        n_te = len(te)
+        rk_full = np.empty(n_te, dtype=np.float64)
+        is_disc_reach = np.zeros(n_te, dtype=bool)
+        for s0 in range(0, n_te, bs):
+            s1 = min(n_te, s0 + bs)
+            B = s1 - s0
+            ch = model.cortex.compute_channel_tensors_gpu(d_h[s0:s1], d_r[s0:s1])
+            bi = torch.arange(B, device=dev)
+            tgt = d_t[s0:s1]
+            disc_sc = ch[0][bi, tgt] + ch[1][bi, tgt] + ch[2][bi, tgt]
+            is_disc_reach[s0:s1] = (disc_sc > 0.0).cpu().numpy()
+            W = model.cortex.W_pc[d_r[s0:s1].to(torch.int64)]
+            sc = torch.zeros_like(ch[0])
+            for ci in range(7):
+                sc.addcmul_(ch[ci], W[:, ci : ci + 1])
+            ts = sc[bi, tgt].clone()
+            for j in range(B):
+                kn = known_tail.get((int(te[s0 + j, 0]), int(te[s0 + j, 1])))
+                if kn:
+                    tj = int(te[s0 + j, 2])
+                    mids = [int(x) for x in kn if int(x) != tj and int(x) < N]
+                    if mids:
+                        sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+            sc[bi, tgt] = ts
+            gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
+            eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+            rk_full[s0:s1] = (1.0 + gt + 0.5 * eq).cpu().numpy()
+
+        rr_all = 1.0 / rk_full
+        reach_mrr = float(rr_all[is_disc_reach].mean()) if is_disc_reach.any() else 0.0
+        unreach_mrr = float(rr_all[~is_disc_reach].mean()) if (~is_disc_reach).any() else 0.0
+        unreach_h10 = float((rk_full[~is_disc_reach] <= 10.0).mean() * 100.0) if (~is_disc_reach).any() else 0.0
+        rel_mrrs = [float(rr_all[te[:, 1] == r].mean()) for r in range(M) if (te[:, 1] == r).any()]
+        macro_rel_mrr = float(np.mean(rel_mrrs)) if rel_mrrs else 0.0
+
         mean_mrr = 0.5 * (m_tail["MRR"] + m_head["MRR"])
         mean_h1 = 0.5 * (m_tail["Hits@1"] + m_head["Hits@1"])
         mean_h3 = 0.5 * (m_tail["Hits@3"] + m_head["Hits@3"])
@@ -295,10 +338,19 @@ def run_bidirectional_std_eval(datasets: List[str], seed: int = 42) -> Dict[str,
                 "Hits@3": round(mean_h3, 2),
                 "Hits@10": round(mean_h10, 2),
             },
+            "tail_macro_relation_MRR": round(macro_rel_mrr, 4),
+            "tail_subset_breakdown": {
+                "discrete_reachable_pct": round(float(is_disc_reach.mean() * 100.0), 2),
+                "discrete_reachable_MRR": round(reach_mrr, 4),
+                "discrete_unreachable_pct": round(float((~is_disc_reach).mean() * 100.0), 2),
+                "discrete_unreachable_MRR": round(unreach_mrr, 4),
+                "discrete_unreachable_H10": round(unreach_h10, 2),
+            },
         }
         print(
-            f"  [{name:10s}] Tail MRR={m_tail['MRR']:.4f} | Head MRR={m_head['MRR']:.4f} | "
-            f"Mean(H+T) MRR={mean_mrr:.4f} (H@1={mean_h1:.2f} H@3={mean_h3:.2f} H@10={mean_h10:.2f})",
+            f"  [{name:10s}] Tail={m_tail['MRR']:.4f} | Head={m_head['MRR']:.4f} | "
+            f"Mean(H+T)={mean_mrr:.4f} (H@10={mean_h10:.1f}%) | MacroRel={macro_rel_mrr:.4f} | "
+            f"Reach({is_disc_reach.mean()*100:.1f}%)={reach_mrr:.4f} vs Unreach({(~is_disc_reach).mean()*100:.1f}%)={unreach_mrr:.4f} (H@10={unreach_h10:.1f}%)",
             flush=True,
         )
         del model

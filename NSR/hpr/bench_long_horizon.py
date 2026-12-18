@@ -278,6 +278,31 @@ def build_d6_benchmark(seed: int = 123):
                 test_support.append((nodes[i], _d6_elem_to_rel(g_step), nodes[i + 1]))
             for i, p_g in enumerate(pref_list):
                 test_valid_tails[(nodes[0], _d6_elem_to_rel(p_g))].add(nodes[i + 1])
+            # Add 2 same-distance length-L decoy branches from nodes[0] with DIFFERENT final group products
+            # so a trivial "endpoint-at-distance-L" baseline collapses to ~33% while exact D_6 algebra stays 100%!
+            for _dec in range(2):
+                dec_steps = list(steps)
+                # Flip last generator to guarantee a different final product while keeping exact same length L
+                alt_gens = [g for g in gens if g != dec_steps[-1]]
+                dec_steps[-1] = int(alt_gens[int(rng.integers(0, len(alt_gens)))])
+                d_prod = 0
+                d_ok = True
+                for ds in dec_steps:
+                    d_prod = _d6_mul(d_prod, ds)
+                    if d_prod == 0:
+                        d_ok = False
+                        break
+                if d_ok and d_prod != pref_list[-1]:
+                    d_nodes = [nodes[0]] + list(range(eid, eid + L))
+                    eid += L
+                    for i, dg in enumerate(dec_steps):
+                        test_support.append((d_nodes[i], _d6_elem_to_rel(dg), d_nodes[i + 1]))
+                    # Record any genuinely matching intermediate prefix on decoy branch into valid_tails filter
+                    dp = 0
+                    for i, dg in enumerate(dec_steps):
+                        dp = _d6_mul(dp, dg)
+                        if dp != 0:
+                            test_valid_tails[(nodes[0], _d6_elem_to_rel(dp))].add(d_nodes[i + 1])
             test_by_len[L].append((nodes[0], _d6_elem_to_rel(pref_list[-1]), nodes[-1]))
             cnt += 1
 
