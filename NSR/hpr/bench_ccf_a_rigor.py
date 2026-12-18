@@ -613,6 +613,7 @@ def run_part_c_incremental_gpu_sync_parity() -> Dict[str, Any]:
     m_ref.ca3.d_W_RR_neg = m_inc.ca3.d_W_RR_neg.clone()
     # Independent PFC-BG on m_ref.ca3 (zero shared reference!) with copied binary algebra tensors
     m_ref.pfc_bg.n_binary_rules = m_inc.pfc_bg.n_binary_rules
+    m_ref.pfc_bg.comp_by_out = dict(m_inc.pfc_bg.comp_by_out)
     m_ref.pfc_bg.d_out_indptr = m_inc.pfc_bg.d_out_indptr.clone()
     m_ref.pfc_bg.d_out_r1 = m_inc.pfc_bg.d_out_r1.clone()
     m_ref.pfc_bg.d_out_r2 = m_inc.pfc_bg.d_out_r2.clone()
