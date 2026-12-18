@@ -849,6 +849,7 @@ class HPRCLSDynamics:
         n_ode_steps: Optional[int] = None,
         dt: Optional[float] = None,
         k_attractor: Optional[int] = None,
+        uncoupled_leaky: bool = False,
         record_trajectory: bool = False,
     ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]:
         """Integrate Functional Coupled E/I Cortical-CA1 Competitive Attractor ODE!
@@ -860,6 +861,8 @@ class HPRCLSDynamics:
         Coupled Nonlinear Cohen-Grossberg ODE:
             r(t)  = ReLU(v(t))
             dv/dt = -v(t) + I_in + W_lat @ r(t)
+        Note: ACh sub-threshold noise is strictly computed on valid non-masked candidates
+        BEFORE applying the self-loop exclusion mask (eliminating mask-value contamination).
         """
         dev = self.device
         cfg = self.cls_cfg
@@ -883,18 +886,29 @@ class HPRCLSDynamics:
             for i in range(NUM_CHANNELS):
                 I_tot.addcmul_(chans[i], W[:, i : i + 1])
 
+        B, N = I_tot.shape
+        bi_row = torch.arange(B, device=dev)
+        h64 = h_batch.to(torch.int64)
+
         if noise_std > 0.0:
             if noise_seed is not None:
                 gn = torch.Generator(device=dev)
                 gn.manual_seed(int(noise_seed))
-                I_in = I_tot + float(noise_std) * torch.randn(I_tot.shape, generator=gn, dtype=I_tot.dtype, device=dev)
+                I_raw = I_tot + float(noise_std) * torch.randn(I_tot.shape, generator=gn, dtype=I_tot.dtype, device=dev)
             else:
-                I_in = I_tot + float(noise_std) * torch.randn_like(I_tot)
-            I_in[torch.arange(I_in.shape[0], device=dev), h_batch.to(torch.int64)] = -1e4
+                I_raw = I_tot + float(noise_std) * torch.randn_like(I_tot)
         else:
-            I_in = I_tot
+            I_raw = I_tot
 
-        B, N = I_in.shape
+        # Strictly compute mask-free sub-threshold noise ONLY over valid candidates (excluding self-loop h_batch)!
+        valid_mask = torch.ones((B, N), dtype=torch.float32, device=dev)
+        valid_mask[bi_row, h64] = 0.0
+        sub_noise_valid = (torch.relu(-I_raw) * valid_mask).sum(dim=1) / float(max(1, N - 1))
+
+        # Apply consistent self-loop exclusion mask AFTER valid-candidate statistics (both clean and noisy)!
+        I_in = I_raw.clone()
+        I_in[bi_row, h64] = -1e4
+
         K_a = min(int(cfg.ode_k_attractor if k_attractor is None else k_attractor), N)
         top_I, top_ids = torch.topk(I_in, k=K_a, dim=1)
 
@@ -905,6 +919,10 @@ class HPRCLSDynamics:
         if cfg.lesion_attractor or cfg.lesion_ca1_ec or self.Phi_sr is None:
             info = {
                 "settling_time": np.ones(B, dtype=np.float32),
+                "timed_out": np.zeros(B, dtype=np.float32),
+                "first_final_agree": np.ones(B, dtype=np.float32),
+                "ach_values": np.zeros(B, dtype=np.float32),
+                "max_per_query_dE": np.zeros(B, dtype=np.float32),
                 "winner_dominance": static_margin.copy(),
                 "static_margin": static_margin,
                 "static_top1": static_top1,
@@ -918,54 +936,72 @@ class HPRCLSDynamics:
         steps = int(cfg.ode_steps if n_ode_steps is None else n_ode_steps)
         h_dt = float(cfg.ode_dt if dt is None else dt)
 
-        phi_c = self.Phi_sr[top_ids]
-        S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2))
-        eye_k = torch.eye(K_a, dtype=torch.float32, device=dev).unsqueeze(0)
-        S_sp = torch.relu(S_sr - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
-        gmax = S_sp.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4)
-        S_norm = S_sp / gmax.unsqueeze(2)
-
-        if cfg.ode_use_ach_gate:
-            sub_noise = torch.relu(-I_in).mean(dim=1)
-            bg_top = top_I[:, min(24, K_a - 1) : min(64, K_a)].clamp(min=0.0).mean(dim=1)
-            flatness = torch.clamp(bg_top / torch.clamp(top_I[:, 0].abs(), min=0.25), 0.0, 1.0)
-            ach = torch.clamp(2.8 * sub_noise + torch.relu(flatness - 0.78) * 1.5, 0.0, 1.0)
-            b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach) * ach[:, None, None]
-            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach) * ach[:, None, None])
+        if uncoupled_leaky:
+            W_lat = torch.zeros((B, K_a, K_a), dtype=torch.float32, device=dev)
+            ach_vec = torch.zeros(B, dtype=torch.float32, device=dev)
         else:
-            b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach)
-            b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach))
+            phi_c = self.Phi_sr[top_ids]
+            S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2))
+            eye_k = torch.eye(K_a, dtype=torch.float32, device=dev).unsqueeze(0)
+            S_sp = torch.relu(S_sr - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
+            gmax = S_sp.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4)
+            S_norm = S_sp / gmax.unsqueeze(2)
 
-        W_lat = b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)
-        W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
+            if cfg.ode_use_ach_gate:
+                bg_top = top_I[:, min(24, K_a - 1) : min(64, K_a)].clamp(min=0.0).mean(dim=1)
+                flatness = torch.clamp(bg_top / torch.clamp(top_I[:, 0].abs(), min=0.25), 0.0, 1.0)
+                ach_vec = torch.clamp(2.8 * sub_noise_valid + torch.relu(flatness - 0.78) * 1.5, 0.0, 1.0)
+                b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach) * ach_vec[:, None, None]
+                b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach) * ach_vec[:, None, None])
+            else:
+                ach_vec = torch.ones(B, dtype=torch.float32, device=dev)
+                b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach)
+                b_inh = 0.0 if cfg.lesion_inhibition else (float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach))
+
+            W_lat = b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)
+            W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
 
         v_a = torch.zeros_like(top_I)
         settle_step = torch.full((B,), float(steps), dtype=torch.float32, device=dev)
         settled_mask = torch.zeros(B, dtype=torch.bool, device=dev)
+        first_cross_winner = torch.full((B,), -1, dtype=torch.int64, device=dev)
         energy_trace: List[float] = []
         e0_vec: Optional[torch.Tensor] = None
+        e_prev: Optional[torch.Tensor] = None
+        max_de = torch.full((B,), -1e9, dtype=torch.float32, device=dev)
         theta_fire = float(self.wang_theta_fire)
 
         for t_idx in range(steps):
             r_a = torch.relu(v_a)
             lat_drive = torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)
-            if record_trajectory or t_idx == 0:
-                e_vec = 0.5 * (r_a * r_a).sum(dim=1) - 0.5 * (r_a * lat_drive).sum(dim=1) - (top_I * r_a).sum(dim=1)
-                if t_idx == 0:
-                    e0_vec = e_vec
-                if record_trajectory:
-                    energy_trace.append(round(float(e_vec.mean().item()), 6))
+            e_vec = 0.5 * (r_a * r_a).sum(dim=1) - 0.5 * (r_a * lat_drive).sum(dim=1) - (top_I * r_a).sum(dim=1)
+            if t_idx == 0:
+                e0_vec = e_vec
+            else:
+                max_de = torch.maximum(max_de, e_vec - e_prev)
+            e_prev = e_vec
+            if record_trajectory:
+                energy_trace.append(round(float(e_vec.mean().item()), 6))
             dv = -v_a + top_I + lat_drive
             v_a = v_a + h_dt * dv
-            cross = (~settled_mask) & (torch.relu(v_a).amax(dim=1) >= theta_fire)
+            r_post = torch.relu(v_a)
+            max_r, arg_r = r_post.max(dim=1)
+            cross = (~settled_mask) & (max_r >= theta_fire)
             settle_step = torch.where(cross, torch.full_like(settle_step, float(t_idx + 1)), settle_step)
+            first_cross_winner = torch.where(cross, arg_r, first_cross_winner)
             settled_mask = settled_mask | cross
 
         r_end = torch.relu(v_a)
         lat_end = torch.bmm(W_lat, r_end.unsqueeze(2)).squeeze(2)
         e_end_vec = 0.5 * (r_end * r_end).sum(dim=1) - 0.5 * (r_end * lat_end).sum(dim=1) - (top_I * r_end).sum(dim=1)
+        if e_prev is not None:
+            max_de = torch.maximum(max_de, e_end_vec - e_prev)
         if record_trajectory:
             energy_trace.append(round(float(e_end_vec.mean().item()), 6))
+
+        final_winner = v_a.argmax(dim=1)
+        first_final_agree = (first_cross_winner == final_winner).to(torch.float32)
+        timed_out = (~settled_mask).to(torch.float32)
 
         r_sorted, _ = torch.sort(r_end, dim=1, descending=True)
         r1 = r_sorted[:, 0]
@@ -979,10 +1015,14 @@ class HPRCLSDynamics:
         num = (v_a * top_I).sum(dim=1, keepdim=True)
         den = (top_I * top_I).sum(dim=1, keepdim=True).clamp(min=1e-12)
         nonlin_dev = float(((v_a - (num / den) * top_I).norm(dim=1) / top_I.norm(dim=1).clamp(min=1e-12)).mean().item())
-        top1_flip_pct = float((top_I.argmax(dim=1) != v_a.argmax(dim=1)).to(torch.float32).mean().item() * 100.0)
+        top1_flip_pct = float((top_I.argmax(dim=1) != final_winner).to(torch.float32).mean().item() * 100.0)
 
         info: Dict[str, Any] = {
             "settling_time": settle_step.cpu().numpy(),
+            "timed_out": timed_out.cpu().numpy(),
+            "first_final_agree": first_final_agree.cpu().numpy(),
+            "ach_values": ach_vec.cpu().numpy(),
+            "max_per_query_dE": max_de.cpu().numpy(),
             "winner_dominance": winner_dom.cpu().numpy(),
             "static_margin": static_margin,
             "static_top1": static_top1,
@@ -1466,16 +1506,19 @@ class HPRCLSDynamics:
     # SLEEP PHASE: Spontaneous CA3 SWR Interleaved Replay + Warm Oja Relaxation + SHY!
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def sleep_consolidate(self, *, seed: int = 42) -> Dict[str, Any]:
-        """Biological SLEEP stage: CA3 interleaved old+new SWR replay consolidates slow circuits!
-
-        1. Warm-started local Oja cognitive map relaxation (unifies old & new entities smoothly).
-        2. Interleaved SWR Replay Buffer: mixes consolidated old anchor episodes (protecting
-           long-term memory against catastrophic forgetting!) with recent Wake episodes.
-        3. Slow Neocortical Consolidation (tau_s): updates T_slow, hom_slow, mu_tail_slow.
-        4. Synaptic Homeostasis Downscaling (SHY; Tononi & Cirelli 2014): downscales T_fast
-           and anneals early-LTP entity novelty tags, discharging Process-S sleep pressure.
-        Cortical rules C, W_RR±, and W_pc remain 100% FROZEN (no full retraining!).
+    def sleep_consolidate(
+        self,
+        *,
+        seed: int = 42,
+        do_oja: bool = True,
+        replay_mode: str = "balanced_cls",
+        do_slow_update: bool = True,
+    ) -> Dict[str, Any]:
+        """Offline Sleep Consolidation Stage (supports P0-3 causal decomposition switches):
+          - `do_oja`: run warm-started local Oja cognitive-map relaxation (False = Replay-Only Frozen-Oja)
+          - `replay_mode`: "balanced_cls" (55/45 old-anchor/new-wake), "no_replay_new_only" (Sleep-Without-Replay),
+            "uniform_all", "random_sub", or "surprise_prioritized"
+          - `do_slow_update`: False = Sham Sleep (matched compute without mutating live slow state)
         """
         self._sync()
         t0 = time.perf_counter()
@@ -1488,19 +1531,64 @@ class HPRCLSDynamics:
         old_anchors = [e for e in self._consolidated_edges if e in live_set]
         new_wake = [e for e in self._recent_wake_edges if e in live_set]
 
-        # 1. Warm-started local Oja cognitive map consolidation (ZERO qr/eigh!)
         P_sym, deg_w = self._build_p_sym_sparse()
         self.ent_deg_w = deg_w
-        ortho_err = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
 
-        # 2. Construct Interleaved SWR Replay Buffer balancing Old Anchors vs New Wake Episodes!
-        #    Give old anchors balanced replay weight so huge new waves cannot drown out t=0 memories!
+        if not do_slow_update:
+            phi_bak = self.Phi_grid.clone() if self.Phi_grid is not None else None
+            sr_bak = self.Phi_sr.clone() if self.Phi_sr is not None else None
+            if do_oja:
+                _ = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
+            tri_all = self._gather_ext_edges_tensor(list(live_set))
+            _ = self._local_delta_velocity_ode(
+                tri_all, T_init=self.T_slow, n_ticks=cfg.sleep_ode_ticks, eta=cfg.slow_eta,
+                elig_decay=cfg.slow_elig_decay, ridge=cfg.velocity_ridge, pe_gated=False,
+            )
+            self.Phi_grid = phi_bak
+            self.Phi_sr = sr_bak
+            self._sync()
+            return {"sleep_sec": round(time.perf_counter() - t0, 4), "sham_sleep": True, "total_sleeps": self.sleep_count}
+
+        ortho_err = 0.0
+        if do_oja:
+            ortho_err = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
+        elif self.Phi_grid is not None:
+            self._evolve_ca1_sr_field(P_sym, self.Phi_grid)
+
         n_old = len(old_anchors)
         n_new = len(new_wake)
         replay_edges: List[Triple] = []
         replay_w: List[float] = []
-        if n_old > 0 and n_new > 0:
-            # Target balanced replay mass (cfg.sleep_old_anchor_frac on old, remainder on new)
+        if replay_mode == "no_replay_new_only" and n_new > 0:
+            replay_edges = list(new_wake)
+            replay_w = [1.0] * n_new
+        elif replay_mode == "uniform_all":
+            replay_edges = list(live_set)
+            replay_w = [1.0] * len(replay_edges)
+        elif replay_mode == "random_sub" and n_old > 0 and n_new > 0:
+            k_sub = min(n_old, max(n_new, n_old // 2))
+            idx_old = rng.choice(n_old, size=k_sub, replace=False)
+            replay_edges = [old_anchors[int(i)] for i in idx_old] + new_wake
+            replay_w = [1.0] * len(replay_edges)
+        elif replay_mode == "surprise_prioritized" and (n_old + n_new) > 0:
+            all_rep = old_anchors + new_wake if (n_old > 0 and n_new > 0) else list(live_set)
+            if self.Phi_grid is not None and self.T_slow is not None and len(all_rep) > 0:
+                ea = np.asarray(all_rep, dtype=np.int64)
+                eh = torch.from_numpy(ea[:, 0]).to(self.device)
+                er = torch.from_numpy(ea[:, 1]).to(self.device)
+                et = torch.from_numpy(ea[:, 2]).to(self.device)
+                ph = self.Phi_grid[eh]
+                pt = self.Phi_grid[et]
+                pred = torch.bmm(ph.unsqueeze(1), self.T_slow[er].transpose(1, 2)).squeeze(1)
+                cos = (pred * pt).sum(dim=1) / (pred.norm(dim=1).clamp(min=1e-6) * pt.norm(dim=1).clamp(min=1e-6))
+                surp = (1.0 - cos.clamp(-1.0, 1.0)).clamp(min=0.05)
+                surp = (surp / surp.mean().clamp(min=1e-6)).cpu().tolist()
+                replay_edges = all_rep
+                replay_w = [float(x) for x in surp]
+            else:
+                replay_edges = all_rep
+                replay_w = [1.0] * len(all_rep)
+        elif n_old > 0 and n_new > 0:
             w_old_each = float(cfg.sleep_old_anchor_frac) * (n_old + n_new) / float(n_old)
             w_new_each = (1.0 - float(cfg.sleep_old_anchor_frac)) * (n_old + n_new) / float(n_new)
             replay_edges = old_anchors + new_wake
@@ -1512,9 +1600,6 @@ class HPRCLSDynamics:
         tri_rep = self._gather_ext_edges_tensor(replay_edges)
         w_rep = torch.tensor(replay_w + replay_w, dtype=torch.float32, device=self.device)
 
-        # 3. Slow Neocortical Consolidation (warm-started from T_slow, ZERO cholesky/inv!)
-        #    Note: after Oja basis rotation, re-settle T_slow via local homeostatic Delta-Rule ODE
-        #    on the interleaved SWR replay buffer!
         self.T_slow, self.hom_slow, _ = self._local_delta_velocity_ode(
             tri_rep,
             T_init=self.T_slow,
@@ -1526,16 +1611,13 @@ class HPRCLSDynamics:
             edge_weights=w_rep,
             pe_gated=False,
         )
-        # Update slow role prototypes on interleaved SWR replay!
         self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_rep, edge_weights=w_rep, update_slow_protos=True)
 
-        # Update baseline PE & CA1 surprise post-consolidation
         _, _, post_pe = self._local_delta_velocity_ode(tri_rep, T_init=self.T_slow, n_ticks=0, pe_gated=False)
         self.baseline_pe = post_pe
         sample_cons = list(live_set)[: min(4096, len(live_set))]
         self.baseline_ca1_surprise = self._compute_ca1_comparator_surprise(sample_cons)
 
-        # 4. Synaptic Homeostasis Downscaling (SHY) + Discharge Sleep Pressure!
         if self.T_fast is not None:
             self.T_fast.mul_(float(cfg.shy_downscale))
         if self.hom_slow is not None:
@@ -1544,7 +1626,6 @@ class HPRCLSDynamics:
             self.mu_tail_fast = self.mu_tail_slow.clone()
             self.role_spec_fast = self.role_spec_slow.clone()
 
-        # Promote consolidated Wake memories into permanent CA3 anchor set & anneal novelty tags!
         self._consolidated_edges = set(live_set)
         self._recent_wake_edges = []
         self._recent_wake_surprises = []
@@ -1556,7 +1637,9 @@ class HPRCLSDynamics:
         self._sync()
         return {
             "sleep_sec": round(time.perf_counter() - t0, 4),
-            "n_old_anchors_replayed": n_old,
+            "replay_mode": replay_mode,
+            "do_oja": bool(do_oja),
+            "n_old_anchors_replayed": n_old if replay_mode != "no_replay_new_only" else 0,
             "n_new_wake_replayed": n_new,
             "oja_ortho_err": round(ortho_err, 8),
             "post_sleep_pe": round(self.baseline_pe, 5),
@@ -1577,6 +1660,7 @@ class HPRCLSDynamics:
         channel_dropout_p: float = 0.0,
         noise_seed: int = 42,
         tie_mode: str = "realistic",  # "realistic" (1+gt+0.5*eq) or "pessimistic" (1+gt+eq, ULTRA!)
+        uncoupled_leaky: bool = False,
         return_details: bool = False,
     ) -> Dict[str, Any]:
         """Evaluate both settled coupled E/I Attractor ODE and pre-ODE linear drive on identical queries."""
@@ -1593,6 +1677,10 @@ class HPRCLSDynamics:
         ranks_ode = np.empty(n_test, dtype=np.float64)
         ranks_pre = np.empty(n_test, dtype=np.float64)
         settle_all = np.empty(n_test, dtype=np.float32)
+        timed_out_all = np.empty(n_test, dtype=np.float32)
+        agree_all = np.empty(n_test, dtype=np.float32)
+        ach_all = np.empty(n_test, dtype=np.float32)
+        max_de_all = np.empty(n_test, dtype=np.float32)
         wdom_all = np.empty(n_test, dtype=np.float32)
         smarg_all = np.empty(n_test, dtype=np.float32)
         stop1_all = np.empty(n_test, dtype=np.float32)
@@ -1608,7 +1696,8 @@ class HPRCLSDynamics:
                 d_r[s0:s1],
                 noise_std=noise_std,
                 channel_dropout_p=channel_dropout_p,
-                noise_seed=(noise_seed + b_i) if (noise_std > 0.0 or channel_dropout_p > 0.0) else None,
+                noise_seed=(int(noise_seed) * 100003 + int(b_i) * 997) if (noise_std > 0.0 or channel_dropout_p > 0.0) else None,
+                uncoupled_leaky=uncoupled_leaky,
                 record_trajectory=(s0 == 0),
             )
             if s0 == 0:
@@ -1618,6 +1707,10 @@ class HPRCLSDynamics:
                     "top1_attractor_flip_pct": info["top1_attractor_flip_pct"],
                 }
             settle_all[s0:s1] = info["settling_time"]
+            timed_out_all[s0:s1] = info["timed_out"]
+            agree_all[s0:s1] = info["first_final_agree"]
+            ach_all[s0:s1] = info["ach_values"]
+            max_de_all[s0:s1] = info["max_per_query_dE"]
             wdom_all[s0:s1] = info["winner_dominance"]
             smarg_all[s0:s1] = info["static_margin"]
             stop1_all[s0:s1] = info["static_top1"]
@@ -1656,11 +1749,22 @@ class HPRCLSDynamics:
             "ode": _pack(ranks_ode),
             "static": _pack(ranks_pre),
             "sample_traj": sample_traj,
+            "per_query_lyapunov_max_dE": round(float(max_de_all.max()), 6),
+            "per_query_lyapunov_non_inc_pct": round(float((max_de_all <= 1e-4).mean() * 100.0), 2),
+            "ach_mean": round(float(ach_all.mean()), 4),
+            "ach_std": round(float(ach_all.std()), 4),
+            "ach_sat_pct": round(float((ach_all >= 0.999).mean() * 100.0), 2),
+            "rt_timeout_pct": round(float(timed_out_all.mean() * 100.0), 2),
+            "rt_first_final_agree_pct": round(float(agree_all[timed_out_all < 0.5].mean() * 100.0), 2) if (timed_out_all < 0.5).any() else 0.0,
         }
         if return_details:
             res["ranks_ode"] = ranks_ode
             res["ranks_static"] = ranks_pre
             res["settling_time"] = settle_all
+            res["timed_out"] = timed_out_all
+            res["first_final_agree"] = agree_all
+            res["ach_values"] = ach_all
+            res["max_per_query_dE"] = max_de_all
             res["winner_dominance"] = wdom_all
             res["static_margin"] = smarg_all
             res["static_top1"] = stop1_all
