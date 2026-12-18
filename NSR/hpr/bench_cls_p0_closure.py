@@ -55,13 +55,14 @@ from NSR.hpr.cls_dynamics import CLSDynamicsConfig, HPRCLSDynamics  # noqa: E402
 
 
 def _spearman_rho(x: Sequence[float], y: Sequence[float]) -> float:
+    from scipy.stats import spearmanr
     a = np.asarray(x, dtype=np.float64)
     b = np.asarray(y, dtype=np.float64)
     if len(a) < 3 or np.std(a) < 1e-12 or np.std(b) < 1e-12:
         return 0.0
-    ra = np.argsort(np.argsort(a)).astype(np.float64)
-    rb = np.argsort(np.argsort(b)).astype(np.float64)
-    return float(np.corrcoef(ra, rb)[0, 1])
+    res = spearmanr(a, b)
+    val = float(res.statistic) if hasattr(res, "statistic") else float(res[0])
+    return 0.0 if math.isnan(val) else val
 
 
 def _sample_bfs_far_cross_edges(

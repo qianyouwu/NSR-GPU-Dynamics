@@ -52,6 +52,7 @@ cholesky, inv, solve, Python-dict beam search) 4-region coupled neural circuit:
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from dataclasses import dataclass
@@ -1535,19 +1536,20 @@ class HPRCLSDynamics:
         self.ent_deg_w = deg_w
 
         if not do_slow_update:
-            phi_bak = self.Phi_grid.clone() if self.Phi_grid is not None else None
-            sr_bak = self.Phi_sr.clone() if self.Phi_sr is not None else None
+            # Strictly stateless Sham Sleep: execute matched compute on an isolated temporary clone so
+            # ZERO internal state (V_grid, H_rec, Phi_grid, Phi_sr, ent_deg_w, T_slow, dynamics_log) mutates!
+            sham_clone = copy.deepcopy(self)
+            P_sham, _ = sham_clone._build_p_sym_sparse()
             if do_oja:
-                _ = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
-            tri_all = self._gather_ext_edges_tensor(list(live_set))
-            _ = self._local_delta_velocity_ode(
-                tri_all, T_init=self.T_slow, n_ticks=cfg.sleep_ode_ticks, eta=cfg.slow_eta,
+                _ = sham_clone._evolve_oja_cognitive_map(P_sham, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
+            tri_all = sham_clone._gather_ext_edges_tensor(list(sham_clone.ca3._triples_set))
+            _ = sham_clone._local_delta_velocity_ode(
+                tri_all, T_init=sham_clone.T_slow, n_ticks=cfg.sleep_ode_ticks, eta=cfg.slow_eta,
                 elig_decay=cfg.slow_elig_decay, ridge=cfg.velocity_ridge, pe_gated=False,
             )
-            self.Phi_grid = phi_bak
-            self.Phi_sr = sr_bak
+            del sham_clone
             self._sync()
-            return {"sleep_sec": round(time.perf_counter() - t0, 4), "sham_sleep": True, "total_sleeps": self.sleep_count}
+            return {"sleep_sec": round(time.perf_counter() - t0, 4), "sham_sleep": True, "stateless_clone": True, "total_sleeps": self.sleep_count}
 
         ortho_err = 0.0
         if do_oja:

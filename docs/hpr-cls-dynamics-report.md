@@ -263,7 +263,7 @@ We evaluate **`HPRCLSDynamics`** (100% local Oja + local Homeostatic Delta-Rule 
 | Theorem 1 broken on GPT's 4-node counterexample | Re-proved strict half-gap Theorem 1 ($\|\Delta S\|_2 < \delta_d/2$, denom $\delta_d - 2\|\Delta S\|_2$); verified `0/1,000` random violations + 4-node scaled pass | **Resolved** |
 | Adaptive refresh fired `12/12` & confounded with edge count | Pre-update CA1 Comparator Surprise fires selectively (`3/6` `[2,4,6]` on Exp 3A, autonomously shifts to `[1,5,6]` `F1=1.00/0.95` on Exp 3C) & passes 3-way matched-edge-count Cross-Cluster (`0` unseen) control (`7.2×`/`2.05×`) | **Resolved** |
 | Stability–plasticity trade-off (`0.4168` New vs `0.3064` Old) | Dual-timescale Wake-Fast + CA1-Surprise-gated Sleep SWR Interleaved Replay rescues `+0.0697` Old Retention on `FB15K-237` (`99.72%` Oracle HMean at `18×` speedup) and ranks #1 on Irregular-Burst `[1,5,6]` | **Resolved** |
-| Cortical ODE lacked functional cognitive role | Sparse CA1-SR global-max E/I Attractor delivers significant denoising (`+0.0092` WN18RR, `+0.0146` FB15K-237, $p=0.0005$) + Wang (2002) reaction-time law (`1.2×–3.4×` error slowdown, `0.9468–0.9533` AUROC on WN18RR) | **Resolved** (boundaries transparently disclosed) |
+| Cortical ODE lacked functional cognitive role | Mask-free sparse CA1-SR global-max E/I Attractor delivers significant denoising (`+0.0098` WN18RR, `+0.0112` FB15K-237 at $\sigma=1.2$) + protects clean/dropout cues (`+0.0113`/`+0.0127` vs Fixed-Gain, $p=0.0005$) + `100.0%` per-query Lyapunov non-increase | **Resolved** (boundaries transparently disclosed) |
 | ULTRA protocol mismatch & `0.15` vs `0.05` PC shrinkage bug | Exact merged `valid+test` + pessimistic tie-ranking added alongside standard protocol + Target-Only Refit; `pc_homeo_reg = 0.05` unified everywhere (incl. `bench_ccf_a_rigor.py:181`) | **Resolved** |
 | Theorems 2 & 3 over-broad claims | Strictly scoped Theorem 2 to fixed-basis closed-form reference and retracted universal synthetic claims for 4D-torus Theorem 3 | **Resolved** |
 
@@ -334,16 +334,20 @@ Local Oja lateral-inhibition genuinely converges to the true principal spectral 
 | **FB15K-237** | `always_sleep_6of6` | `0.3842` | `0.3693` | `0.3915` | `0.3876` | `6.0/6` `[1..6]` | `5.79s` |
 | **FB15K-237** | **`cls_pe_gated_novelty_tag`** | **`0.3843` (#1!)** | **`0.3720` (#1!)** | `0.3910` | **`0.3873`** | **`3.0/6` `[1,2,5]`** | **`3.70s` (`1.56×` vs Always)** |
 
-3. **Counterfactual Marginal Sleep Gain $G_t = M_{\text{sleep}}(t) - M_{\text{wake}}(t)$ (GPT Section 12; 36 live decision points = 2 KGs × 3 seeds × 6 decoupled waves)**:
+3. **Immediate Counterfactual Consolidation Gain $G_t^{(0)} = M_t^{\text{sleep}} - M_t^{\text{wake}}$** (exploratory analysis across 36 trajectory decision points = 2 KGs × 3 seeds × 6 decoupled waves; points along a trajectory are non-independent; exact average tied-rank Spearman recomputed directly from untouched JSON; `raw_edge_count_trigger` in the stream table above uses total stream edge count to set a known-budget threshold):
 
-| Dataset ($n$ points) | Predictor | Spearman $\rho(\text{score}, G_{\text{all}})$ | **AUROC predicting $G_{\text{all}} > 0.002$** | Verdict |
+| Dataset (`n` pts / 3 traj.) | Predictor | Exact Tied-Rank Spearman $\rho(\cdot, G_t^{(0)})$ | **AUROC predicting $G_t^{(0)} > 0.002$** | Honest Assessment |
 |---|---|---:|---:|---|
-| **WN18RR** (`18`) | **Endogenous Process-S $S_t$** | **`+0.546`** | **`1.000`** | Succeeds across all regimes |
-| **WN18RR** (`18`) | `deletion_trigger` | `-0.028` | `0.500` (chance!) | Blind to non-deletion structural shifts |
-| **WN18RR** (`18`) | `new_entity_ratio` | `+0.575` | `1.000` | Matches on WN18RR, collapses on FB15K! |
-| **FB15K-237** (`18`) | **Endogenous Process-S $S_t$** | **`+0.525`** | **`0.778`** | **Only predictor robust on BOTH KGs!** |
-| **FB15K-237** (`18`) | `deletion_trigger` | `+0.315` | `0.667` | Weakened when deletions are benign |
-| **FB15K-237** (`18`) | `new_entity_ratio` | `+0.160` | `0.500` (chance!) | Blind to `0`-unseen structural shifts (Wave A/F)! |
+| **WN18RR** (`18`) | **Endogenous Process-S $S_t$** | **`+0.5595`** | **`1.0000`** | High immediate-gain discrimination |
+| **WN18RR** (`18`) | **`edge_count` ($|\Delta E_t|$)** | `+0.4953` | **`0.9583`** | Strong simple cross-KG baseline |
+| **WN18RR** (`18`) | `novel_entity_ratio` | **`+0.8178`** | **`1.0000`** | Strong on WN18RR; chance (`0.5000`) on FB15K! |
+| **WN18RR** (`18`) | `deletion_trigger` | `+0.1392` | `0.5000` | Chance on non-deletion structural shifts |
+| **FB15K-237** (`18`) | **Endogenous Process-S $S_t$** | `+0.5346` | `0.7778` | Strong cross-KG discrimination |
+| **FB15K-237** (`18`) | **`edge_count` ($|\Delta E_t|$)** | **`+0.5450`** | **`0.7901`** | Slightly edges $S_t$ on FB15K-237 unconditioned! |
+| **FB15K-237** (`18`) | `deletion_trigger` | `+0.3962` | `0.6667` | Weakened when deletions are minor |
+| **FB15K-237** (`18`) | `novel_entity_ratio` | `+0.1817` | `0.5000` | Blind to `0`-unseen structural shifts (Wave A/F) |
+
+- **Fixed-threshold calibration & Wave A disclosure (`S_t > 0.22`)**: On `WN18RR`, `S_t > 0.22` fires on `9/18` points with `Precision(G>0.002) = 0.667`, `Recall = 1.000`, `PosGainPrec(G>0) = 0.667`, and Mean $G_t^{(0)} = \mathbf{+0.00585}$ when fired vs $\mathbf{-0.00186}$ when skipped; on `FB15K-237`, it fires on `9/18` points with `Prec = 0.667`, `Rec = 0.667`, `PosGainPrec = 0.667`, and Mean $G_t^{(0)} = \mathbf{+0.00388}$ when fired vs $\mathbf{-0.00633}$ when skipped. Notably, on `WN18RR` Wave A (`0` new entities, `0` deletions, pure structural bridge), all 3 seeds triggered sleep (`S_t = 0.276–0.293 > 0.22`) while *immediate* gain $G_t^{(0)}$ was negative (`-0.0026` to `-0.0065`), even though sleeping on Wave A helped full-6-wave cumulative performance (`0.4495` #1 overall). Moreover, because unconditioned `edge_count` is competitive on $G_t^{(0)}$ (`0.9583 / 0.7901`), `S_t` is **not** claimed to be the sole cross-KG predictor; its distinct advantage is demonstrated under strictly matched $|\Delta E|$ (Section 9.3.1 BFS-Far `14.38× / 2.16×`), and evaluating *delayed* multi-horizon gain conditioned on fixed $|\Delta E_t|$, $I(G_t^{(H)}; S_t \mid |\Delta E_t|)$, is a key next-step theoretical benchmark.
 
 ### 9.4 P0-3 + P1-6: Causal Sleep Decomposition, Matched-Budget Replay Ablations & Acute Graph-BFS Lesions
 
