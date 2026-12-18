@@ -5,39 +5,39 @@
     "M": 9,
     "n_train_2hop": 17100,
     "n_test_support": 3600,
-    "stream_test_chains_ms": 22.37,
-    "hpr_train_sec": 0.623,
+    "stream_test_chains_ms": 37.62,
+    "hpr_train_sec": 0.912,
     "hpr_binary_rules": 508,
     "hpr_rel_inference": {
       "2": {
         "n_queries": 50,
         "Top1_Acc": 100.0,
         "Coverage": 100.0,
-        "ms_per_query": 0.48
+        "ms_per_query": 0.84
       },
       "3": {
         "n_queries": 50,
         "Top1_Acc": 100.0,
         "Coverage": 100.0,
-        "ms_per_query": 0.37
+        "ms_per_query": 0.68
       },
       "4": {
         "n_queries": 50,
         "Top1_Acc": 100.0,
         "Coverage": 100.0,
-        "ms_per_query": 0.68
+        "ms_per_query": 1.22
       },
       "5": {
         "n_queries": 50,
         "Top1_Acc": 100.0,
         "Coverage": 100.0,
-        "ms_per_query": 0.64
+        "ms_per_query": 1.18
       },
       "6": {
         "n_queries": 50,
         "Top1_Acc": 100.0,
         "Coverage": 100.0,
-        "ms_per_query": 0.84
+        "ms_per_query": 1.1
       },
       "7": {
         "n_queries": 50,
@@ -55,13 +55,13 @@
         "n_queries": 50,
         "Top1_Acc": 44.0,
         "Coverage": 58.0,
-        "ms_per_query": 0.89
+        "ms_per_query": 0.82
       },
       "10": {
         "n_queries": 50,
         "Top1_Acc": 36.0,
         "Coverage": 60.0,
-        "ms_per_query": 1.24
+        "ms_per_query": 0.91
       }
     },
     "hpr_tail_inference": {
@@ -112,13 +112,13 @@
       }
     },
     "nsr_2hop": {
-      "train_sec": 0.024,
+      "train_sec": 0.046,
       "per_len_tail": {
         "2": {
           "n_queries": 33,
-          "MRR": 0.5458,
-          "Hits@1": 54.55,
-          "Hits@10": 54.55
+          "MRR": 1.0,
+          "Hits@1": 100.0,
+          "Hits@10": 100.0
         },
         "3": {
           "n_queries": 22,
@@ -171,13 +171,13 @@
       }
     },
     "nsr_3hop": {
-      "train_sec": 0.036,
+      "train_sec": 0.072,
       "per_len_tail": {
         "2": {
           "n_queries": 33,
-          "MRR": 0.5458,
-          "Hits@1": 54.55,
-          "Hits@10": 54.55
+          "MRR": 1.0,
+          "Hits@1": 100.0,
+          "Hits@10": 100.0
         },
         "3": {
           "n_queries": 22,
@@ -625,11 +625,11 @@
     }
   },
   "suite_1b_nonabelian_d6_l2_to_l10": {
-    "N": 11400,
+    "N": 16219,
     "M": 11,
     "n_train_2hop": 8250,
-    "n_test_support": 2700,
-    "hpr_train_sec": 0.275,
+    "n_test_support": 7519,
+    "hpr_train_sec": 0.219,
     "hpr_binary_rules": 660,
     "hpr_rel_inference": {
       "2": {
@@ -726,118 +726,118 @@
       }
     },
     "nsr_2hop": {
-      "train_sec": 0.019,
+      "train_sec": 0.028,
       "per_len_tail": {
         "2": {
           "n_queries": 50,
-          "MRR": 0.9,
-          "Hits@1": 90.0,
-          "Hits@10": 90.0
+          "MRR": 1.0,
+          "Hits@1": 100.0,
+          "Hits@10": 100.0
         },
         "3": {
           "n_queries": 50,
-          "MRR": 0.0007,
+          "MRR": 0.0022,
           "Hits@1": 0.0,
-          "Hits@10": 0.0
+          "Hits@10": 2.0
         },
         "4": {
           "n_queries": 50,
-          "MRR": 0.0008,
+          "MRR": 0.0005,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "5": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0008,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "6": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0004,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "7": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0006,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "8": {
           "n_queries": 50,
-          "MRR": 0.0008,
+          "MRR": 0.0003,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "9": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0005,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "10": {
           "n_queries": 50,
-          "MRR": 0.0007,
+          "MRR": 0.0003,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         }
       }
     },
     "nsr_3hop": {
-      "train_sec": 0.022,
+      "train_sec": 0.031,
       "per_len_tail": {
         "2": {
           "n_queries": 50,
-          "MRR": 0.9,
-          "Hits@1": 90.0,
-          "Hits@10": 90.0
+          "MRR": 1.0,
+          "Hits@1": 100.0,
+          "Hits@10": 100.0
         },
         "3": {
           "n_queries": 50,
-          "MRR": 0.0007,
+          "MRR": 0.0022,
           "Hits@1": 0.0,
-          "Hits@10": 0.0
+          "Hits@10": 2.0
         },
         "4": {
           "n_queries": 50,
-          "MRR": 0.0008,
+          "MRR": 0.0005,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "5": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0008,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "6": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0004,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "7": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0006,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "8": {
           "n_queries": 50,
-          "MRR": 0.0008,
+          "MRR": 0.0003,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "9": {
           "n_queries": 50,
-          "MRR": 0.0003,
+          "MRR": 0.0005,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         },
         "10": {
           "n_queries": 50,
-          "MRR": 0.0007,
+          "MRR": 0.0003,
           "Hits@1": 0.0,
           "Hits@10": 0.0
         }
@@ -846,10 +846,10 @@
     "sample_traces": {
       "5": {
         "query": {
-          "h": 8850,
-          "t": 8855,
-          "true_elem": "ref5",
-          "pred_elem": "ref5"
+          "h": 9668,
+          "t": 9673,
+          "true_elem": "ref4",
+          "pred_elem": "ref4"
         },
         "score": 0.9712,
         "trace": {
@@ -857,57 +857,57 @@
           "hops": 5,
           "steps": [
             {
-              "from": 8850,
+              "from": 9668,
               "step_rel": 0,
-              "to": 8851,
+              "to": 9669,
               "inferred_rel": 0,
               "score": 1.0
             },
             {
-              "from": 8851,
-              "step_rel": 6,
-              "to": 8852,
-              "composed_from": [
-                0,
-                6
-              ],
-              "inferred_rel": 7,
-              "rule_conf": 0.9615,
-              "score": 0.8173
-            },
-            {
-              "from": 8852,
-              "step_rel": 6,
-              "to": 8853,
-              "composed_from": [
-                7,
-                6
-              ],
-              "inferred_rel": 0,
-              "rule_conf": 0.9615,
-              "score": 0.668
-            },
-            {
-              "from": 8853,
+              "from": 9669,
               "step_rel": 5,
-              "to": 8854,
+              "to": 9670,
               "composed_from": [
                 0,
                 5
               ],
               "inferred_rel": 6,
               "rule_conf": 0.9615,
-              "score": 0.546
+              "score": 0.8173
             },
             {
-              "from": 8854,
+              "from": 9670,
               "step_rel": 1,
-              "to": 8855,
+              "to": 9671,
               "composed_from": [
                 6,
                 1
               ],
               "inferred_rel": 10,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 9671,
+              "step_rel": 6,
+              "to": 9672,
+              "composed_from": [
+                10,
+                6
+              ],
+              "inferred_rel": 3,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 9672,
+              "step_rel": 5,
+              "to": 9673,
+              "composed_from": [
+                3,
+                5
+              ],
+              "inferred_rel": 9,
               "rule_conf": 0.9615,
               "score": 0.4462
             }
@@ -916,126 +916,16 @@
       },
       "8": {
         "query": {
-          "h": 9900,
-          "t": 9908,
-          "true_elem": "ref2",
-          "pred_elem": "ref2"
+          "h": 12355,
+          "t": 12363,
+          "true_elem": "ref3",
+          "pred_elem": "ref3"
         },
         "score": 0.5673,
         "trace": {
           "mode": "bidirectional_swr_collision",
-          "midpoint": 9904,
+          "midpoint": 12359,
           "hops": 8,
-          "collision_rule": [
-            0,
-            6,
-            7,
-            0.9615
-          ],
-          "forward_steps": [
-            {
-              "from": 9900,
-              "step_rel": 1,
-              "to": 9901,
-              "inferred_rel": 1,
-              "score": 1.0
-            },
-            {
-              "from": 9901,
-              "step_rel": 6,
-              "to": 9902,
-              "composed_from": [
-                1,
-                6
-              ],
-              "inferred_rel": 8,
-              "rule_conf": 0.9615,
-              "score": 0.8173
-            },
-            {
-              "from": 9902,
-              "step_rel": 1,
-              "to": 9903,
-              "composed_from": [
-                8,
-                1
-              ],
-              "inferred_rel": 6,
-              "rule_conf": 0.9615,
-              "score": 0.668
-            },
-            {
-              "from": 9903,
-              "step_rel": 5,
-              "to": 9904,
-              "composed_from": [
-                6,
-                5
-              ],
-              "inferred_rel": 0,
-              "rule_conf": 0.9615,
-              "score": 0.546
-            }
-          ],
-          "reverse_steps": [
-            {
-              "from": 9904,
-              "step_rel": 5,
-              "to": 9905,
-              "composed_to_tail": [
-                5,
-                4
-              ],
-              "inferred_rel": 6,
-              "rule_conf": 0.9615,
-              "score": 0.546
-            },
-            {
-              "from": 9905,
-              "step_rel": 0,
-              "to": 9906,
-              "composed_to_tail": [
-                0,
-                3
-              ],
-              "inferred_rel": 4,
-              "rule_conf": 0.9615,
-              "score": 0.668
-            },
-            {
-              "from": 9906,
-              "step_rel": 1,
-              "to": 9907,
-              "composed_to_tail": [
-                1,
-                1
-              ],
-              "inferred_rel": 3,
-              "rule_conf": 0.9615,
-              "score": 0.8173
-            },
-            {
-              "from": 9907,
-              "step_rel": 1,
-              "to": 9908,
-              "inferred_rel": 1,
-              "score": 1.0
-            }
-          ]
-        }
-      },
-      "10": {
-        "query": {
-          "h": 10850,
-          "t": 10860,
-          "true_elem": "ref3",
-          "pred_elem": "ref3"
-        },
-        "score": 0.1627,
-        "trace": {
-          "mode": "bidirectional_swr_collision",
-          "midpoint": 10855,
-          "hops": 10,
           "collision_rule": [
             9,
             0,
@@ -1044,55 +934,165 @@
           ],
           "forward_steps": [
             {
-              "from": 10850,
-              "step_rel": 1,
-              "to": 10851,
-              "inferred_rel": 1,
+              "from": 12355,
+              "step_rel": 5,
+              "to": 12356,
+              "inferred_rel": 5,
               "score": 1.0
             },
             {
-              "from": 10851,
+              "from": 12356,
               "step_rel": 1,
-              "to": 10852,
+              "to": 12357,
               "composed_from": [
-                1,
+                5,
                 1
               ],
-              "inferred_rel": 3,
+              "inferred_rel": 9,
               "rule_conf": 0.9615,
               "score": 0.8173
             },
             {
-              "from": 10852,
+              "from": 12357,
               "step_rel": 5,
-              "to": 10853,
+              "to": 12358,
+              "composed_from": [
+                9,
+                5
+              ],
+              "inferred_rel": 3,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 12358,
+              "step_rel": 5,
+              "to": 12359,
               "composed_from": [
                 3,
                 5
               ],
               "inferred_rel": 9,
               "rule_conf": 0.9615,
-              "score": 0.668
-            },
+              "score": 0.546
+            }
+          ],
+          "reverse_steps": [
             {
-              "from": 10853,
-              "step_rel": 6,
-              "to": 10854,
-              "composed_from": [
-                9,
-                6
+              "from": 12359,
+              "step_rel": 5,
+              "to": 12360,
+              "composed_to_tail": [
+                5,
+                10
               ],
-              "inferred_rel": 2,
+              "inferred_rel": 0,
               "rule_conf": 0.9615,
               "score": 0.546
             },
             {
-              "from": 10854,
+              "from": 12360,
               "step_rel": 6,
-              "to": 10855,
+              "to": 12361,
+              "composed_to_tail": [
+                6,
+                1
+              ],
+              "inferred_rel": 10,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 12361,
+              "step_rel": 0,
+              "to": 12362,
+              "composed_to_tail": [
+                0,
+                0
+              ],
+              "inferred_rel": 1,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 12362,
+              "step_rel": 0,
+              "to": 12363,
+              "inferred_rel": 0,
+              "score": 1.0
+            }
+          ]
+        }
+      },
+      "10": {
+        "query": {
+          "h": 14779,
+          "t": 14789,
+          "true_elem": "rot5",
+          "pred_elem": "rot5"
+        },
+        "score": 0.1627,
+        "trace": {
+          "mode": "bidirectional_swr_collision",
+          "midpoint": 14784,
+          "hops": 10,
+          "collision_rule": [
+            9,
+            10,
+            4,
+            0.9615
+          ],
+          "forward_steps": [
+            {
+              "from": 14779,
+              "step_rel": 6,
+              "to": 14780,
+              "inferred_rel": 6,
+              "score": 1.0
+            },
+            {
+              "from": 14780,
+              "step_rel": 5,
+              "to": 14781,
               "composed_from": [
-                2,
-                6
+                6,
+                5
+              ],
+              "inferred_rel": 0,
+              "rule_conf": 0.9615,
+              "score": 0.8173
+            },
+            {
+              "from": 14781,
+              "step_rel": 5,
+              "to": 14782,
+              "composed_from": [
+                0,
+                5
+              ],
+              "inferred_rel": 6,
+              "rule_conf": 0.9615,
+              "score": 0.668
+            },
+            {
+              "from": 14782,
+              "step_rel": 0,
+              "to": 14783,
+              "composed_from": [
+                6,
+                0
+              ],
+              "inferred_rel": 5,
+              "rule_conf": 0.9615,
+              "score": 0.546
+            },
+            {
+              "from": 14783,
+              "step_rel": 1,
+              "to": 14784,
+              "composed_from": [
+                5,
+                1
               ],
               "inferred_rel": 9,
               "rule_conf": 0.9615,
@@ -1101,45 +1101,45 @@
           ],
           "reverse_steps": [
             {
-              "from": 10855,
-              "step_rel": 5,
-              "to": 10856,
+              "from": 14784,
+              "step_rel": 1,
+              "to": 14785,
               "composed_to_tail": [
-                5,
-                10
+                1,
+                8
               ],
-              "inferred_rel": 0,
+              "inferred_rel": 10,
               "rule_conf": 0.9615,
               "score": 0.4462
             },
             {
-              "from": 10856,
-              "step_rel": 6,
-              "to": 10857,
+              "from": 14785,
+              "step_rel": 5,
+              "to": 14786,
               "composed_to_tail": [
-                6,
-                1
+                5,
+                2
               ],
-              "inferred_rel": 10,
+              "inferred_rel": 8,
               "rule_conf": 0.9615,
               "score": 0.546
             },
             {
-              "from": 10857,
-              "step_rel": 5,
-              "to": 10858,
+              "from": 14786,
+              "step_rel": 6,
+              "to": 14787,
               "composed_to_tail": [
-                5,
+                6,
                 9
               ],
-              "inferred_rel": 1,
+              "inferred_rel": 2,
               "rule_conf": 0.9615,
               "score": 0.668
             },
             {
-              "from": 10858,
+              "from": 14787,
               "step_rel": 5,
-              "to": 10859,
+              "to": 14788,
               "composed_to_tail": [
                 5,
                 1
@@ -1149,9 +1149,9 @@
               "score": 0.8173
             },
             {
-              "from": 10859,
+              "from": 14788,
               "step_rel": 1,
-              "to": 10860,
+              "to": 14789,
               "inferred_rel": 1,
               "score": 1.0
             }

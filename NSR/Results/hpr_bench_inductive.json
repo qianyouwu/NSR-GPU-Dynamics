@@ -6,132 +6,150 @@
       "M": 25,
       "n_held_out_entities": 20,
       "n_train_seen": 5555,
-      "n_support": 2092,
-      "n_ind_queries": 1267,
-      "inductive_project_sec": 0.1049,
-      "oracle_retrain_sec": 4.057,
-      "nsr_no_retrain": {
-        "MRR": 0.0328,
-        "Hits@1": 0.39,
-        "Hits@10": 4.74
+      "n_support": 2989,
+      "n_official_test_ind_queries": 370,
+      "inductive_project_sec": 0.0822,
+      "oracle_retrain_sec": 4.434,
+      "nsr_no_support": {
+        "MRR": 0.0372,
+        "Hits@1": 0.27,
+        "Hits@10": 6.76
+      },
+      "nsr_fair_frozen_rules": {
+        "MRR": 0.4105,
+        "Hits@1": 21.08,
+        "Hits@10": 85.95,
+        "z_encode_sec": 0.018
       },
       "hpr_ripple_only": {
-        "MRR": 0.7081,
-        "Hits@1": 57.7743,
-        "Hits@3": 79.4791,
-        "Hits@10": 97.0008,
-        "TargetCov": 99.4475
+        "MRR": 0.839,
+        "Hits@1": 76.2162,
+        "Hits@3": 89.4595,
+        "Hits@10": 97.8378,
+        "TargetCov": 100.0
       },
       "hpr_map_only": {
-        "MRR": 0.1879,
-        "Hits@1": 7.1034,
-        "Hits@3": 20.1263,
-        "Hits@10": 44.3567,
+        "MRR": 0.1794,
+        "Hits@1": 6.2162,
+        "Hits@3": 19.7297,
+        "Hits@10": 42.1622,
         "TargetCov": 100.0
       },
       "hpr_full_inductive": {
-        "MRR": 0.714,
-        "Hits@1": 57.9321,
-        "Hits@3": 81.8469,
-        "Hits@10": 96.2904,
-        "TargetCov": 99.8421
+        "MRR": 0.8236,
+        "Hits@1": 73.5135,
+        "Hits@3": 88.1081,
+        "Hits@10": 98.9189,
+        "TargetCov": 100.0
       },
       "hpr_oracle_retrained": {
-        "MRR": 0.7192,
-        "Hits@1": 58.8792,
-        "Hits@3": 80.8998,
-        "Hits@10": 98.0268,
-        "TargetCov": 99.7632
+        "MRR": 0.8512,
+        "Hits@1": 77.5676,
+        "Hits@3": 90.8108,
+        "Hits@10": 98.6486,
+        "TargetCov": 100.0
       },
-      "retention_vs_oracle_pct": 99.28
+      "retention_vs_oracle_pct": 96.76
     },
     "WN18RR": {
       "N": 40559,
       "M": 11,
       "n_held_out_entities": 6771,
       "n_train_seen": 56586,
-      "n_support": 21174,
-      "n_ind_queries": 2000,
-      "inductive_project_sec": 0.2589,
-      "oracle_retrain_sec": 4.53,
-      "nsr_no_retrain": {
-        "MRR": 0.0003,
+      "n_support": 30249,
+      "n_official_test_ind_queries": 926,
+      "inductive_project_sec": 0.2016,
+      "oracle_retrain_sec": 4.865,
+      "nsr_no_support": {
+        "MRR": 0.0002,
         "Hits@1": 0.0,
-        "Hits@10": 0.1
+        "Hits@10": 0.0
+      },
+      "nsr_fair_frozen_rules": {
+        "MRR": 0.0434,
+        "Hits@1": 3.78,
+        "Hits@10": 5.08,
+        "z_encode_sec": 0.0388
       },
       "hpr_ripple_only": {
-        "MRR": 0.294,
-        "Hits@1": 28.45,
-        "Hits@3": 29.7,
-        "Hits@10": 30.9,
-        "TargetCov": 33.0
+        "MRR": 0.4501,
+        "Hits@1": 44.0605,
+        "Hits@3": 45.4644,
+        "Hits@10": 46.5443,
+        "TargetCov": 49.2441
       },
       "hpr_map_only": {
-        "MRR": 0.1748,
-        "Hits@1": 10.45,
-        "Hits@3": 18.6,
-        "Hits@10": 32.55,
-        "TargetCov": 99.9
+        "MRR": 0.1885,
+        "Hits@1": 9.3952,
+        "Hits@3": 21.3823,
+        "Hits@10": 39.7408,
+        "TargetCov": 100.0
       },
       "hpr_full_inductive": {
-        "MRR": 0.3379,
-        "Hits@1": 30.65,
-        "Hits@3": 33.85,
-        "Hits@10": 40.55,
-        "TargetCov": 99.85
+        "MRR": 0.4852,
+        "Hits@1": 45.5724,
+        "Hits@3": 49.1361,
+        "Hits@10": 54.1037,
+        "TargetCov": 100.0
       },
       "hpr_oracle_retrained": {
-        "MRR": 0.332,
-        "Hits@1": 30.05,
-        "Hits@3": 33.45,
-        "Hits@10": 40.25,
-        "TargetCov": 99.9
+        "MRR": 0.4838,
+        "Hits@1": 45.3564,
+        "Hits@3": 48.5961,
+        "Hits@10": 55.2916,
+        "TargetCov": 100.0
       },
-      "retention_vs_oracle_pct": 101.8
+      "retention_vs_oracle_pct": 100.29
     },
     "FB15K-237": {
       "N": 14505,
       "M": 237,
       "n_held_out_entities": 2828,
       "n_train_seen": 179382,
-      "n_support": 64913,
-      "n_ind_queries": 2000,
-      "inductive_project_sec": 1.1178,
-      "oracle_retrain_sec": 7.956,
-      "nsr_no_retrain": {
-        "MRR": 0.0005,
-        "Hits@1": 0.0,
-        "Hits@10": 0.0
+      "n_support": 92733,
+      "n_official_test_ind_queries": 7116,
+      "inductive_project_sec": 1.0516,
+      "oracle_retrain_sec": 9.709,
+      "nsr_no_support": {
+        "MRR": 0.0009,
+        "Hits@1": 0.03,
+        "Hits@10": 0.08
+      },
+      "nsr_fair_frozen_rules": {
+        "MRR": 0.2029,
+        "Hits@1": 15.19,
+        "Hits@10": 29.89,
+        "z_encode_sec": 0.1575
       },
       "hpr_ripple_only": {
-        "MRR": 0.3206,
-        "Hits@1": 23.7,
-        "Hits@3": 35.9,
-        "Hits@10": 47.7,
-        "TargetCov": 68.65
+        "MRR": 0.253,
+        "Hits@1": 18.9573,
+        "Hits@3": 27.3328,
+        "Hits@10": 37.4508,
+        "TargetCov": 63.4767
       },
       "hpr_map_only": {
-        "MRR": 0.3313,
-        "Hits@1": 22.2,
-        "Hits@3": 39.4,
-        "Hits@10": 53.55,
-        "TargetCov": 99.65
+        "MRR": 0.3149,
+        "Hits@1": 21.023,
+        "Hits@3": 36.8887,
+        "Hits@10": 50.7589,
+        "TargetCov": 99.6487
       },
       "hpr_full_inductive": {
-        "MRR": 0.4072,
-        "Hits@1": 29.15,
-        "Hits@3": 47.5,
-        "Hits@10": 62.6,
-        "TargetCov": 99.65
+        "MRR": 0.3497,
+        "Hits@1": 24.8735,
+        "Hits@3": 39.8539,
+        "Hits@10": 54.8201,
+        "TargetCov": 99.6487
       },
       "hpr_oracle_retrained": {
-        "MRR": 0.4155,
-        "Hits@1": 31.5,
-        "Hits@3": 46.6,
-        "Hits@10": 61.05,
-        "TargetCov": 99.65
+        "MRR": 0.3641,
+        "Hits@1": 27.7544,
+        "Hits@3": 39.7133,
+        "Hits@10": 53.7521,
+        "TargetCov": 99.6627
       },
-      "retention_vs_oracle_pct": 97.99
+      "retention_vs_oracle_pct": 96.04
     }
   },
   "part_b_fully_inductive_disjoint": {
@@ -142,53 +160,65 @@
       "E_test_support": 1980,
       "E_test_queries": 661,
       "entity_overlap_pct": 0.0,
-      "project_sec": 0.0167,
+      "canonical_pair_leakage_pct": 0.0,
+      "project_sec": 0.0176,
+      "nsr_fair_frozen_rules": {
+        "MRR": 0.5562,
+        "Hits@1": 35.25,
+        "Hits@10": 97.13
+      },
       "hpr_full_zero_shot": {
-        "MRR": 0.8191,
-        "Hits@1": 72.6172,
-        "Hits@3": 89.1074,
-        "Hits@10": 98.6384,
-        "TargetCov": 99.6974
+        "MRR": 0.6687,
+        "Hits@1": 49.3192,
+        "Hits@3": 81.2405,
+        "Hits@10": 98.941,
+        "TargetCov": 99.8487
       },
       "hpr_ripple_only": {
-        "MRR": 0.8191,
-        "Hits@1": 72.6172,
-        "Hits@10": 98.6384,
+        "MRR": 0.6678,
+        "Hits@1": 49.1679,
+        "Hits@10": 98.941,
         "TargetCov": 99.2436
       },
       "hpr_role_sr_only": {
-        "MRR": 0.0793,
-        "Hits@1": 0.9077,
-        "Hits@10": 18.4569,
-        "TargetCov": 100.0
+        "MRR": 0.0612,
+        "Hits@1": 0.4539,
+        "Hits@10": 12.8593,
+        "TargetCov": 99.8487
       }
     },
     "WN18RR_disjoint_subgraphs": {
       "N_train_graph": 3000,
       "E_train_graph": 5962,
       "N_test_graph": 2000,
-      "E_test_support": 2404,
-      "E_test_queries": 602,
+      "E_test_support": 2396,
+      "E_test_queries": 272,
       "entity_overlap_pct": 0.0,
-      "project_sec": 0.0567,
+      "canonical_pair_leakage_pct": 0.0,
+      "project_sec": 0.0529,
+      "nsr_fair_frozen_rules": {
+        "MRR": 0.0076,
+        "Hits@1": 0.37,
+        "Hits@10": 1.1
+      },
       "hpr_full_zero_shot": {
-        "MRR": 0.3835,
-        "Hits@1": 35.3821,
-        "Hits@3": 38.3721,
-        "Hits@10": 42.8571,
-        "TargetCov": 94.5183
+        "MRR": 0.1998,
+        "Hits@1": 13.2353,
+        "Hits@3": 23.8971,
+        "Hits@10": 30.5147,
+        "TargetCov": 94.1176
       },
       "hpr_ripple_only": {
-        "MRR": 0.3249,
-        "Hits@1": 32.2259,
-        "Hits@10": 32.8904,
-        "TargetCov": 33.5548
+        "MRR": 0.0583,
+        "Hits@1": 4.4118,
+        "Hits@10": 6.6176,
+        "TargetCov": 6.9853
       },
       "hpr_role_sr_only": {
-        "MRR": 0.3155,
-        "Hits@1": 25.5814,
-        "Hits@10": 41.8605,
-        "TargetCov": 94.5183
+        "MRR": 0.1637,
+        "Hits@1": 9.1912,
+        "Hits@10": 27.9412,
+        "TargetCov": 94.1176
       }
     }
   }

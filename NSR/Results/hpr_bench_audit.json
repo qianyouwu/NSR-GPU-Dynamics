@@ -6,46 +6,94 @@
         "n_clean": 8544,
         "n_bad": 854,
         "n_audited": 9398,
-        "audit_sec": 4.156,
-        "AUROC": 0.892,
-        "AP": 0.5955,
-        "Precision_at_K": 54.57,
-        "poisoned_test_MRR": 0.7307,
-        "pruned_test_MRR": 0.7833
+        "true_base_rate_pct": 9.09,
+        "audit_sec": 3.885,
+        "AUROC": 0.9043,
+        "AP": 0.609,
+        "Precision_at_K": 54.68,
+        "enrichment_vs_true_base": 6.02,
+        "baseline_degree": {
+          "AUROC": 0.4464,
+          "AP": 0.0796,
+          "P@K": 7.26
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.736,
+          "AP": 0.3363,
+          "P@K": 41.33
+        },
+        "poisoned_test_MRR": 0.7283,
+        "pruned_test_MRR": 0.7792
       },
       "poison_20pct": {
         "n_clean": 8544,
         "n_bad": 1708,
         "n_audited": 10252,
-        "audit_sec": 5.013,
-        "AUROC": 0.8702,
-        "AP": 0.6163,
-        "Precision_at_K": 58.02,
-        "poisoned_test_MRR": 0.6878,
-        "pruned_test_MRR": 0.732
+        "true_base_rate_pct": 16.66,
+        "audit_sec": 4.753,
+        "AUROC": 0.8811,
+        "AP": 0.6265,
+        "Precision_at_K": 59.48,
+        "enrichment_vs_true_base": 3.57,
+        "baseline_degree": {
+          "AUROC": 0.4625,
+          "AP": 0.151,
+          "P@K": 13.64
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.6189,
+          "AP": 0.2517,
+          "P@K": 30.8
+        },
+        "poisoned_test_MRR": 0.6864,
+        "pruned_test_MRR": 0.7085
       }
     },
     "WN18RR": {
       "poison_10pct": {
         "n_clean": 86835,
         "n_bad": 8683,
-        "n_audited": 28683,
-        "audit_sec": 16.05,
-        "AUROC": 0.6822,
-        "AP": 0.5096,
-        "Precision_at_K": 37.77,
-        "poisoned_test_MRR": 0.4226,
+        "n_audited": 30000,
+        "true_base_rate_pct": 9.11,
+        "audit_sec": 18.342,
+        "AUROC": 0.6935,
+        "AP": 0.2333,
+        "Precision_at_K": 29.67,
+        "enrichment_vs_true_base": 3.26,
+        "baseline_degree": {
+          "AUROC": 0.582,
+          "AP": 0.1118,
+          "P@K": 10.39
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.6224,
+          "AP": 0.2286,
+          "P@K": 30.7
+        },
+        "poisoned_test_MRR": 0.4218,
         "pruned_test_MRR": null
       },
       "poison_20pct": {
         "n_clean": 86835,
         "n_bad": 17367,
         "n_audited": 30000,
-        "audit_sec": 17.565,
-        "AUROC": 0.6556,
-        "AP": 0.4971,
-        "Precision_at_K": 38.44,
-        "poisoned_test_MRR": 0.4122,
+        "true_base_rate_pct": 17.0,
+        "audit_sec": 18.86,
+        "AUROC": 0.6653,
+        "AP": 0.322,
+        "Precision_at_K": 33.22,
+        "enrichment_vs_true_base": 1.95,
+        "baseline_degree": {
+          "AUROC": 0.585,
+          "AP": 0.2067,
+          "P@K": 23.32
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.6213,
+          "AP": 0.3112,
+          "P@K": 35.16
+        },
+        "poisoned_test_MRR": 0.4132,
         "pruned_test_MRR": null
       }
     },
@@ -54,22 +102,46 @@
         "n_clean": 272115,
         "n_bad": 27211,
         "n_audited": 30000,
-        "audit_sec": 10.083,
-        "AUROC": 0.7743,
-        "AP": 0.6037,
-        "Precision_at_K": 46.1,
-        "poisoned_test_MRR": 0.3644,
+        "true_base_rate_pct": 9.21,
+        "audit_sec": 10.479,
+        "AUROC": 0.7806,
+        "AP": 0.2806,
+        "Precision_at_K": 32.05,
+        "enrichment_vs_true_base": 3.48,
+        "baseline_degree": {
+          "AUROC": 0.6852,
+          "AP": 0.2243,
+          "P@K": 28.65
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.6386,
+          "AP": 0.2465,
+          "P@K": 33.21
+        },
+        "poisoned_test_MRR": 0.3646,
         "pruned_test_MRR": null
       },
       "poison_20pct": {
         "n_clean": 272115,
         "n_bad": 54423,
         "n_audited": 30000,
-        "audit_sec": 10.392,
-        "AUROC": 0.7307,
-        "AP": 0.544,
-        "Precision_at_K": 41.26,
-        "poisoned_test_MRR": 0.3573,
+        "true_base_rate_pct": 16.93,
+        "audit_sec": 10.513,
+        "AUROC": 0.7427,
+        "AP": 0.3561,
+        "Precision_at_K": 32.74,
+        "enrichment_vs_true_base": 1.93,
+        "baseline_degree": {
+          "AUROC": 0.6803,
+          "AP": 0.3538,
+          "P@K": 38.57
+        },
+        "baseline_ca3_excl_only": {
+          "AUROC": 0.6257,
+          "AP": 0.3216,
+          "P@K": 36.05
+        },
+        "poisoned_test_MRR": 0.3574,
         "pruned_test_MRR": null
       }
     }
