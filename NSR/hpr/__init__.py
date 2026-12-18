@@ -20,6 +20,7 @@ biophysical circuits:
 """
 
 from .config import HPRConfig
+from .faithful_dynamics import HPRFaithfulDynamics
 from .model import HPRModel
 
-__all__ = ["HPRConfig", "HPRModel"]
+__all__ = ["HPRConfig", "HPRModel", "HPRFaithfulDynamics"]
