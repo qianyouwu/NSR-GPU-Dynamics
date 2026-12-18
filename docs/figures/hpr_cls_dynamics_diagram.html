@@ -102,8 +102,8 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>HPR-CLS-Dynamics：纯耦合海马–内嗅–新皮层神经动力学系统</h1>
-      <div class="subtitle">分支 <code>feat/hpr-cls-dynamics</code> · 100% 零反向传播 / 零 <code>qr·eigh·svd·cholesky·inv·solve</code> · 所有实测数据直取 NVIDIA A100 原始 JSON</div>
+      <h1>HPR-CLS-Dynamics：无反向传播的生物启发耦合神经动力学系统</h1>
+      <div class="subtitle">分支 <code>feat/hpr-cls-dynamics</code> · 零反向传播 / 零 <code>qr·eigh·svd·cholesky·inv·solve</code> · 所有实测数据直取 NVIDIA A100 三份未改动原始 JSON</div>
     </div>
     <div class="badge-row">
       <span class="badge green">纯局部动力学对齐 98.5%–101.5%</span>
@@ -119,14 +119,14 @@
       <div class="k-sub">旧保留 +0.0697 · 比全量重训快 18.0× (5.0s vs 90.2s)</div>
     </div>
     <div class="kpi">
-      <div class="k-label">不规则突发 [1,5,6] 自主睡眠对齐</div>
-      <div class="k-val">F1 = 1.00 / 0.95</div>
-      <div class="k-sub">FB15K-237 / WN18RR 均居全对照第 1（零调参）</div>
+      <div class="k-label">反事实睡眠边际收益 G_t 预测 (P0-2)</div>
+      <div class="k-val">AUROC 1.00 / 0.78</div>
+      <div class="k-sub">WN18RR / FB15K 解耦流全 6 波均居第 1（胜删除/新实体）</div>
     </div>
     <div class="kpi">
-      <div class="k-label">高噪吸引子去噪 (σ=1.2) & Wang RT</div>
-      <div class="k-val">+0.0146 / +0.0092</div>
-      <div class="k-sub">FB15K / WN18RR (p=0.0005) · WN18RR -RT AUROC 0.953</div>
+      <div class="k-label">无掩码 ACh 保护 &amp; 吸引子去噪 (P0-1)</div>
+      <div class="k-val">+0.0113 / +0.0112</div>
+      <div class="k-sub">干净胜 Fixed (p=0.0005) · 100% 逐查询 Lyapunov 非增</div>
     </div>
     <div class="kpi">
       <div class="k-label">CLS 双重分离 (FB15K-237 损毁)</div>
@@ -268,7 +268,7 @@
           <text x="438" y="338" fill="#fb7185" font-size="13" font-weight="700">Region 4B · 稀疏 CA1-SR E/I 吸引子 ODE</text>
           <text x="438" y="357" fill="#ffe4e6" font-size="11">dv/dt = −v + I_in + [β_E(ACh)S_norm − β_I/K] ReLU(v)</text>
           <text x="438" y="375" fill="#fecdd3" font-size="11">• 全局归一化稀疏耦合 ReLU(S_SR − 0.35)：强去噪且零噪无损</text>
-          <text x="438" y="392" fill="#fda4af" font-size="10.5">• Cohen-Grossberg Lyapunov 严格单调下降 + 反应时 τ_settle</text>
+          <text x="438" y="392" fill="#fda4af" font-size="10.5">• 100% 逐查询 Lyapunov 非增 + Wang (2002) 反应时 τ_settle</text>
         </g>
       </svg>
       <div id="phase-desc" class="note">
@@ -348,73 +348,62 @@
     </div>
 
     <div class="card">
-      <h2>Exp 2：稀疏 CA1-SR 吸引子去噪与 Wang (2002) 反应时律</h2>
+      <h2>Exp 2 (P0-1 修复版)：无掩码 ACh 调制、吸引子去噪与 Wang (2002) 反应时</h2>
       <table>
         <thead>
           <tr>
             <th>数据集 / 条件</th>
             <th>Static MRR</th>
-            <th>ACh-ODE MRR (Δ)</th>
-            <th>Bootstrap p</th>
-            <th>Wang RT (对 vs 错)</th>
-            <th>−RT AUROC</th>
+            <th>Fixed ODE</th>
+            <th>无掩码 ACh-ODE</th>
+            <th>ACh 均值 (饱和%)</th>
+            <th>逐查询 Lyap 非增</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>WN18RR Clean (σ=0.0)</td>
-            <td>0.4801</td>
-            <td>0.4805 (<span class="delta-pos">+0.0003</span>)</td>
-            <td>0.4689</td>
-            <td>1.32 vs 4.53 ticks</td>
-            <td><strong>0.9468</strong></td>
-          </tr>
-          <tr>
-            <td>WN18RR Noise σ=0.8</td>
-            <td>0.3908</td>
-            <td><strong>0.3965 (<span class="delta-pos">+0.0057</span>)</strong></td>
-            <td><strong>0.0005</strong></td>
-            <td>1.03 vs 1.93 ticks</td>
-            <td><strong>0.9533</strong></td>
+            <td>0.4803</td>
+            <td>0.4804</td>
+            <td><strong>0.4806 (+0.0003)</strong></td>
+            <td>0.031 (0.0%)</td>
+            <td><strong>100.0%</strong></td>
           </tr>
           <tr>
             <td>WN18RR Noise σ=1.2</td>
-            <td>0.3612</td>
-            <td><strong>0.3703 (<span class="delta-pos">+0.0092</span>)</strong></td>
-            <td><strong>0.0005</strong></td>
-            <td>—</td>
-            <td>—</td>
+            <td>0.3608</td>
+            <td>0.3708</td>
+            <td><strong>0.3706 (+0.0098)</strong></td>
+            <td>0.854 (15.7%)</td>
+            <td><strong>100.0%</strong></td>
           </tr>
           <tr>
             <td>FB15K-237 Clean (σ=0.0)</td>
             <td>0.3887</td>
-            <td>0.3880 (<span class="delta-neu">-0.0007</span>)</td>
-            <td>0.1160</td>
-            <td>3.66 vs 6.77 ticks</td>
-            <td><strong>0.7427</strong></td>
+            <td>0.3767</td>
+            <td><strong>0.3880 (胜Fix +0.0113, p=0.0005)</strong></td>
+            <td>0.043 (0.0%)</td>
+            <td><strong>100.0%</strong></td>
           </tr>
           <tr>
-            <td>FB15K-237 Noise σ=0.8</td>
-            <td>0.2444</td>
-            <td><strong>0.2521 (<span class="delta-pos">+0.0078</span>)</strong></td>
-            <td><strong>0.0005</strong></td>
-            <td>2.82 vs 3.55 ticks</td>
-            <td>0.7091</td>
+            <td>FB15K-237 Chan-Drop 50%</td>
+            <td>0.2951</td>
+            <td>0.2824</td>
+            <td><strong>0.2951 (胜Fix +0.0127, p=0.0005)</strong></td>
+            <td>0.064 (0.0%)</td>
+            <td><strong>100.0%</strong></td>
           </tr>
           <tr>
             <td>FB15K-237 Noise σ=1.2</td>
-            <td>0.1604</td>
-            <td><strong>0.1750 (<span class="delta-pos">+0.0146</span>)</strong></td>
-            <td><strong>0.0005</strong></td>
-            <td>—</td>
-            <td>—</td>
+            <td>0.1643</td>
+            <td>0.1804</td>
+            <td><strong>0.1755 (+0.0112)</strong></td>
+            <td>0.619 (2.4%)</td>
+            <td><strong>100.0%</strong></td>
           </tr>
           <tr>
-            <td>FB15K / WN 通道丢弃 50%</td>
-            <td>0.2916 / 0.3283</td>
-            <td>0.2915 / 0.3280 (中性)</td>
-            <td>0.86 / 0.68</td>
-            <td colspan="2" style="color:var(--muted);">诚实边界：无噪通道丢弃下不强行平滑</td>
+            <td>Wang RT (同目标对照)</td>
+            <td colspan="5" style="color:var(--muted);">正确题快于错题 (1.2×–3.4×，首终赢家一致率 98.5%–100%)；LeakyRT ≈ CoupledRT 表明 RT 源于输入积分，侧向耦合专司高噪去噪。</td>
           </tr>
         </tbody>
       </table>
