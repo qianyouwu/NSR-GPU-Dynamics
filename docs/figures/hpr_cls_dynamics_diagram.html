@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HPR-CLS-Dynamics: 闭环海马-内嗅-新皮层耦合动力学架构与实测面板</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #131b31;
+    --panel2: #192440;
+    --border: #2a3a63;
+    --text: #e6edf7;
+    --muted: #93a6c8;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+    --orange: #fb923c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    background: radial-gradient(circle at top right, #162242 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px;
+  }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .badge-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: var(--cyan);
+    font-weight: 600;
+  }
+  .badge.green { background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.35); color: var(--emerald); }
+  .badge.violet { background: rgba(167, 139, 250, 0.12); border-color: rgba(167, 139, 250, 0.35); color: var(--violet); }
+  .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px; box-shadow: 0 12px 30px rgba(0,0,0,0.28);
+  }
+  .card h2 { margin: 0 0 10px 0; font-size: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #fff; }
+  button.sleep-active { background: rgba(167, 139, 250, 0.25); border-color: var(--violet); color: #fff; }
+  button.lesion-active { background: rgba(251, 113, 133, 0.22); border-color: var(--rose); color: #fff; }
+  svg { width: 100%; height: auto; display: block; }
+  .node { transition: opacity 0.2s ease, filter 0.2s ease; cursor: pointer; }
+  .node.lesioned { opacity: 0.28; filter: grayscale(1); }
+  .edge { transition: opacity 0.2s ease, stroke-width 0.2s ease; }
+  .edge.dim { opacity: 0.18; }
+  .edge.hot { stroke-width: 3.2; filter: drop-shadow(0 0 5px rgba(56,189,248,0.55)); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+  @media (max-width: 780px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .kpi .k-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .k-val { font-size: 20px; font-weight: 700; margin-top: 3px; color: #fff; }
+  .kpi .k-sub { font-size: 11px; color: var(--emerald); margin-top: 2px; }
+  .metric-bar-row { margin: 8px 0; }
+  .metric-bar-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
+  .bar-bg { height: 9px; background: #0f172a; border-radius: 999px; overflow: hidden; border: 1px solid #243356; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+  .delta-pos { color: var(--emerald); font-weight: 700; }
+  .delta-neg { color: var(--rose); font-weight: 700; }
+  .delta-neu { color: var(--muted); }
+  .wave-grid { display: grid; grid-template-columns: 165px repeat(6, 1fr) 85px; gap: 6px; align-items: center; font-size: 12px; margin-top: 6px; }
+  .wave-cell {
+    text-align: center; padding: 6px 4px; border-radius: 7px; font-weight: 600; font-size: 11px;
+    border: 1px solid var(--border); background: #10172b; color: var(--muted);
+  }
+  .wave-cell.shock { border-color: rgba(251, 191, 36, 0.55); color: var(--amber); background: rgba(251, 191, 36, 0.1); }
+  .wave-cell.slept-hit { background: rgba(52, 211, 153, 0.22); border-color: var(--emerald); color: #fff; }
+  .wave-cell.slept-waste { background: rgba(251, 113, 133, 0.2); border-color: var(--rose); color: #ffd4dc; }
+  .wave-cell.missed { background: rgba(251, 146, 60, 0.12); border-style: dashed; border-color: var(--orange); color: var(--orange); }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; border-left: 3px solid var(--cyan); padding-left: 10px; }
+  .bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; }
+  @media (max-width: 980px) { .bottom-grid { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #223055; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>HPR-CLS-Dynamics：纯耦合海马–内嗅–新皮层神经动力学系统</h1>
+      <div class="subtitle">分支 <code>feat/hpr-cls-dynamics</code> · 100% 零反向传播 / 零 <code>qr·eigh·svd·cholesky·inv·solve</code> · 所有实测数据直取 NVIDIA A100 原始 JSON</div>
+    </div>
+    <div class="badge-row">
+      <span class="badge green">纯局部动力学对齐 98.5%–101.5%</span>
+      <span class="badge">GraIL 8/8 划分反超闭式 HPR</span>
+      <span class="badge violet">半谱隙定理 1,000/1,000 零违例</span>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="k-label">FB15K-237 流式 S-P 调和均值</div>
+      <div class="k-val">0.3572 <span style="font-size:13px;color:var(--emerald)">(99.7% Oracle)</span></div>
+      <div class="k-sub">旧保留 +0.0697 · 比全量重训快 18.0× (5.0s vs 90.2s)</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">不规则突发 [1,5,6] 自主睡眠对齐</div>
+      <div class="k-val">F1 = 1.00 / 0.95</div>
+      <div class="k-sub">FB15K-237 / WN18RR 均居全对照第 1（零调参）</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">高噪吸引子去噪 (σ=1.2) & Wang RT</div>
+      <div class="k-val">+0.0146 / +0.0092</div>
+      <div class="k-sub">FB15K / WN18RR (p=0.0005) · WN18RR -RT AUROC 0.953</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">CLS 双重分离 (FB15K-237 损毁)</div>
+      <div class="k-val">-0.106 vs -0.100</div>
+      <div class="k-sub">毁 Wake-Fast 仅损即时 · 毁 Sleep 仅损跨波巩固</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>
+        <span>闭环脑区耦合动力学回路（点击切换 清醒 / 睡眠 / 脑区损毁）</span>
+        <span id="mode-tag" class="badge">清醒 Wake 态</span>
+      </h2>
+      <div class="controls">
+        <button id="btn-wake" class="active" onclick="setPhase('wake')">☀️ 清醒快速编码 (Wake)</button>
+        <button id="btn-sleep" onclick="setPhase('sleep')">🌙 睡眠尖波涟漪巩固 (Sleep SWR)</button>
+        <button id="btn-query" onclick="setPhase('query')">⚡ 推理与 E/I 吸引子决策 (Query ODE)</button>
+      </div>
+
+      <svg viewBox="0 0 760 430" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arr-violet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+          </marker>
+          <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+        </defs>
+
+        <!-- Background grouping -->
+        <rect x="14" y="14" width="465" height="252" rx="14" fill="#0f172b" stroke="#24355e" stroke-dasharray="5 4"/>
+        <text x="28" y="34" fill="#7c93bd" font-size="11" font-weight="700">内侧颞叶快速/预测环路 (MTL: CA3 · EC · CA1)</text>
+
+        <rect x="496" y="14" width="250" height="252" rx="14" fill="#0f172b" stroke="#24355e" stroke-dasharray="5 4"/>
+        <text x="510" y="34" fill="#7c93bd" font-size="11" font-weight="700">前额叶–基底节组合波 (PFC–BG)</text>
+
+        <rect x="14" y="284" width="732" height="132" rx="14" fill="#0f172b" stroke="#24355e" stroke-dasharray="5 4"/>
+        <text x="28" y="304" fill="#7c93bd" font-size="11" font-weight="700">新皮层慢速语义巩固与非线性竞争吸引子决策区 (Neocortex · E/I Attractor ODE)</text>
+
+        <!-- Edges -->
+        <!-- CA3 -> EC/CA1 Wake Fast -->
+        <path id="e-ca3-ca1" class="edge" d="M 218 102 L 266 102" stroke="#38bdf8" stroke-width="2.2" fill="none" marker-end="url(#arr-cyan)"/>
+        <text x="223" y="94" fill="#38bdf8" font-size="10">Wake 痕</text>
+
+        <!-- CA3 -> PFC SWR -->
+        <path id="e-ca3-pfc" class="edge" d="M 218 74 C 330 42, 430 42, 514 76" stroke="#34d399" stroke-width="2.2" fill="none" marker-end="url(#arr-green)"/>
+        <text x="348" y="50" fill="#34d399" font-size="10">局部 Hebbian W_RR± &amp; 稀疏活动波</text>
+
+        <!-- CA1 Comparator -> Sleep Gate -->
+        <path id="e-comp-sleep" class="edge" d="M 366 154 L 366 184" stroke="#fbbf24" stroke-width="2.2" fill="none" marker-end="url(#arr-amber)"/>
+        <text x="374" y="173" fill="#fbbf24" font-size="10">惊奇度 s_CA1 → S_press</text>
+
+        <!-- Sleep Gate -> EC/CA1 Slow Replay -->
+        <path id="e-sleep-ec" class="edge" d="M 266 218 L 218 218" stroke="#a78bfa" stroke-width="2.2" fill="none" marker-end="url(#arr-violet)"/>
+        <text x="221" y="210" fill="#a78bfa" font-size="10">热 Oja</text>
+
+        <!-- CA3 <-> Sleep Interleaved Replay -->
+        <path id="e-ca3-sleep" class="edge" d="M 122 154 L 122 184" stroke="#a78bfa" stroke-width="2.2" fill="none" marker-end="url(#arr-violet)"/>
+        <text x="36" y="173" fill="#a78bfa" font-size="10">交错 SWR 回放</text>
+
+        <!-- CA1 -> Cortex -->
+        <path id="e-ca1-ctx" class="edge" d="M 366 250 L 366 316" stroke="#38bdf8" stroke-width="2.2" fill="none" marker-end="url(#arr-cyan)"/>
+        <text x="374" y="276" fill="#38bdf8" font-size="10">连续预测场 + 稀疏 CA1-SR 耦合</text>
+
+        <!-- PFC -> Cortex -->
+        <path id="e-pfc-ctx" class="edge" d="M 622 248 L 622 316" stroke="#34d399" stroke-width="2.2" fill="none" marker-end="url(#arr-green)"/>
+        <text x="530" y="276" fill="#34d399" font-size="10">多跳符号驱动 c0..c2</text>
+
+        <!-- Cortex PC -> Attractor -->
+        <path id="e-pc-att" class="edge" d="M 364 362 L 424 362" stroke="#fbbf24" stroke-width="2.2" fill="none" marker-end="url(#arr-amber)"/>
+        <text x="372" y="354" fill="#fbbf24" font-size="10">驱动 I_in</text>
+
+        <!-- Nodes -->
+        <!-- Region 1: CA3 -->
+        <g id="node-ca3" class="node" onclick="selectLesion('lesion_1_ca3_episodic')">
+          <rect x="28" y="54" width="190" height="100" rx="11" fill="#172546" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="40" y="75" fill="#38bdf8" font-size="13" font-weight="700">Region 1 · CA3 情景记忆</text>
+          <text x="40" y="94" fill="#dbeafe" font-size="11">• O(1) 精确写入与删除 (100% 卫生)</text>
+          <text x="40" y="111" fill="#dbeafe" font-size="11">• 旧锚点 vs 新唤醒 SWR 回放池</text>
+          <text x="40" y="128" fill="#93c5fd" font-size="11">• 局部 Hebbian W_RR+ / 反赫布 W_RR-</text>
+        </g>
+
+        <!-- Region 2A/B: CA1 Dual-Timescale -->
+        <g id="node-ca1" class="node" onclick="selectLesion('lesion_2_ca1_ec_map')">
+          <rect x="266" y="54" width="198" height="100" rx="11" fill="#172546" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="278" y="75" fill="#38bdf8" font-size="13" font-weight="700">Region 2 · CA1 双时间尺度图</text>
+          <text x="278" y="94" fill="#dbeafe" font-size="11">• 快突触 (T_fast, μ_fast, τ_f≪τ_s)</text>
+          <text x="278" y="111" fill="#dbeafe" font-size="11">• 慢巩固 (T_slow, μ_slow) + 新颖标签 ν(e)</text>
+          <text x="278" y="128" fill="#93c5fd" font-size="11">• 稳态资格迹 Delta-Rule ODE (零求逆)</text>
+        </g>
+
+        <!-- Region 2A: EC Oja Grid -->
+        <g id="node-ec" class="node" onclick="selectLesion('lesion_2_ca1_ec_map')">
+          <rect x="28" y="184" width="190" height="68" rx="11" fill="#1e1b4b" stroke="#a78bfa" stroke-width="1.8"/>
+          <text x="40" y="205" fill="#a78bfa" font-size="13" font-weight="700">EC 网格 · Oja 侧抑制 ODE</text>
+          <text x="40" y="223" fill="#e9d5ff" font-size="11">dΦ/dt = SΦ − Φ·triu(ΦᵀSΦ)</text>
+          <text x="40" y="239" fill="#c4b5fd" font-size="10.5">正交误差 ≤ 3.6e-7 (零 qr/eigh/svd)</text>
+        </g>
+
+        <!-- Region 2C: Process-S Sleep Gate -->
+        <g id="node-sleep" class="node" onclick="selectLesion('lesion_3_sleep_replay_block')">
+          <rect x="266" y="184" width="198" height="68" rx="11" fill="#231c3f" stroke="#fbbf24" stroke-width="1.8"/>
+          <text x="278" y="205" fill="#fbbf24" font-size="13" font-weight="700">CA1 比较器 · Process-S 门控</text>
+          <text x="278" y="223" fill="#fef3c7" font-size="11">预更新惊奇度 s_CA1 累积睡眠压力</text>
+          <text x="278" y="239" fill="#fde68a" font-size="10.5">超阈值 → 交错回放 + 热 Oja + SHY 下调</text>
+        </g>
+
+        <!-- Region 3: PFC-BG SWR -->
+        <g id="node-pfc" class="node" onclick="selectLesion('lesion_7_pfc_swr_multihop')">
+          <rect x="514" y="54" width="216" height="196" rx="11" fill="#122b2b" stroke="#34d399" stroke-width="1.8"/>
+          <text x="526" y="76" fill="#34d399" font-size="13" font-weight="700">Region 3 · PFC–BG 多跳波</text>
+          <text x="526" y="98" fill="#d1fae5" font-size="11">• 纯 GPU 稀疏张量尖波涟漪传播</text>
+          <text x="526" y="116" fill="#d1fae5" font-size="11">  a⁽ᵏ⁾ = σ(∑ W_comp P_r a⁽ᵏ⁻¹⁾)</text>
+          <text x="526" y="138" fill="#a7f3d0" font-size="11">• 紧凑 O(K²) 局部赫布关系代数</text>
+          <text x="526" y="156" fill="#a7f3d0" font-size="11">• 任意深度递归组合 (无 Python 束搜索)</text>
+          <text x="526" y="180" fill="#6ee7b7" font-size="11">• 抑制性中间神经元通道 (c6)</text>
+          <text x="526" y="198" fill="#6ee7b7" font-size="10.5">  内生矛盾检测 &amp; 抗互斥冲突</text>
+        </g>
+
+        <!-- Region 4A: Cortex 3-Factor PC -->
+        <g id="node-pc" class="node" onclick="selectLesion('lesion_5_inhibitory_interneurons')">
+          <rect x="28" y="316" width="336" height="86" rx="11" fill="#1a243d" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="42" y="338" fill="#38bdf8" font-size="13" font-weight="700">Region 4A · 新皮层三因子局部预测编码 (零 BP)</text>
+          <text x="42" y="357" fill="#dbeafe" font-size="11">• CLS 85/15 折外局部学习 + PV 侧抑制归一化 + 统一稳态 λ=0.05</text>
+          <text x="42" y="375" fill="#dbeafe" font-size="11">• 融合 7 路树突驱动（离散 3 路 + 连续地图 3 路 + 抑制 1 路）</text>
+          <text x="42" y="392" fill="#93c5fd" font-size="10.5">• 自动折外校准 Wang (2002) 决策发放阈值 θ_fire</text>
+        </g>
+
+        <!-- Region 4B: Coupled E/I Attractor ODE -->
+        <g id="node-att" class="node" onclick="selectLesion('lesion_6_attractor_coupling')">
+          <rect x="424" y="316" width="306" height="86" rx="11" fill="#2a1d35" stroke="#fb7185" stroke-width="1.8"/>
+          <text x="438" y="338" fill="#fb7185" font-size="13" font-weight="700">Region 4B · 稀疏 CA1-SR E/I 吸引子 ODE</text>
+          <text x="438" y="357" fill="#ffe4e6" font-size="11">dv/dt = −v + I_in + [β_E(ACh)S_norm − β_I/K] ReLU(v)</text>
+          <text x="438" y="375" fill="#fecdd3" font-size="11">• 全局归一化稀疏耦合 ReLU(S_SR − 0.35)：强去噪且零噪无损</text>
+          <text x="438" y="392" fill="#fda4af" font-size="10.5">• Cohen-Grossberg Lyapunov 严格单调下降 + 反应时 τ_settle</text>
+        </g>
+      </svg>
+      <div id="phase-desc" class="note">
+        <strong>清醒 Wake 态</strong>：新事实先经过 <b>CA1 预更新比较器</b>测量惊奇度 <code>s_CA1</code> 并累积内生睡眠压力 <code>S_press</code>；随后写入 CA3，在冻结慢突触 <code>T_slow</code> 的同时仅通过 BCM 预测误差门控局部更新快突触 <code>T_fast</code> 与新颖标签 <code>ν(e)</code>，实现毫秒级即时适应。
+      </div>
+    </div>
+
+    <!-- Interactive Brain Lesion Simulator -->
+    <div class="card">
+      <h2>
+        <span>交互式脑区损毁与双重分离实测 (Exp 4)</span>
+        <select id="ds-select" onchange="renderLesion()" style="background:#192440;color:#fff;border:1px solid #2a3a63;border-radius:7px;padding:3px 8px;font-size:12px;">
+          <option value="FB15K-237">FB15K-237</option>
+          <option value="WN18RR">WN18RR</option>
+          <option value="KINSHIP">KINSHIP</option>
+        </select>
+      </h2>
+      <div class="controls" id="lesion-btns"></div>
+      <div id="lesion-bars"></div>
+      <div id="lesion-note" class="note"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Row: Exp 3C Irregular Burst + Exp 2 Noisy-Cue & Wang RT -->
+  <div class="bottom-grid">
+    <div class="card">
+      <h2>Exp 3C：不规则突发 6 波调度 [1, 5, 6] 自主睡眠对齐（FB15K-237 &amp; WN18RR）</h2>
+      <div class="wave-grid">
+        <div style="color:var(--muted);font-weight:700;">波次类型 →</div>
+        <div class="wave-cell shock">W1 冲击</div>
+        <div class="wave-cell">W2 平稳</div>
+        <div class="wave-cell">W3 平稳</div>
+        <div class="wave-cell">W4 平稳</div>
+        <div class="wave-cell shock">W5 偏移</div>
+        <div class="wave-cell shock">W6 冲击</div>
+        <div style="text-align:right;color:var(--muted);font-weight:700;">AnyHMean</div>
+
+        <div style="font-weight:600;color:var(--rose);">periodic_every_2waves</div>
+        <div class="wave-cell missed">漏睡</div>
+        <div class="wave-cell slept-waste">空睡</div>
+        <div class="wave-cell">—</div>
+        <div class="wave-cell slept-waste">空睡</div>
+        <div class="wave-cell missed">漏睡</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div style="text-align:right;">0.3628 / 0.4311</div>
+
+        <div style="font-weight:600;color:var(--amber);">always_sleep_6of6</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div class="wave-cell slept-waste">空睡</div>
+        <div class="wave-cell slept-waste">空睡</div>
+        <div class="wave-cell slept-waste">空睡</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div style="text-align:right;">0.3696 / 0.4374</div>
+
+        <div style="font-weight:600;color:var(--cyan);">raw_edge_count_trigger</div>
+        <div class="wave-cell missed">漏睡</div>
+        <div class="wave-cell">—</div>
+        <div class="wave-cell">—</div>
+        <div class="wave-cell">—</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div class="wave-cell slept-hit">睡</div>
+        <div style="text-align:right;">0.3672 / 0.4359</div>
+
+        <div style="font-weight:700;color:var(--emerald);">cls_pe_gated_novelty_tag</div>
+        <div class="wave-cell slept-hit">精准睡</div>
+        <div class="wave-cell">跳过</div>
+        <div class="wave-cell">跳过</div>
+        <div class="wave-cell">跳过</div>
+        <div class="wave-cell slept-hit">精准睡</div>
+        <div class="wave-cell slept-hit">精准睡</div>
+        <div style="text-align:right;color:var(--emerald);font-weight:700;">0.3709 / 0.4396</div>
+      </div>
+      <div class="note">
+        <strong>零超参改动自适应</strong>：将冲击波从 <code>[2,4,6]</code> 切换至不规则突发 <code>[1,5,6]</code> 后，内生 CA1 睡眠压力在 FB15K-237 上以 <strong>3/3 种子 AlignF1 = 1.00</strong>、WN18RR 上 <strong>AlignF1 = 0.95</strong> 自动对齐冲击波，实时旧知识保留与 S-P 调和均值均居第 1（且比 <code>always_sleep_6of6</code> 快 1.38×–1.52×）。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Exp 2：稀疏 CA1-SR 吸引子去噪与 Wang (2002) 反应时律</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>数据集 / 条件</th>
+            <th>Static MRR</th>
+            <th>ACh-ODE MRR (Δ)</th>
+            <th>Bootstrap p</th>
+            <th>Wang RT (对 vs 错)</th>
+            <th>−RT AUROC</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>WN18RR Clean (σ=0.0)</td>
+            <td>0.4801</td>
+            <td>0.4805 (<span class="delta-pos">+0.0003</span>)</td>
+            <td>0.4689</td>
+            <td>1.32 vs 4.53 ticks</td>
+            <td><strong>0.9468</strong></td>
+          </tr>
+          <tr>
+            <td>WN18RR Noise σ=0.8</td>
+            <td>0.3908</td>
+            <td><strong>0.3965 (<span class="delta-pos">+0.0057</span>)</strong></td>
+            <td><strong>0.0005</strong></td>
+            <td>1.03 vs 1.93 ticks</td>
+            <td><strong>0.9533</strong></td>
+          </tr>
+          <tr>
+            <td>WN18RR Noise σ=1.2</td>
+            <td>0.3612</td>
+            <td><strong>0.3703 (<span class="delta-pos">+0.0092</span>)</strong></td>
+            <td><strong>0.0005</strong></td>
+            <td>—</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td>FB15K-237 Clean (σ=0.0)</td>
+            <td>0.3887</td>
+            <td>0.3880 (<span class="delta-neu">-0.0007</span>)</td>
+            <td>0.1160</td>
+            <td>3.66 vs 6.77 ticks</td>
+            <td><strong>0.7427</strong></td>
+          </tr>
+          <tr>
+            <td>FB15K-237 Noise σ=0.8</td>
+            <td>0.2444</td>
+            <td><strong>0.2521 (<span class="delta-pos">+0.0078</span>)</strong></td>
+            <td><strong>0.0005</strong></td>
+            <td>2.82 vs 3.55 ticks</td>
+            <td>0.7091</td>
+          </tr>
+          <tr>
+            <td>FB15K-237 Noise σ=1.2</td>
+            <td>0.1604</td>
+            <td><strong>0.1750 (<span class="delta-pos">+0.0146</span>)</strong></td>
+            <td><strong>0.0005</strong></td>
+            <td>—</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td>FB15K / WN 通道丢弃 50%</td>
+            <td>0.2916 / 0.3283</td>
+            <td>0.2915 / 0.3280 (中性)</td>
+            <td>0.86 / 0.68</td>
+            <td colspan="2" style="color:var(--muted);">诚实边界：无噪通道丢弃下不强行平滑</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const LESION_DATA = {
+  "FB15K-237": {
+    "intact_full_cls": { label: "完整电路 (Intact)", nodes: [], m: [0.4875, 0.2459, 0.4342, 0.4291, 0.3687, 0.9671, 0.2192], note: "基线完整闭环：7 项认知指标均衡强劲。" },
+    "lesion_1_ca3_episodic": { label: "L1: 毁 CA3 情景", nodes: ["node-ca3"], m: [0.4309, 0.2643, 0.4024, 0.4024, 0.3514, 0.9555, 0.1587], note: "MTL 双重分离 A：可达逻辑显著下降 (-0.0566)，不可达结构泛化反而不受损 (+0.0184)。" },
+    "lesion_2_ca1_ec_map": { label: "L2: 毁 CA1-EC 地图", nodes: ["node-ca1", "node-ec"], m: [0.4589, 0.0001, 0.2303, 0.2248, 0.2475, 0.8684, 0.0946], note: "MTL 双重分离 B：不可达结构泛化彻底归零 (-100% → 0.0001)，审计 AUROC 暴跌至 0.8684！" },
+    "lesion_3_sleep_replay_block": { label: "L3: 阻断睡眠回放", nodes: ["node-sleep"], m: [0.4875, 0.2459, 0.4342, 0.3288, 0.3353, 0.9671, 0.2192], note: "CLS 巩固双重分离 A：即时 WakeNew 0.0000 零损伤，但 W2 到达后 W1 记忆暴跌 -0.1003、旧保留降 -0.0334！" },
+    "lesion_4_wake_fast_block": { label: "L4: 阻断清醒快可塑性", nodes: ["node-ca1"], m: [0.4875, 0.2459, 0.3280, 0.4298, 0.3687, 0.9671, 0.2192], note: "CLS 巩固双重分离 B：即时 WakeNew 暴跌 -0.1062，而睡后巩固 W1AfterW2 (+0.0007) 与旧保留 (0.0000) 完全无损！" },
+    "lesion_5_inhibitory_interneurons": { label: "L5: 毁抑制中间神经元", nodes: ["node-pc"], m: [0.4874, 0.2444, 0.4338, 0.4255, 0.3684, 0.9671, 0.2149], note: "在密集互斥的 KINSHIP 上显著损毁 (-0.1401)；在 FB15K 随机尾污染中兴奋通道已足够区分。" },
+    "lesion_6_attractor_coupling": { label: "L6: 毁吸引子耦合", nodes: ["node-att"], m: [0.4953, 0.2483, 0.4420, 0.4354, 0.3743, 0.9671, 0.2124], note: "高噪线索 (σ=1.0) 去噪能力回落 (-0.0068)，且失去 Wang (2002) 反应时与 Lyapunov 吸引子收敛。" },
+    "lesion_7_pfc_swr_multihop": { label: "L7: 毁 PFC 多跳波", nodes: ["node-pfc"], m: [0.4122, 0.2612, 0.3935, 0.3938, 0.3400, 0.9608, 0.1505], note: "可达多跳逻辑重创 (-0.0753)，不可达连续地图完全无损 (+0.0153)。" },
+    "control_random_25pct_capacity": { label: "对照: 25% 随机容量损毁", nodes: [], m: [0.4897, 0.2365, 0.4364, 0.4026, 0.3626, 0.9684, 0.2081], note: "容量匹配阴性对照：无任何选择性认知崩塌，证明双重分离源于特化脑区回路而非参数量损失。" }
+  },
+  "WN18RR": {
+    "intact_full_cls": { label: "完整电路 (Intact)", nodes: [], m: [0.9727, 0.1355, 0.4249, 0.4320, 0.4035, 0.7511, 0.3759], note: "基线完整闭环：可达逻辑与不可达结构泛化协同生效。" },
+    "lesion_1_ca3_episodic": { label: "L1: 毁 CA3 情景", nodes: ["node-ca3"], m: [0.4989, 0.1312, 0.1596, 0.2474, 0.2471, 0.6606, 0.0989], note: "教科书级双重分离 A：可达逻辑暴跌 -48.7% (0.9727→0.4989)，不可达结构几乎无损 (0.1355→0.1312)！" },
+    "lesion_2_ca1_ec_map": { label: "L2: 毁 CA1-EC 地图", nodes: ["node-ca1", "node-ec"], m: [0.9797, 0.0000, 0.3944, 0.3942, 0.3536, 0.6930, 0.3639], note: "教科书级双重分离 B：不可达结构泛化归零 (-100% → 0.0000)，可达逻辑反而保持 0.9797！" },
+    "lesion_3_sleep_replay_block": { label: "L3: 阻断睡眠回放", nodes: ["node-sleep"], m: [0.9725, 0.1358, 0.4249, 0.4154, 0.3871, 0.7511, 0.3759], note: "即时 WakeNew 零损伤 (0.4249)，但 W1AfterW2 (-0.0166) 与旧知识保留 (-0.0164) 同步下降。" },
+    "lesion_4_wake_fast_block": { label: "L4: 阻断清醒快可塑性", nodes: ["node-ca1"], m: [0.9725, 0.1356, 0.4280, 0.4354, 0.4036, 0.7511, 0.3759], note: "WN18RR 即时适应主要由 CA3 稀疏规则支撑，故阻断快连续突触影响较小。" },
+    "lesion_5_inhibitory_interneurons": { label: "L5: 毁抑制中间神经元", nodes: ["node-pc"], m: [0.9708, 0.1256, 0.4139, 0.4207, 0.3737, 0.7433, 0.3679], note: "旧保留 (-0.0298)、不可达 (-0.0099) 与矛盾审计 AUROC (-0.0078) 均受损。" },
+    "lesion_6_attractor_coupling": { label: "L6: 毁吸引子耦合", nodes: ["node-att"], m: [0.9760, 0.1299, 0.4238, 0.4304, 0.4055, 0.7511, 0.3787], note: "不可达结构 (-0.0056) 受损；校准版 v2.1 中 σ=0.8/1.2 去噪增益已达 +0.0057 / +0.0092 (p=0.0005)。" },
+    "lesion_7_pfc_swr_multihop": { label: "L7: 毁 PFC 多跳波", nodes: ["node-pfc"], m: [0.9630, 0.1425, 0.4194, 0.4325, 0.3960, 0.7473, 0.3716], note: "可达逻辑轻微下滑 (-0.0097)，不可达地图保持无损。" },
+    "control_random_25pct_capacity": { label: "对照: 25% 随机容量损毁", nodes: [], m: [0.9722, 0.1361, 0.4296, 0.4345, 0.4142, 0.7702, 0.3733], note: "容量匹配阴性对照：无选择性崩塌。" }
+  },
+  "KINSHIP": {
+    "intact_full_cls": { label: "完整电路 (Intact)", nodes: [], m: [0.8765, 0.0244, 0.8820, 0.8460, 0.7617, 0.9759, 0.7345], note: "基线完整闭环：强关系代数 + 矛盾审计 AUROC 0.9759。" },
+    "lesion_1_ca3_episodic": { label: "L1: 毁 CA3 情景", nodes: ["node-ca3"], m: [0.0486, 0.0244, 0.1667, 0.0646, 0.1189, 0.5512, 0.0524], note: "可达逻辑崩塌 -94.5%，矛盾审计跌至近随机 (0.5512)。" },
+    "lesion_2_ca1_ec_map": { label: "L2: 毁 CA1-EC 地图", nodes: ["node-ca1", "node-ec"], m: [0.8776, 0.0183, 0.8733, 0.8564, 0.7557, 0.9752, 0.7355], note: "稠密亲属图以符号逻辑主导，毁地图主要影响不可达子集与新实体映射。" },
+    "lesion_3_sleep_replay_block": { label: "L3: 阻断睡眠回放", nodes: ["node-sleep"], m: [0.8765, 0.0244, 0.8820, 0.8306, 0.7246, 0.9759, 0.7345], note: "CLS 双重分离 A：WakeNew 0.0000 无损，但 W1AfterW2 (-0.0154) 与 OldRet (-0.0371) 下降！" },
+    "lesion_4_wake_fast_block": { label: "L4: 阻断清醒快可塑性", nodes: ["node-ca1"], m: [0.8765, 0.0244, 0.8563, 0.8375, 0.7617, 0.9759, 0.7345], note: "CLS 双重分离 B：即时 WakeNew 下降 -0.0257，而旧保留 OldRet (0.0000) 纹丝不动！" },
+    "lesion_5_inhibitory_interneurons": { label: "L5: 毁抑制中间神经元", nodes: ["node-pc"], m: [0.7364, 0.0244, 0.8323, 0.7965, 0.7121, 0.9767, 0.5900], note: "密集互斥亲属关系严重依赖抗冲突抑制：Reach 暴跌 -0.1401，高噪跌 -0.1445！" },
+    "lesion_6_attractor_coupling": { label: "L6: 毁吸引子耦合", nodes: ["node-att"], m: [0.8765, 0.0244, 0.8819, 0.8596, 0.7617, 0.9759, 0.7345], note: "104 节点稠密团图 SR 相似度低于稀疏阈值 0.35，故吸引子保持优雅中性。" },
+    "lesion_7_pfc_swr_multihop": { label: "L7: 毁 PFC 多跳波", nodes: ["node-pfc"], m: [0.6807, 0.0244, 0.7356, 0.7015, 0.5951, 0.8592, 0.5232], note: "多跳组合重创 (-0.1958)，审计 AUROC 降 -0.1167。" },
+    "control_random_25pct_capacity": { label: "对照: 25% 随机容量损毁", nodes: [], m: [0.8767, 0.0476, 0.8847, 0.8453, 0.7629, 0.9757, 0.7358], note: "容量匹配阴性对照：无选择性崩塌。" }
+  }
+};
+
+const METRIC_NAMES = [
+  "Reachable 可达逻辑 MRR",
+  "Unreachable 不可达结构 MRR",
+  "WakeNew 即时新实体 MRR",
+  "W1AfterW2 跨波巩固存活 MRR",
+  "OldRet 旧知识长期保留 MRR",
+  "Contradiction Audit AUROC",
+  "Noisy Cue (σ=1.0) MRR"
+];
+
+let curLesion = "lesion_3_sleep_replay_block";
+
+function setPhase(phase) {
+  ["wake","sleep","query"].forEach(p => {
+    const b = document.getElementById("btn-" + p);
+    b.className = (p === phase) ? (p === "sleep" ? "sleep-active" : "active") : "";
+  });
+  const edges = ["e-ca3-ca1","e-ca3-pfc","e-comp-sleep","e-sleep-ec","e-ca3-sleep","e-ca1-ctx","e-pfc-ctx","e-pc-att"];
+  edges.forEach(id => {
+    const el = document.getElementById(id);
+    el.classList.remove("hot", "dim");
+  });
+  const tag = document.getElementById("mode-tag");
+  const desc = document.getElementById("phase-desc");
+  if (phase === "wake") {
+    tag.textContent = "清醒 Wake 态"; tag.className = "badge";
+    ["e-ca3-ca1","e-comp-sleep"].forEach(id => document.getElementById(id).classList.add("hot"));
+    ["e-sleep-ec","e-ca3-sleep","e-pc-att"].forEach(id => document.getElementById(id).classList.add("dim"));
+    desc.innerHTML = "<strong>清醒 Wake 态</strong>：新事实先经 <b>CA1 预更新比较器</b>计算轨迹惊奇度 <code>s_CA1</code> 并累积睡眠压力 <code>S_press</code>；随后写入 CA3，在冻结慢突触 <code>T_slow</code> 的前提下，仅由 BCM 预测误差门控局部更新快突触 <code>T_fast</code> 与新颖标签 <code>ν(e)</code>，实现低延迟即时学习。";
+  } else if (phase === "sleep") {
+    tag.textContent = "睡眠 Sleep SWR 态"; tag.className = "badge violet";
+    ["e-comp-sleep","e-sleep-ec","e-ca3-sleep"].forEach(id => document.getElementById(id).classList.add("hot"));
+    ["e-ca3-pfc","e-pfc-ctx","e-pc-att"].forEach(id => document.getElementById(id).classList.add("dim"));
+    desc.innerHTML = "<strong>睡眠 Sleep SWR 态</strong>：仅当 <code>S_press &gt; θ_sleep</code> 时自主激活！执行 <b>热启动 Oja 侧抑制弛豫</b> 对齐演化后的全局网格流形，并以 55% 旧锚点 + 45% 高惊奇新唤醒记忆进行 <b>交错 SWR 回放</b>，通过局部 Delta-Rule ODE 巩固进慢突触 <code>T_slow</code>，最后执行 SHY 突触下调并清零睡眠压力。";
+  } else {
+    tag.textContent = "推理 Query ODE 态"; tag.className = "badge green";
+    ["e-ca3-pfc","e-ca1-ctx","e-pfc-ctx","e-pc-att"].forEach(id => document.getElementById(id).classList.add("hot"));
+    ["e-comp-sleep","e-sleep-ec","e-ca3-sleep"].forEach(id => document.getElementById(id).classList.add("dim"));
+    desc.innerHTML = "<strong>推理 Query ODE 态</strong>：PFC–BG 稀疏多跳活动波与 CA1 连续双时间尺度预测场经新皮层三因子权重 <code>W_pc</code> 汇聚为 <code>I_in</code>，随后在 Top-192 候选上运行 <b>稀疏 CA1-SR 耦合非线性 E/I 吸引子 ODE</b>，沿严格单调下降的 Cohen–Grossberg Lyapunov 能量收敛，并输出 Wang (2002) 反应时 <code>τ_settle</code>。";
+  }
+}
+
+function selectLesion(key) {
+  curLesion = key;
+  renderLesion();
+}
+
+function renderLesion() {
+  const ds = document.getElementById("ds-select").value;
+  const pack = LESION_DATA[ds];
+  const intact = pack["intact_full_cls"].m;
+  const cur = pack[curLesion];
+
+  // Buttons
+  const btnBox = document.getElementById("lesion-btns");
+  btnBox.innerHTML = "";
+  Object.keys(pack).forEach(k => {
+    const b = document.createElement("button");
+    b.textContent = pack[k].label;
+    if (k === curLesion) b.className = (k === "intact_full_cls" || k === "control_random_25pct_capacity") ? "active" : "lesion-active";
+    b.onclick = () => selectLesion(k);
+    btnBox.appendChild(b);
+  });
+
+  // Highlight lesioned SVG nodes
+  ["node-ca3","node-ca1","node-ec","node-sleep","node-pfc","node-pc","node-att"].forEach(nid => {
+    document.getElementById(nid).classList.toggle("lesioned", cur.nodes.includes(nid));
+  });
+
+  // Bars
+  const bars = document.getElementById("lesion-bars");
+  bars.innerHTML = "";
+  cur.m.forEach((val, idx) => {
+    const base = intact[idx];
+    const diff = val - base;
+    const dCls = Math.abs(diff) < 0.002 ? "delta-neu" : (diff > 0 ? "delta-pos" : "delta-neg");
+    const dStr = (diff >= 0 ? "+" : "") + diff.toFixed(4);
+    const pct = Math.min(100, Math.max(1, val * 100));
+    const col = diff <= -0.015 ? "var(--rose)" : (diff >= 0.005 ? "var(--emerald)" : "var(--cyan)");
+    bars.innerHTML += `
+      <div class="metric-bar-row">
+        <div class="metric-bar-head">
+          <span>${METRIC_NAMES[idx]}</span>
+          <span><strong>${val.toFixed(4)}</strong> <span class="${dCls}">(${dStr})</span></span>
+        </div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${col};"></div></div>
+      </div>`;
+  });
+  document.getElementById("lesion-note").innerHTML = `<strong>${ds} · ${cur.label}</strong>：${cur.note}`;
+}
+
+setPhase("wake");
+renderLesion();
+</script>
+</body>
+</html>
