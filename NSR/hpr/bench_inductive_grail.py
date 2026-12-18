@@ -66,11 +66,18 @@ DISPLAY_NAME = {
 }
 
 
-def _ensure_grail_repo() -> Path:
-    """Clone kkteru/grail shallowly once (or reuse cache) to avoid raw.githubusercontent.com 503s."""
+GRAIL_PINNED_COMMIT = "2a3dffa719518e7e6250e355a2fb37cd932de91e"
+
+
+def _ensure_grail_repo() -> Tuple[Path, str]:
+    """Clone kkteru/grail and pin commit 2a3dffa719518e7e6250e355a2fb37cd932de91e for exact reproducibility."""
     repo_dir = GRAIL_CACHE / "grail_repo"
     if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
-        return repo_dir / "data"
+        try:
+            rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
+        except Exception:
+            rev = "cached_unknown"
+        return repo_dir / "data", rev
     GRAIL_CACHE.mkdir(parents=True, exist_ok=True)
     for attempt in range(4):
         try:
@@ -78,11 +85,20 @@ def _ensure_grail_repo() -> Path:
                 ["git", "clone", "--depth", "1", "https://github.com/kkteru/grail.git", str(repo_dir)],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
             )
+            subprocess.run(
+                ["git", "-C", str(repo_dir), "fetch", "--depth", "1", "origin", GRAIL_PINNED_COMMIT],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+            )
+            subprocess.run(
+                ["git", "-C", str(repo_dir), "checkout", GRAIL_PINNED_COMMIT],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            )
             if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
-                return repo_dir / "data"
+                rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
+                return repo_dir / "data", rev
         except Exception:
             time.sleep(2 * (attempt + 1))
-    return GRAIL_CACHE
+    return GRAIL_CACHE, "fallback_raw"
 
 
 def _download_file(url: str, dst: Path) -> None:
@@ -112,7 +128,7 @@ def _read_txt_triples(path: Path) -> List[Tuple[str, str, str]]:
 
 def load_grail_split(split_key: str) -> Dict[str, Any]:
     """Download & index official kkteru/grail transductive G_1 and disjoint inductive G_2."""
-    data_root = _ensure_grail_repo()
+    data_root, grail_commit = _ensure_grail_repo()
     d_tr = data_root / split_key
     d_in = data_root / f"{split_key}_ind"
     for fn in ("train.txt", "valid.txt", "test.txt"):
@@ -163,6 +179,7 @@ def load_grail_split(split_key: str) -> Dict[str, Any]:
         "g2_test": g2_te,
         "entity_overlap": len(overlap),
         "train_support_overlap": len(train_sup_overlap),
+        "grail_commit": grail_commit,
     }
 
 
@@ -187,6 +204,8 @@ def _eval_hpr_full_and_50neg(
 
     te_fwd = np.ascontiguousarray(g2_test, dtype=np.int32)
     te_rev = np.ascontiguousarray([(t, r + M, h) for h, r, t in g2_test], dtype=np.int32)
+    va_fwd = np.ascontiguousarray(g2_valid, dtype=np.int32) if g2_valid else np.zeros((0, 3), dtype=np.int32)
+    va_rev = np.ascontiguousarray([(t, r + M, h) for h, r, t in g2_valid], dtype=np.int32) if g2_valid else np.zeros((0, 3), dtype=np.int32)
     n_q = len(te_fwd)
 
     if torch.cuda.is_available():
@@ -194,6 +213,8 @@ def _eval_hpr_full_and_50neg(
     t0 = time.perf_counter()
 
     def _score_all(arr: np.ndarray) -> torch.Tensor:
+        if len(arr) == 0:
+            return torch.zeros((0, N2), dtype=torch.float32, device=dev)
         out = torch.empty((len(arr), N2), dtype=torch.float32, device=dev)
         dh = torch.from_numpy(arr[:, 0]).to(dev)
         dr = torch.from_numpy(arr[:, 1]).to(dev)
@@ -206,16 +227,20 @@ def _eval_hpr_full_and_50neg(
     sc_rev = _score_all(te_rev)
     if torch.cuda.is_available():
         torch.cuda.synchronize()
-    eval_sec = time.perf_counter() - t0
+    eval_score_sec = time.perf_counter() - t0
 
-    def _full_and_50(sc_mat: torch.Tensor, arr: np.ndarray, known: Mapping[Tuple[int, int], Set[int]]) -> Dict[str, Any]:
+    def _rank_filtered(sc_mat: torch.Tensor, arr: np.ndarray, known: Mapping[Tuple[int, int], Set[int]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        nq = len(arr)
+        if nq == 0:
+            z = np.zeros(0, dtype=np.float64)
+            return z, z, z, np.zeros((0, N2), dtype=np.bool_)
         sc = sc_mat.clone()
-        bi = torch.arange(n_q, device=dev)
+        bi = torch.arange(nq, device=dev)
         tgt = torch.from_numpy(arr[:, 2]).to(dev, dtype=torch.int64)
         ts = sc[bi, tgt].clone()
-        valid_mask = torch.ones((n_q, N2), dtype=torch.bool, device=dev)
+        valid_mask = torch.ones((nq, N2), dtype=torch.bool, device=dev)
         valid_mask[bi, tgt] = False
-        for j in range(n_q):
+        for j in range(nq):
             kn = known.get((int(arr[j, 0]), int(arr[j, 1])))
             if kn:
                 mids = [int(x) for x in kn if int(x) != int(arr[j, 2]) and int(x) < N2]
@@ -226,17 +251,35 @@ def _eval_hpr_full_and_50neg(
         sc[bi, tgt] = ts
         gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
         eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
-        rk = (1.0 + gt + 0.5 * eq).cpu().numpy()
-        rr_full = 1.0 / rk
+        rk_mid = (1.0 + gt + 0.5 * eq).cpu().numpy()
+        rk_pess = (1.0 + gt + eq).cpu().numpy()
+        return 1.0 / rk_mid, 1.0 / rk_pess, rk_mid, valid_mask.cpu().numpy()
 
-        # Official GraIL 50-negative ranking (averaged over 5 seeds!)
+    rr_f_mid, rr_f_pess, rk_f_mid, vm_f = _rank_filtered(sc_fwd, te_fwd, known_fwd)
+    rr_r_mid, rr_r_pess, rk_r_mid, vm_r = _rank_filtered(sc_rev, te_rev, known_rev)
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    eval_full_ranking_sec = time.perf_counter() - t0
+
+    # Also compute exact ULTRA official protocol (merged test + valid, pessimistic tie rank!)
+    sc_va_f = _score_all(va_fwd)
+    sc_va_r = _score_all(va_rev)
+    va_f_mid, va_f_pess, _, _ = _rank_filtered(sc_va_f, va_fwd, known_fwd)
+    va_r_mid, va_r_pess, _, _ = _rank_filtered(sc_va_r, va_rev, known_rev)
+    ultra_mid_mrr = 0.5 * (
+        float(np.concatenate([rr_f_mid, va_f_mid]).mean()) + float(np.concatenate([rr_r_mid, va_r_mid]).mean())
+    )
+    ultra_pess_mrr = 0.5 * (
+        float(np.concatenate([rr_f_pess, va_f_pess]).mean()) + float(np.concatenate([rr_r_pess, va_r_pess]).mean())
+    )
+
+    def _eval_50neg(sc_mat: torch.Tensor, arr: np.ndarray, vm_cpu: np.ndarray) -> Tuple[float, float]:
         sc_cpu = sc_mat.cpu().numpy()
-        vm_cpu = valid_mask.cpu().numpy()
         h10_50_seeds, mrr_50_seeds = [], []
         for s_neg in neg_seeds:
             rng_n = np.random.default_rng(s_neg)
-            rk50 = np.empty(n_q, dtype=np.float64)
-            for j in range(n_q):
+            rk50 = np.empty(len(arr), dtype=np.float64)
+            for j in range(len(arr)):
                 pool = np.flatnonzero(vm_cpu[j])
                 k_take = min(50, len(pool))
                 if k_take == 0:
@@ -250,30 +293,26 @@ def _eval_hpr_full_and_50neg(
                 rk50[j] = 1.0 + gt50 + 0.5 * eq50
             h10_50_seeds.append(100.0 * float(np.mean(rk50 <= 10.0)))
             mrr_50_seeds.append(float(np.mean(1.0 / rk50)))
+        return float(np.mean(h10_50_seeds)), float(np.mean(mrr_50_seeds))
 
-        return {
-            "rr_full": rr_full,
-            "MRR_full": float(rr_full.mean()),
-            "Hits1_full": 100.0 * float(np.mean(rk <= 1.0)),
-            "Hits10_full": 100.0 * float(np.mean(rk <= 10.0)),
-            "Hits10_50neg": float(np.mean(h10_50_seeds)),
-            "MRR_50neg": float(np.mean(mrr_50_seeds)),
-        }
-
-    rf = _full_and_50(sc_fwd, te_fwd, known_fwd)
-    rr = _full_and_50(sc_rev, te_rev, known_rev)
-    rr_mean = 0.5 * (rf["rr_full"] + rr["rr_full"])
+    h10_f50, mrr_f50 = _eval_50neg(sc_fwd, te_fwd, vm_f)
+    h10_r50, mrr_r50 = _eval_50neg(sc_rev, te_rev, vm_r)
+    rr_mean = 0.5 * (rr_f_mid + rr_r_mid)
     rec = {
-        "full_mean_MRR": round(0.5 * (rf["MRR_full"] + rr["MRR_full"]), 4),
-        "full_tail_MRR": round(rf["MRR_full"], 4),
-        "full_head_MRR": round(rr["MRR_full"], 4),
-        "full_mean_Hits1": round(0.5 * (rf["Hits1_full"] + rr["Hits1_full"]), 2),
-        "full_mean_Hits10": round(0.5 * (rf["Hits10_full"] + rr["Hits10_full"]), 2),
-        "neg50_mean_Hits10": round(0.5 * (rf["Hits10_50neg"] + rr["Hits10_50neg"]), 2),
-        "neg50_mean_MRR": round(0.5 * (rf["MRR_50neg"] + rr["MRR_50neg"]), 4),
-        "eval_sec": round(eval_sec, 4),
+        "full_mean_MRR": round(float(rr_mean.mean()), 4),
+        "full_mean_MRR_pessimistic": round(0.5 * (float(rr_f_pess.mean()) + float(rr_r_pess.mean())), 4),
+        "ultra_merged_mid_MRR": round(ultra_mid_mrr, 4),
+        "ultra_merged_pessimistic_MRR": round(ultra_pess_mrr, 4),
+        "full_tail_MRR": round(float(rr_f_mid.mean()), 4),
+        "full_head_MRR": round(float(rr_r_mid.mean()), 4),
+        "full_mean_Hits1": round(50.0 * (float(np.mean(rk_f_mid <= 1.0)) + float(np.mean(rk_r_mid <= 1.0))), 2),
+        "full_mean_Hits10": round(50.0 * (float(np.mean(rk_f_mid <= 10.0)) + float(np.mean(rk_r_mid <= 10.0))), 2),
+        "neg50_mean_Hits10": round(0.5 * (h10_f50 + h10_r50), 2),
+        "neg50_mean_MRR": round(0.5 * (mrr_f50 + mrr_r50), 4),
+        "eval_score_sec": round(eval_score_sec, 4),
+        "eval_full_ranking_sec": round(eval_full_ranking_sec, 4),
     }
-    return rec, rr_mean, rf["rr_full"], eval_sec
+    return rec, rr_mean, rr_f_mid, eval_full_ranking_sec
 
 
 def _eval_nsr_fair_disjoint(
@@ -391,7 +430,20 @@ def main() -> None:
         rm_res["proj_sec"] = round(proj_rm_sec, 4)
         rm_res["total_ind_sec"] = round(proj_rm_sec + eval_rm_sec, 4)
 
-        del m_g1, m_g1_rm
+        # 2c. Diagnostic baseline (per GPT review): fit a full HPRModel strictly on target support graph G_2 alone
+        #     (zero G_1 transfer, pays full target-graph fit + CLS-PC consolidation cost!)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        t_tg0 = time.perf_counter()
+        m_g2_only = HPRModel(N2, M, cfg).fit(g2_sup, seed=42, consolidate_pc=True)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        fit_g2_sec = time.perf_counter() - t_tg0
+        tg_res, rr_tg_m, rr_tg_t, eval_tg_sec = _eval_hpr_full_and_50neg(m_g2_only, g2_sup, g2_va, g2_te)
+        tg_res["fit_g2_sec"] = round(fit_g2_sec, 4)
+        tg_res["total_end2end_sec"] = round(fit_g2_sec + eval_tg_sec, 4)
+
+        del m_g1, m_g1_rm, m_g2_only
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -429,25 +481,30 @@ def main() -> None:
         sig_rm_vs_ab = paired_bootstrap_ci(rr_rm_m, rr_ab_m, clusters=head_cl)
         sig_zs_vs_ab = paired_bootstrap_ci(rr_zs_m, rr_ab_m, clusters=head_cl)
         sig_rm_vs_zs = paired_bootstrap_ci(rr_rm_m, rr_zs_m, clusters=head_cl)
+        sig_rm_vs_tg = paired_bootstrap_ci(rr_rm_m, rr_tg_m, clusters=head_cl)
 
+        results["grail_commit"] = sp["grail_commit"]
         results["splits"][name] = {
             "N1": N1, "N2": N2, "M": M,
-            "n_g1_train": len(g1_tr), "n_g2_support": len(g2_sup), "n_g2_test": len(g2_te),
+            "n_g1_train": len(g1_tr), "n_g2_support": len(g2_sup), "n_g2_valid": len(g2_va), "n_g2_test": len(g2_te),
             "entity_overlap": sp["entity_overlap"],
             "train_support_overlap": sp["train_support_overlap"],
             "nsr_fair": nsr_res,
             "anyburl_frozen": ab_res,
             "hpr_zeroshot_disjoint": zs_res,
             "hpr_remap_disjoint": rm_res,
+            "hpr_target_only_fit": tg_res,
             "sig_hpr_remap_vs_anyburl_mean": sig_rm_vs_ab,
             "sig_hpr_zs_vs_anyburl_mean": sig_zs_vs_ab,
             "sig_hpr_remap_vs_zs_mean": sig_rm_vs_zs,
+            "sig_hpr_remap_vs_target_only_mean": sig_rm_vs_tg,
         }
         print(
-            f"  [{name:12s}] NSR={nsr_res['full_mean_MRR']:.4f} | AnyBURL={ab_res['full_mean_MRR']:.4f} ({ab_res['apply_sec']:.2f}s) | "
-            f"HPR-ZS={zs_res['full_mean_MRR']:.4f} (50neg H@10={zs_res['neg50_mean_Hits10']:.1f}%, {zs_res['total_ind_sec']:.3f}s) | "
-            f"HPR-Remap={rm_res['full_mean_MRR']:.4f} (50neg H@10={rm_res['neg50_mean_Hits10']:.1f}%, {rm_res['total_ind_sec']:.3f}s) "
-            f"[Remap vs AB Δ={sig_rm_vs_ab['mean_diff']:+.4f} p={sig_rm_vs_ab['p_value']:.4f}]",
+            f"  [{name:12s}] NSR={nsr_res['full_mean_MRR']:.4f} | AB={ab_res['full_mean_MRR']:.4f} ({ab_res['apply_sec']:.2f}s) | "
+            f"ZS={zs_res['full_mean_MRR']:.4f} ({zs_res['total_ind_sec']:.3f}s) | "
+            f"Remap={rm_res['full_mean_MRR']:.4f} [ULTRA_pess={rm_res['ultra_merged_pessimistic_MRR']:.4f}, {rm_res['total_ind_sec']:.3f}s] | "
+            f"G2Only={tg_res['full_mean_MRR']:.4f} ({tg_res['total_end2end_sec']:.3f}s) "
+            f"[Remap-AB Δ={sig_rm_vs_ab['mean_diff']:+.4f} p={sig_rm_vs_ab['p_value']:.4f}]",
             flush=True,
         )
 

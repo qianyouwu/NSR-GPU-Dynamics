@@ -306,29 +306,21 @@ class PredictiveCodingCortex:
         return out, n_unc
 
     # ------------------------------------------------------------------
-    # Local 3-Factor Predictive-Coding Consolidation (ZERO Backprop!)
+    # Local 3-Factor Predictive-Coding Consolidation (Canonical Shared Path)
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def consolidate_local_pc(
+    def extract_oof_feature_tensors(
         self,
         *,
         seed: int = 42,
         max_hops: Optional[int] = None,
         oof_triples: Optional[Sequence[Tuple[int, int, int]] | np.ndarray] = None,
-    ) -> "PredictiveCodingCortex":
-        """Learn per-relation excitatory/inhibitory cortical gains W_pc via local 3-factor error rule.
-
-        When ``oof_triples`` is supplied (Complementary Learning Systems episodic replay buffer),
-        replay triples are strictly out-of-fold from CA3, Phi_grid, Phi_sr, and Psi_role —
-        eliminating in-sample spectral/SR inflation with zero test/valid leakage.
-        Zero autograd, zero backprop, strict Dale's Law!
-        """
+        hard_prior_w: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Extract canonical cached (F_pos, F_neg, M_neg, R_all) 7-channel tensors with symmetric sibling masking.
+        Shared identically by ``consolidate_local_pc`` and ``bench_ccf_a_rigor.py`` for bit-exact parity."""
         cfg = self.cfg
         dev = self.device
-        self.W_pc = self.prior_w.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
-        if cfg.pc_epochs <= 0 or self.ca3.d_triples_ext is None or self.ca3.d_triples_ext.numel() == 0:
-            return self
-
         use_oof = oof_triples is not None and len(oof_triples) > 0
         oof_known: Dict[Tuple[int, int], Set[int]] = {}
         if use_oof:
@@ -346,12 +338,11 @@ class PredictiveCodingCortex:
             tri = torch.from_numpy(ext_oof).to(dev)
         else:
             tri = self.ca3.d_triples_ext
-        # Train on forward + inverse extended triples so both directions calibrate cleanly!
+
         n_tot = int(tri.shape[0])
         rng = np.random.default_rng(seed)
         max_s = int(cfg.pc_max_train_samples)
         if n_tot > max_s:
-            # Stratified subsample across relations so rare relations also get calibrated!
             er_cpu = tri[:, 1].cpu().numpy()
             per_r = max(4, max_s // max(1, self.K))
             picks = []
@@ -374,13 +365,11 @@ class PredictiveCodingCortex:
         bs = int(cfg.pc_batch_size)
         k_hard = min(max(4, int(cfg.pc_n_hard_neg) // 2), max(1, self.ca3.N - 2))
         k_rand = min(48, max(1, self.ca3.N - 2))
-        lr_base = float(cfg.pc_lr)
-        homeo = float(cfg.pc_homeo_reg)
         N = self.ca3.N
+        pw = self.prior_w if hard_prior_w is None else hard_prior_w
         gen = torch.Generator(device=dev)
         gen.manual_seed(seed + 1337)
 
-        # Cache per-batch LOO channel features on positive + (k_hard active + k_rand background) attractors once!
         feat_pos_list = []
         feat_neg_list = []
         neg_mask_list = []
@@ -397,15 +386,13 @@ class PredictiveCodingCortex:
                 hb, rb, t_loo_batch=None if use_oof else tb, max_hops=max_hops
             )
 
-            # Current prior somatic score to select active competing attractors (hard negatives!)
             sc = torch.zeros((B, N), dtype=torch.float32, device=dev)
             for i in range(NUM_CHANNELS):
-                sc.add_(chans[i], alpha=float(self.prior_w[i].item()))
+                sc.add_(chans[i], alpha=float(pw[i].item()))
             bi = b_arange[:B]
             valid_ent = torch.ones((B, N), dtype=torch.bool, device=dev)
             valid_ent[bi, tb] = False
             valid_ent[bi, hb.to(torch.int64)] = False
-            # Mask all other known true tails of (h_b, r_b) so sibling truths aren't treated as false negatives
             hb_cpu = hb.cpu().tolist()
             rb_cpu = rb.cpu().tolist()
             for j in range(B):
@@ -418,74 +405,56 @@ class PredictiveCodingCortex:
                     if mask_ids:
                         valid_ent[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = False
             sc_masked = torch.where(valid_ent, sc, torch.full_like(sc, -1e9))
-            top_vals, hard_ids = torch.topk(sc_masked, k=k_hard, dim=1)  # [B, k_hard]
+            top_vals, hard_ids = torch.topk(sc_masked, k=k_hard, dim=1)
             hard_valid = (top_vals > -1e8).to(torch.float32)
 
-            # Background cortical attractors (unbiased lateral inhibition prevents hard-negative sign-flipping!)
             rand_ids = torch.randint(0, N, (B, k_rand), generator=gen, device=dev, dtype=torch.int64)
             rand_valid = valid_ent.gather(1, rand_ids).to(torch.float32)
 
             neg_ids = torch.cat([hard_ids, rand_ids], dim=1)
             valid_neg = torch.cat([hard_valid, rand_valid], dim=1)
 
-            # Gather 7-channel features for positive t^+ and competing attractors
-            fp = torch.stack([c[bi, tb] for c in chans], dim=1)  # [B, 7]
-            fn = torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2)  # [B, k_tot, 7]
+            fp = torch.stack([c[bi, tb] for c in chans], dim=1)
+            fn = torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2)
             feat_pos_list.append(fp)
             feat_neg_list.append(fn)
             neg_mask_list.append(valid_neg)
             rel_list.append(rb.to(torch.int64))
 
-        F_pos = torch.cat(feat_pos_list, dim=0)   # [n_s, 7]
-        F_neg = torch.cat(feat_neg_list, dim=0)   # [n_s, k_tot, 7]
-        M_neg = torch.cat(neg_mask_list, dim=0)   # [n_s, k_tot]
-        R_all = torch.cat(rel_list, dim=0)        # [n_s]
+        return (
+            torch.cat(feat_pos_list, dim=0),
+            torch.cat(feat_neg_list, dim=0),
+            torch.cat(neg_mask_list, dim=0),
+            torch.cat(rel_list, dim=0),
+        )
 
-        # Divisive-Normalized (PV-interneuron lateral softmax) Hierarchical 3-Factor Local Plasticity!
-        # Strictly pre x post x somatic competition error; ZERO backprop; STRICT Dale's Law!
-        has_valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
-        n_valid_tot = float(has_valid_row.sum().clamp(min=1.0).item())
-        neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
-
-        # Phase 1: Global cortical baseline calibration (shared across all relations, fast ~0.02s on GPU)
-        w_glob = self.prior_w.clone()
-        n_glob_steps = max(80, int(cfg.pc_epochs) * 10)
-        for st in range(n_glob_steps):
-            eta = max(0.30, lr_base) / (1.0 + 0.015 * st)
-            vp = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
-            vn = (F_neg * w_glob[None, None, :]).sum(dim=2) + neg_mask_inf
-            probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
-            p_neg = probs[:, 1:] * M_neg
-            drive = (1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
-            g_glob = (drive * has_valid_row.unsqueeze(1)).sum(dim=0) / n_valid_tot
-            w_glob = w_glob + eta * (g_glob - 0.01 * (w_glob - self.prior_w))
-            w_glob[:6].clamp_(min=0.0, max=8.0)
-            w_glob[6].clamp_(min=-8.0, max=0.0)
-
-        # Phase 2: Per-relation cortical specialization with Empirical-Bayes shrinkage toward w_glob!
-        # (High-support relations specialize discrete-vs-continuous routing; sparse relations inherit w_glob!)
-        self.W_pc = w_glob.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
-        rel_counts = torch.zeros(self.K, dtype=torch.float32, device=dev)
-        rel_counts.index_add_(0, R_all, has_valid_row)
-        tau_eb = 25.0  # Empirical-Bayes pseudo-count stabilizing sparse relations
-        n_rel_steps = max(60, int(cfg.pc_epochs) * 8)
-        for st in range(n_rel_steps):
-            eta = max(0.25, lr_base) / (1.0 + 0.02 * st)
-            W_r = self.W_pc[R_all]
-            vp = (F_pos * W_r).sum(dim=1, keepdim=True)
-            vn = (F_neg * W_r.unsqueeze(1)).sum(dim=2) + neg_mask_inf
-            probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
-            p_neg = probs[:, 1:] * M_neg
-            drive = ((1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)) * has_valid_row.unsqueeze(1)
-            grad_sum = torch.zeros_like(self.W_pc)
-            grad_sum.index_add_(0, R_all, drive)
-            delta_W = eta * (grad_sum / (rel_counts[:, None] + tau_eb) - max(0.02, homeo) * (self.W_pc - w_glob[None, :]))
-            self.W_pc.add_(delta_W)
-            # Biological Dale's Law sign constraints:
-            # Channels 0..5 are excitatory (>= 0); channel 6 (c_inh) is GABAergic inhibitory (<= 0)!
-            self.W_pc[:, :6].clamp_(min=0.0, max=8.0)
-            self.W_pc[:, 6].clamp_(min=-8.0, max=0.0)
-
+    @torch.no_grad()
+    def consolidate_local_pc(
+        self,
+        *,
+        seed: int = 42,
+        max_hops: Optional[int] = None,
+        oof_triples: Optional[Sequence[Tuple[int, int, int]] | np.ndarray] = None,
+    ) -> "PredictiveCodingCortex":
+        """Learn per-relation excitatory/inhibitory cortical gains W_pc via canonical local PC readout rule."""
+        cfg = self.cfg
+        self.W_pc = self.prior_w.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
+        if cfg.pc_epochs <= 0 or self.ca3.d_triples_ext is None or self.ca3.d_triples_ext.numel() == 0:
+            return self
+        F_pos, F_neg, M_neg, R_all = self.extract_oof_feature_tensors(
+            seed=seed, max_hops=max_hops, oof_triples=oof_triples
+        )
+        self.W_pc = solve_hierarchical_local_pc(
+            F_pos,
+            F_neg,
+            M_neg,
+            R_all,
+            self.prior_w,
+            self.K,
+            pc_epochs=int(cfg.pc_epochs),
+            lr_base=float(cfg.pc_lr),
+            homeo=float(cfg.pc_homeo_reg),
+        )
         return self
 
     # ------------------------------------------------------------------
@@ -574,3 +543,67 @@ class PredictiveCodingCortex:
             "grid_loo": grid_tot.cpu().numpy(),
             "anomaly_energy": anomaly.cpu().numpy(),
         }
+
+
+@torch.no_grad()
+def solve_hierarchical_local_pc(
+    F_pos: torch.Tensor,
+    F_neg: torch.Tensor,
+    M_neg: torch.Tensor,
+    R_all: torch.Tensor,
+    prior_w: torch.Tensor,
+    K: int,
+    *,
+    pc_epochs: int = 8,
+    lr_base: float = 0.08,
+    homeo: float = 0.05,
+) -> torch.Tensor:
+    """Canonical 2-phase PV-softmax + Empirical-Bayes local cortical readout consolidation.
+
+    Note: The 1-layer somatic competition update ``(1 - p^+) f(t^+) - sum_k p_k^- f(t_k^-)``
+    is the analytical gradient of linear softmax log-likelihood over the frozen 7-channel features
+    (zero end-to-end backpropagation through graph encoders, strict Dale's Law sign constraints,
+    and Empirical-Bayes hierarchical shrinkage ``tau_eb = 25.0``). Shared identically by production
+    ``PredictiveCodingCortex.consolidate_local_pc`` and ``bench_ccf_a_rigor.py``.
+    """
+    dev = F_pos.device
+    has_valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
+    n_valid_tot = float(has_valid_row.sum().clamp(min=1.0).item())
+    neg_mask_inf = torch.where(M_neg > 0.5, torch.zeros_like(M_neg), torch.full_like(M_neg, -1e9))
+
+    # Phase 1: Global cortical baseline calibration
+    w_glob = prior_w.clone()
+    n_glob_steps = max(80, int(pc_epochs) * 10)
+    for st in range(n_glob_steps):
+        eta = max(0.30, lr_base) / (1.0 + 0.015 * st)
+        vp = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
+        vn = (F_neg * w_glob[None, None, :]).sum(dim=2) + neg_mask_inf
+        probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+        p_neg = probs[:, 1:] * M_neg
+        drive = (1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
+        g_glob = (drive * has_valid_row.unsqueeze(1)).sum(dim=0) / n_valid_tot
+        w_glob = w_glob + eta * (g_glob - 0.01 * (w_glob - prior_w))
+        w_glob[:6].clamp_(min=0.0, max=8.0)
+        w_glob[6].clamp_(min=-8.0, max=0.0)
+
+    # Phase 2: Per-relation cortical specialization with Empirical-Bayes shrinkage toward w_glob
+    W_pc = w_glob.unsqueeze(0).expand(K, NUM_CHANNELS).clone()
+    rel_counts = torch.zeros(K, dtype=torch.float32, device=dev)
+    rel_counts.index_add_(0, R_all, has_valid_row)
+    tau_eb = 25.0
+    n_rel_steps = max(60, int(pc_epochs) * 8)
+    for st in range(n_rel_steps):
+        eta = max(0.25, lr_base) / (1.0 + 0.02 * st)
+        W_r = W_pc[R_all]
+        vp = (F_pos * W_r).sum(dim=1, keepdim=True)
+        vn = (F_neg * W_r.unsqueeze(1)).sum(dim=2) + neg_mask_inf
+        probs = torch.softmax(torch.cat([vp, vn], dim=1), dim=1)
+        p_neg = probs[:, 1:] * M_neg
+        drive = ((1.0 - probs[:, 0:1]) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)) * has_valid_row.unsqueeze(1)
+        grad_sum = torch.zeros_like(W_pc)
+        grad_sum.index_add_(0, R_all, drive)
+        delta_W = eta * (grad_sum / (rel_counts[:, None] + tau_eb) - max(0.02, homeo) * (W_pc - w_glob[None, :]))
+        W_pc.add_(delta_W)
+        W_pc[:, :6].clamp_(min=0.0, max=8.0)
+        W_pc[:, 6].clamp_(min=-8.0, max=0.0)
+    return W_pc

@@ -476,11 +476,38 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
             "ms_per_query": round(ms_ubfs, 3),
         })
 
+        # Offline Group-Coordinate Potential Baseline (uses labeled support edges to solve group gauge potential p(v);
+        # answers relation queries in O(1) without reconstructing a shortest proof path — separates answer accuracy from
+        # budgeted unlabeled-topology path recovery!)
+        t0_gp = time.perf_counter()
+        id_el = next(i for i in range(M) if all(exact_table.get((i, j)) == j and exact_table.get((j, i)) == j for j in range(M)))
+        inv_el = {i: next(j for j in range(M) if exact_table.get((i, j)) == id_el and exact_table.get((j, i)) == id_el) for i in range(M)}
+        pot: Dict[int, int] = {0: id_el}
+        q_gp: deque[int] = deque([0])
+        while q_gp:
+            u_gp = q_gp.popleft()
+            for r_gp, v_gp in adj_fwd[u_gp]:
+                z_gp = exact_table[(pot[u_gp], r_gp)]
+                if v_gp not in pot:
+                    pot[v_gp] = z_gp
+                    q_gp.append(v_gp)
+        gp_offline_ms = 1000.0 * (time.perf_counter() - t0_gp)
+        t0_gpq = time.perf_counter()
+        gp_hits = np.array(
+            [1.0 if exact_table[(inv_el[pot[h]], pot[t])] == r_true else 0.0 for (_L, h, r_true, t) in all_qs],
+            dtype=np.float64,
+        )
+        gp_query_ms = 1000.0 * (time.perf_counter() - t0_gpq) / len(all_qs)
+        agg_hits["offline_group_coord"].append(gp_hits)
+
         seed_rec: Dict[str, Any] = {
             "seed": seed,
             "offline_phi_sr_sec": round(offline_sec, 4),
             "cont_only_acc_pct": round(100.0 * float(h_cont.mean()), 2),
             "greedy_max_deg_acc_pct": round(100.0 * float(h_greedy.mean()), 2),
+            "offline_group_coord_acc_pct": round(100.0 * float(gp_hits.mean()), 2),
+            "offline_group_coord_precomp_ms": round(gp_offline_ms, 3),
+            "offline_group_coord_ms_q": round(gp_query_ms, 5),
             "unconstrained_bibfs": agg_bfs_unconstrained[-1],
             "by_beam": {},
         }
@@ -507,18 +534,20 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
             beam_rec["budgeted_bibfs_nodes"] = round(float(bb_nodes.mean()), 1)
             beam_rec["budgeted_bibfs_ms_q"] = round(ms_bb, 3)
 
-            # Evaluate SWR modes: blind (balanced = strongest for blind!), low-deg, high-deg, AND precomp map_sr (forward goal-directed -> avoids 4D orthogonal-axis needle-crossing!)
+            # Evaluate SWR modes under BOTH matched forward AND balanced cuts so cut_mode is 100% transparent!
             sc_blind_list: List[Dict[int, float]] = []
-            for gmode in ("blind", "degree", "high_degree", "map_sr"):
+            for label, gmode, cm_use in (
+                ("blind", "blind", "balanced"),
+                ("blind_fwd", "blind", "forward"),
+                ("degree", "degree", "balanced"),
+                ("high_degree", "high_degree", "balanced"),
+                ("map_sr", "map_sr", "forward"),
+                ("map_sr_bal", "map_sr", "balanced"),
+            ):
                 t0_m = time.perf_counter()
                 m_hits = np.zeros(len(all_qs), dtype=np.float64)
                 m_nodes = np.zeros(len(all_qs), dtype=np.float64)
                 per_l: Dict[int, List[float]] = defaultdict(list)
-                # Note: on high-D symmetric tori, bidirectional narrow beams fly past each other on
-                # orthogonal axes at L>=8, whereas single-wave forward cognitive-map navigation
-                # monotonically descends geodesic distance L -> 0 in O(b*L) steps!
-                # Baselines use `balanced` (strictly stronger for blind/degree on 4D torus than forward!).
-                cm_use = "forward" if gmode == "map_sr" else "balanced"
                 for qi, (L, h, r_true, t) in enumerate(all_qs):
                     sc, _tr, st = model.pfc_bg.query_relation_ripple_guided(
                         h, t,
@@ -532,20 +561,20 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
                         allowed_relations=allowed,
                         early_stop_conf=0.80 if gmode == "map_sr" else 0.0,
                     )
-                    if gmode == "blind":
+                    if label == "blind":
                         sc_blind_list.append(sc)
                     ok = 1.0 if (sc and max(sc.items(), key=lambda kv: kv[1])[0] == r_true) else 0.0
                     m_hits[qi] = ok
                     m_nodes[qi] = float(st["nodes_expanded"])
                     per_l[L].append(ok)
                 ms_q = 1000.0 * (time.perf_counter() - t0_m) / len(all_qs)
-                agg_hits[f"{gmode}_b{beam}"].append(m_hits)
-                agg_nodes[f"{gmode}_b{beam}"].append(m_nodes)
-                agg_ms[f"{gmode}_b{beam}"].append(ms_q)
-                beam_rec[f"{gmode}_acc_pct"] = round(100.0 * float(m_hits.mean()), 2)
-                beam_rec[f"{gmode}_nodes"] = round(float(m_nodes.mean()), 1)
-                beam_rec[f"{gmode}_ms_q"] = round(ms_q, 3)
-                beam_rec[f"{gmode}_by_len"] = {str(L): round(100.0 * float(np.mean(per_l[L])), 2) for L in lengths}
+                agg_hits[f"{label}_b{beam}"].append(m_hits)
+                agg_nodes[f"{label}_b{beam}"].append(m_nodes)
+                agg_ms[f"{label}_b{beam}"].append(ms_q)
+                beam_rec[f"{label}_acc_pct"] = round(100.0 * float(m_hits.mean()), 2)
+                beam_rec[f"{label}_nodes"] = round(float(m_nodes.mean()), 1)
+                beam_rec[f"{label}_ms_q"] = round(ms_q, 3)
+                beam_rec[f"{label}_by_len"] = {str(L): round(100.0 * float(np.mean(per_l[L])), 2) for L in lengths}
 
             # Measured Post-Hoc Static Ensemble (sc_blind + 0.25 * cont_rel_scores)
             ph_hits = np.zeros(len(all_qs), dtype=np.float64)
@@ -590,11 +619,13 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
         }
         for k_short, k_full in [
             ("blind", f"blind_b{beam}"),
+            ("blind_forward", f"blind_fwd_b{beam}"),
             ("low_degree", f"degree_b{beam}"),
             ("high_degree", f"high_degree_b{beam}"),
             ("posthoc", f"posthoc_b{beam}"),
             ("budgeted_bibfs", f"bibfs_b{beam}"),
             ("map_guided_precomp", f"map_sr_b{beam}"),
+            ("map_guided_balanced", f"map_sr_bal_b{beam}"),
         ]:
             m_acc, s_acc = _mean_std_seed(k_full)
             bm[f"{k_short}_acc_mean_pct"] = m_acc
@@ -622,6 +653,7 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
         "continuous_map_only_std_pct": round(float(np.std(cont_seed, ddof=1)), 2),
         "greedy_max_deg_table_mean_pct": round(float(np.mean(greedy_seed)), 2),
         "greedy_max_deg_table_std_pct": round(float(np.std(greedy_seed, ddof=1)), 2),
+        "offline_group_coord_labeled_mean_pct": round(float(np.mean([100.0 * float(a.mean()) for a in agg_hits["offline_group_coord"]])), 2),
         "unconstrained_bibfs_mean_acc_pct": round(float(np.mean([r["acc_pct"] for r in agg_bfs_unconstrained])), 2),
         "unconstrained_bibfs_mean_nodes": round(float(np.mean([r["mean_nodes"] for r in agg_bfs_unconstrained])), 1),
         "unconstrained_bibfs_ms_q": round(float(np.mean([r["ms_per_query"] for r in agg_bfs_unconstrained])), 3),
@@ -1001,6 +1033,13 @@ def run_exp_1c_real_kg_full_and_timed() -> Dict[str, Any]:
 
 
 def main() -> None:
+    if "--exp1a-only" in sys.argv:
+        res_1a = run_exp_1a_regular_torus_d6(seeds=(2026, 2027, 2028))
+        out_path = ROOT / "NSR" / "Results" / "hpr_bench_exp1a_torus_v2.json"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(res_1a, indent=2), encoding="utf-8")
+        print(f"\nSaved P0-1 4D-Torus v2 (with group-coord & matched cut_mode) -> {out_path}", flush=True)
+        return
     results = {
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
         "exp_1a_regular_torus_d6_precomp_map": run_exp_1a_regular_torus_d6(seeds=(2026, 2027, 2028)),

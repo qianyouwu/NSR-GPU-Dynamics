@@ -53,7 +53,7 @@ from evaluate import build_filter_known, evaluate_filtered_tail, load_dataset  #
 from hpr import HPRConfig, HPRModel  # noqa: E402
 from hpr.bench_inductive import _bfs_subgraph, _extract_reindexed_graph  # noqa: E402
 from hpr.bench_map_guided_swr import paired_bootstrap_ci  # noqa: E402
-from hpr.pc_cortex import NUM_CHANNELS  # noqa: E402
+from hpr.pc_cortex import NUM_CHANNELS, solve_hierarchical_local_pc  # noqa: E402
 
 
 def _fit_oof_adam_listnet(
@@ -393,16 +393,13 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
             known_rev[(t, r + M)].add(h)
         head_clusters = np.asarray([h for h, _r, _t in test], dtype=np.int64)
 
-        # 1. ONE SINGLE 85/15 OOF split strictly inside `train` — IDENTICAL across ALL fusion baselines & HPR!
-        rng = np.random.default_rng(42)
-        perm = rng.permutation(len(train))
-        cut = int(0.85 * len(train))
-        train_base = [train[int(i)] for i in perm[:cut]]
-        train_meta = [train[int(i)] for i in perm[cut:]]
-        base_known: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
-        for h, r, t in train_base:
-            base_known[(h, r)].add(t)
-            base_known[(t, r + M)].add(h)
+        # 1. ONE SINGLE 85/15 OOF split strictly inside `train` — BIT-IDENTICAL to production HPRModel.fit()!
+        train_sorted = sorted(set(train))
+        rng = np.random.default_rng(42 + 9001)
+        perm = rng.permutation(len(train_sorted))
+        cut = int(0.85 * len(train_sorted))
+        train_base = [train_sorted[int(i)] for i in perm[:cut]]
+        train_meta = [train_sorted[int(i)] for i in perm[cut:]]
 
         gdim = 192 if N > 500 else min(128, max(8, N - 2))
         bs = 64 if N > 30_000 else 128
@@ -413,21 +410,21 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
         pw_disc = pw_full * torch.tensor([1, 1, 1, 0, 0, 0, 1], dtype=torch.float32, device=model_base.device)
         pw_cont = pw_full * torch.tensor([0, 0, 0, 1, 1, 1, 0], dtype=torch.float32, device=model_base.device)
 
-        # Collect BIT-FOR-BIT IDENTICAL 20,000-sample OOF tensors for Global Linear, Per-Rel Linear (Adam), and HPR 3-Factor PC!
-        F_p_all, F_n_all, M_n_all, R_all = _collect_shared_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_full, max_samples=20000, seed=42
+        # Collect BIT-FOR-BIT IDENTICAL cached OOF tensors via production PredictiveCodingCortex.extract_oof_feature_tensors!
+        F_p_all, F_n_all, M_n_all, R_all = model_base.cortex.extract_oof_feature_tensors(
+            seed=42, oof_triples=train_meta, hard_prior_w=pw_full
         )
         n_oof_used = int(F_p_all.shape[0])
 
         # Own-stream hard-neg OOF tensors (same 85/15 split, same 20K budget) for single-stream refits
-        F_p_d, F_n_d, M_n_d, _ = _collect_shared_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_disc, max_samples=20000, seed=42
+        F_p_d, F_n_d, M_n_d, _ = model_base.cortex.extract_oof_feature_tensors(
+            seed=42, oof_triples=train_meta, hard_prior_w=pw_disc
         )
         w_disc_oof = _fit_oof_adam_listnet(F_p_d, F_n_d, M_n_d, [0, 1, 2, 6], init_w=pw_disc, l2_reg=0.005)
         del F_p_d, F_n_d, M_n_d
 
-        F_p_c, F_n_c, M_n_c, _ = _collect_shared_oof_features(
-            model_base, train_meta, base_known, hard_prior_w=pw_cont, max_samples=20000, seed=42
+        F_p_c, F_n_c, M_n_c, _ = model_base.cortex.extract_oof_feature_tensors(
+            seed=42, oof_triples=train_meta, hard_prior_w=pw_cont
         )
         w_cont_oof = _fit_oof_adam_listnet(F_p_c, F_n_c, M_n_c, [3, 4, 5], init_w=pw_cont, l2_reg=0.005)
         del F_p_c, F_n_c, M_n_c
@@ -445,10 +442,18 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
             rel_ids=R_all, num_rels=K, init_w=w_lin_glob, shrink_target=w_lin_glob,
             hier_reg_sum=1.0, n_steps=300, lr=0.03,
         )
-        W_hpr_3factor = _fit_hpr_local_3factor_from_cached(
+        # Call the EXACT SAME canonical function & shrinkage (homeo=cfg.pc_homeo_reg=0.05) as production HPRModel.fit()!
+        W_hpr_3factor = solve_hierarchical_local_pc(
             F_p_all, F_n_all, M_n_all, R_all, pw_full, K,
             pc_epochs=cfg.pc_epochs, lr_base=cfg.pc_lr, homeo=cfg.pc_homeo_reg,
         )
+        parity_max_diff = None
+        if name == "KINSHIP":
+            m_prod_chk = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
+            parity_max_diff = float((m_prod_chk.cortex.W_pc - W_hpr_3factor).abs().max().item())
+            assert parity_max_diff < 1e-5, f"PC parity mismatch vs production HPRModel.fit(): {parity_max_diff}"
+            print(f"  [PARITY CHECK KINSHIP] cached solve_hierarchical_local_pc vs production HPRModel.fit() max_diff={parity_max_diff:.2e} [PASS]", flush=True)
+            del m_prod_chk
         del model_base, F_p_all, F_n_all, M_n_all, R_all
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -480,7 +485,10 @@ def run_part_a_oof_rigorous_baselines() -> Dict[str, Any]:
         best_single_rr = rr_disc if float(rr_disc.mean()) >= float(rr_cont.mean()) else rr_cont
         ds_res = {
             "oof_protocol": {
-                "split_ratio": "85/15_identical_for_all",
+                "split_ratio": "85/15_identical_to_production_HPRModel_fit",
+                "split_seed": 9043,
+                "homeo_shrinkage": float(cfg.pc_homeo_reg),
+                "pc_parity_max_diff_vs_production_fit": parity_max_diff,
                 "n_oof_samples_identical": n_oof_used,
                 "k_hard": 8,
                 "k_rand": 48,
