@@ -36,9 +36,12 @@ Closes EVERY remaining P0 item from the 3ff66b9 audit:
 
 from __future__ import annotations
 
+import argparse
 import copy
+import hashlib
 import json
 import math
+import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -345,6 +348,40 @@ def _wave_deg_stats(edges: Sequence[Tuple[int, int, int]], deg0: np.ndarray) -> 
     raw = [float(deg0[h] + deg0[t]) for h, _r, t in edges]
     inv = [1.0 / math.sqrt(float(deg0[h]) + 1.0) + 1.0 / math.sqrt(float(deg0[t]) + 1.0) for h, _r, t in edges]
     return float(np.mean(raw)), float(np.mean(inv))
+
+
+def _wave_deg_full_stats(edges: Sequence[Tuple[int, int, int]], deg0: np.ndarray) -> Dict[str, Any]:
+    """Return raw endpoint degree mean/min/max and degree-normalized edge mass mean."""
+    if not edges:
+        return {"n_edges": 0, "raw_deg_mean": 0.0, "raw_deg_min": 0, "raw_deg_max": 0, "deg_norm_mass_mean": 0.0}
+    raw = [int(deg0[h] + deg0[t]) for h, _r, t in edges]
+    inv = [1.0 / math.sqrt(float(deg0[h]) + 1.0) + 1.0 / math.sqrt(float(deg0[t]) + 1.0) for h, _r, t in edges]
+    return {
+        "n_edges": len(edges),
+        "raw_deg_mean": round(float(np.mean(raw)), 4),
+        "raw_deg_min": int(min(raw)),
+        "raw_deg_max": int(max(raw)),
+        "deg_norm_mass_mean": round(float(np.mean(inv)), 6),
+    }
+
+
+def _hash_edge_pool(edges: Sequence[Tuple[int, int, int]]) -> str:
+    """Deterministic SHA-256 digest of a triple pool (order-invariant via sorted tuples)."""
+    h = hashlib.sha256()
+    for a, r, b in sorted((int(x[0]), int(x[1]), int(x[2])) for x in edges):
+        h.update(f"{a}\t{r}\t{b}\n".encode("ascii"))
+    return h.hexdigest()
+
+
+def _code_provenance() -> Dict[str, Any]:
+    script_path = Path(__file__).resolve()
+    script_sha256 = hashlib.sha256(script_path.read_bytes()).hexdigest()
+    try:
+        git_sha = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+        dirty = bool(subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).strip())
+    except Exception:
+        git_sha, dirty = "unknown", True
+    return {"git_sha": git_sha, "git_dirty": dirty, "script_path": str(script_path.relative_to(ROOT)), "script_sha256": script_sha256}
 
 
 def run_part_2_fair_roles_tier1_8wave() -> Dict[str, Any]:
@@ -814,10 +851,12 @@ def _run_6wave_stream_suite(
     test: List[Tuple[int, int, int]],
     wave_builder_fn,
     cfg: HPRConfig,
+    protocol_note: str,
+    enforce_shock_low_deg: bool = False,
 ) -> Dict[str, Any]:
     """Run a 6-wave exact 4,000-edges/wave fixed-entity replay stream across 3 permuted orderings,
     comparing ALL cheap baselines (edge_count, endpoint_degree, deg_norm_edge_mass, random_matched)
-    against dk_residual_only & dk_residual_plus_guard under Roles-Only Tier-1 with counterbalanced order."""
+    against dk_residual_only & dk_residual_plus_guard under Roles-Only Tier-1 with partially counterbalanced order."""
     known_all = build_filter_known(train, valid, test)
     patterns = {
         42: [False, True, False, True, False, True],
@@ -827,16 +866,22 @@ def _run_6wave_stream_suite(
 
     # Event-supervised calibration on seed=100
     base_v, benign_v, shock_v, deg0_v = wave_builder_fn(100)
+    cal_base_sha = _hash_edge_pool(base_v)
+    cal_benign_sha = _hash_edge_pool([e for w_es in benign_v for e in w_es])
+    cal_shock_sha = _hash_edge_pool([e for w_es in shock_v for e in w_es])
     mv = HPRModel(N, M, cfg).fit(base_v, seed=100, consolidate_pc=False)
     v_b_dk, v_s_dk = [], []
     v_b_deg, v_s_deg = [], []
     v_b_mass, v_s_mass = [], []
+    cal_wave_stats: List[Dict[str, Any]] = []
     for wi in range(6):
         is_sh = (wi % 2 == 1)
         es = shock_v[wi // 2] if is_sh else benign_v[wi // 2]
         mv.inductive_project(N, es, disjoint_graph=False, remap_velocity_ops=False, seed=100 + wi)
         dk = mv.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"]
-        m_deg, m_mass = _wave_deg_stats(es, deg0_v)
+        w_st = _wave_deg_full_stats(es, deg0_v)
+        m_deg, m_mass = w_st["raw_deg_mean"], w_st["deg_norm_mass_mean"]
+        cal_wave_stats.append({"wave": wi + 1, "is_shock": is_sh, "dk_residual": round(float(dk), 6), **w_st})
         if is_sh:
             v_s_dk.append(dk); v_s_deg.append(m_deg); v_s_mass.append(m_mass)
             mv.ca1_ec.fit(seed=100 + wi, compute_velocity_ops=True)
@@ -858,6 +903,15 @@ def _run_6wave_stream_suite(
     tau_dk, dk_hi = _thresh(v_b_dk, v_s_dk)
     tau_deg, deg_hi = _thresh(v_b_deg, v_s_deg)
     tau_mass, mass_hi = _thresh(v_b_mass, v_s_mass)
+
+    if enforce_shock_low_deg:
+        if max(v_s_deg) > min(v_b_deg):
+            raise RuntimeError(
+                f"{suite_name} calibration invariant violated: max(v_s_deg)={max(v_s_deg):.4f} > min(v_b_deg)={min(v_b_deg):.4f}"
+            )
+        if deg_hi:
+            raise RuntimeError(f"{suite_name} calibration polarity violated: deg_high_is_shock must be False")
+
     print(
         f"\n  [{suite_name} Cal seed=100 | exact 4,000 edges/wave]\n"
         f"    DK   : benign={np.round(v_b_dk,5)} vs shock={np.round(v_s_dk,5)} => tau={tau_dk:.5f}\n"
@@ -881,7 +935,11 @@ def _run_6wave_stream_suite(
 
     for s_idx, (seed, pat) in enumerate(patterns.items()):
         base_s, benign_s, shock_s, deg0_s = wave_builder_fn(seed)
+        seed_base_sha = _hash_edge_pool(base_s)
+        seed_benign_sha = _hash_edge_pool([e for w_es in benign_s for e in w_es])
+        seed_shock_sha = _hash_edge_pool([e for w_es in shock_s for e in w_es])
         waves_s: List[Dict[str, Any]] = []
+        waves_meta: List[Dict[str, Any]] = []
         bi_i = si_i = 0
         cur_sup = set(base_s)
         for w_i, is_sh in enumerate(pat, start=1):
@@ -891,12 +949,18 @@ def _run_6wave_stream_suite(
             else:
                 bi_i += 1
             cur_sup = cur_sup | set(es)
-            m_deg, m_mass = _wave_deg_stats(es, deg0_s)
+            w_st = _wave_deg_full_stats(es, deg0_s)
+            waves_meta.append({"wave": w_i, "is_shock": is_sh, **w_st})
             waves_s.append({
                 "wave": w_i, "is_shock": is_sh, "edges": es,
-                "mean_deg": m_deg, "mean_mass": m_mass,
+                "mean_deg": w_st["raw_deg_mean"], "mean_mass": w_st["deg_norm_mass_mean"],
                 "known_cur_sup": build_filter_known(list(cur_sup), [], []),
             })
+        if enforce_shock_low_deg:
+            sh_degs = [w["mean_deg"] for w in waves_s if w["is_shock"]]
+            be_degs = [w["mean_deg"] for w in waves_s if not w["is_shock"]]
+            if max(sh_degs) > min(be_degs):
+                raise RuntimeError(f"{suite_name} seed={seed} wave degree invariant violated: {sh_degs} vs {be_degs}")
 
         rng_t = np.random.default_rng(seed + 555)
         eval_idx = rng_t.choice(len(test), size=min(1200, len(test)), replace=False)
@@ -1024,7 +1088,18 @@ def _run_6wave_stream_suite(
             by_pol[pol].append(rec)
             del m
 
-        per_seed_out.append({"seed": seed, "pattern": pat, "exec_order": exec_order, "policies": seed_pols})
+        per_seed_out.append({
+            "seed": seed,
+            "pattern": pat,
+            "exec_order": exec_order,
+            "pool_hashes": {
+                "base_sha256": seed_base_sha,
+                "benign_pool_sha256": seed_benign_sha,
+                "shock_pool_sha256": seed_shock_sha,
+            },
+            "wave_stats": waves_meta,
+            "policies": seed_pols,
+        })
         del snap0_cpu
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -1056,29 +1131,39 @@ def _run_6wave_stream_suite(
 
     paired = {}
     for ref in ("edge_count_every_8000", "endpoint_degree", "deg_norm_edge_mass", "random_matched", "no_refresh", "always_6of6"):
-        paired[f"dk_guard_minus_{ref}"] = {
-            "mean_6wave_MRR_known_all": _paired_t_ci(
-                [r["mean_6wave_MRR_known_all"] for r in by_pol["dk_residual_plus_guard"]],
-                [r["mean_6wave_MRR_known_all"] for r in by_pol[ref]],
-            ),
-            "event_f1": _paired_t_ci(
-                [r["event_f1"] for r in by_pol["dk_residual_plus_guard"]],
-                [r["event_f1"] for r in by_pol[ref]],
-            ),
-            "adapt_sec": _paired_t_ci(
-                [r["adapt_sec"] for r in by_pol["dk_residual_plus_guard"]],
-                [r["adapt_sec"] for r in by_pol[ref]],
-            ),
-        }
+        for src_pol, prefix in (("dk_residual_plus_guard", "dk_guard"), ("dk_residual_only", "dk_residual_only")):
+            paired[f"{prefix}_minus_{ref}"] = {
+                "mean_6wave_MRR_known_all": _paired_t_ci(
+                    [r["mean_6wave_MRR_known_all"] for r in by_pol[src_pol]],
+                    [r["mean_6wave_MRR_known_all"] for r in by_pol[ref]],
+                ),
+                "event_f1": _paired_t_ci(
+                    [r["event_f1"] for r in by_pol[src_pol]],
+                    [r["event_f1"] for r in by_pol[ref]],
+                ),
+                "adapt_sec": _paired_t_ci(
+                    [r["adapt_sec"] for r in by_pol[src_pol]],
+                    [r["adapt_sec"] for r in by_pol[ref]],
+                ),
+            }
 
     return {
-        "protocol_note": "fixed_entity_replay_stream_reporting_both_known_all_and_cur_support_only",
+        "protocol_note": protocol_note,
         "k_edges_per_wave_exact": 4000,
+        "code_provenance": _code_provenance(),
         "calibration_seed100": {
-            "tau_dk": round(tau_dk, 6), "val_benign_dk": [round(x, 6) for x in v_b_dk], "val_shock_dk": [round(x, 6) for x in v_s_dk],
+            "pool_hashes": {
+                "base_sha256": cal_base_sha,
+                "benign_pool_sha256": cal_benign_sha,
+                "shock_pool_sha256": cal_shock_sha,
+            },
+            "wave_stats": cal_wave_stats,
+            "tau_dk": round(tau_dk, 6), "dk_high_is_shock": dk_hi,
+            "val_benign_dk": [round(x, 6) for x in v_b_dk], "val_shock_dk": [round(x, 6) for x in v_s_dk],
             "tau_deg": round(tau_deg, 3), "deg_high_is_shock": deg_hi,
-            "val_benign_deg": [round(x, 2) for x in v_b_deg], "val_shock_deg": [round(x, 2) for x in v_s_deg],
+            "val_benign_deg": [round(x, 4) for x in v_b_deg], "val_shock_deg": [round(x, 4) for x in v_s_deg],
             "tau_mass": round(tau_mass, 5), "mass_high_is_shock": mass_hi,
+            "val_benign_mass": [round(x, 6) for x in v_b_mass], "val_shock_mass": [round(x, 6) for x in v_s_mass],
         },
         "aggregate_3seeds": agg,
         "paired_t_ci": paired,
@@ -1087,7 +1172,7 @@ def _run_6wave_stream_suite(
 
 
 def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
-    print("\n=== Part 3 (P0-C): Equal-Edge (3A) & Degree-Matched Spectral-Bridge (3B) 6-Wave Streams ===", flush=True)
+    print("\n=== Part 3 (P0-C): Equal-Edge (3A) & Degree-Quantile-Stratified Spectral-Bridge (3B) 6-Wave Streams ===", flush=True)
     data = load_dataset("WN18RR", None)
     N, M = data["N"], data["M"]
     train = list(dict.fromkeys(data["train"]))
@@ -1096,7 +1181,7 @@ def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
     cfg = HPRConfig(grid_dim=192)
     k_wave = 4000
 
-    # 3A Builder: Peripheral (low-deg) vs Hub (high-deg), exact 4,000 edges/wave
+    # 3A Builder: Peripheral (low endpoint deg_0(h)+deg_0(t)) vs Hub (high endpoint deg_0(h)+deg_0(t)), exact 4,000 edges/wave
     def _build_periph_vs_hub(seed: int):
         rng = np.random.default_rng(seed)
         perm = rng.permutation(len(train))
@@ -1106,18 +1191,26 @@ def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
         deg = np.zeros(N, dtype=np.int64)
         for h, _r, t in base:
             deg[h] += 1; deg[t] += 1
-        ps = sorted(pool, key=lambda e: (int(deg[e[0]] + deg[e[1]]), int(rng.integers(0, 10**6))))
+        # CRITICAL: triple format is (h, r, t) -> endpoints are e[0] and e[2] (NOT e[1] which is relation ID r!)
+        ps = sorted(pool, key=lambda e: (int(deg[e[0]] + deg[e[2]]), int(rng.integers(0, 10**6))))
         p_idx = rng.permutation(3 * k_wave)
         h_idx = rng.permutation(3 * k_wave)
         periph = [ps[int(i)] for i in p_idx]
         hub = [ps[len(ps) - 3 * k_wave + int(i)] for i in h_idx]
+
+        # Non-bypassable exact ordering invariant (survives python -O)
+        if len(periph) != 3 * k_wave or len(hub) != 3 * k_wave:
+            raise RuntimeError(f"3A pool size mismatch: len(periph)={len(periph)}, len(hub)={len(hub)} != {3 * k_wave}")
+        max_periph_deg = max(int(deg[e[0]] + deg[e[2]]) for e in periph)
+        min_hub_deg = min(int(deg[e[0]] + deg[e[2]]) for e in hub)
+        if max_periph_deg > min_hub_deg:
+            raise RuntimeError(f"3A degree ordering invariant violated: max(periph)={max_periph_deg} > min(hub)={min_hub_deg}")
         return base, [hub[i * k_wave : (i + 1) * k_wave] for i in range(3)], [periph[i * k_wave : (i + 1) * k_wave] for i in range(3)], deg
 
-    # 3B Builder: DEGREE-MATCHED Spectral-Bridge vs Intra-Community, exact 4,000 edges/wave!
-    # Within EACH endpoint-degree-sum quantile bin (10 bins), split 50/50 into lowest vs highest
-    # base spectral cosine similarity <Phi_grid(h), Phi_grid(t)>!
-    # Result: BOTH wave types have IDENTICAL edge count (4,000) AND nearly IDENTICAL endpoint degree distribution,
-    # differing ONLY in whether edges bridge distant spectral communities vs reinforce existing communities!
+    # 3B Builder: DEGREE-QUANTILE-STRATIFIED Spectral-Bridge vs Intra-Community, exact 4,000 edges/wave!
+    # Within EACH of 12 endpoint-degree-sum (deg_0(h)+deg_0(t)) quantile bins, select exact equal counts
+    # (1,000/bin -> 12,000/pool) from the lowest vs highest base spectral cosine similarity
+    # <Phi_grid(h), Phi_grid(t)> (endogenous HPR base spectral coordinates; mechanism diagnostic).
     def _build_deg_matched_spectral_bridge(seed: int):
         rng = np.random.default_rng(seed)
         perm = rng.permutation(len(train))
@@ -1130,26 +1223,31 @@ def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
         # Compute base spectral coordinates Phi_grid once to stratify spectral community distance
         m_tmp = HPRModel(N, M, cfg).fit(base, seed=seed, consolidate_pc=False)
         phi = m_tmp.ca1_ec.Phi_grid.detach().cpu().numpy()
+        phi_norm = phi / np.maximum(np.linalg.norm(phi, axis=1, keepdims=True), 1e-12)
         del m_tmp
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         arr_p = np.asarray(pool, dtype=np.int64)
-        deg_sums = deg[arr_p[:, 0]] + deg[arr_p[:, 1]]
+        # CRITICAL: triple format is (h, r, t) -> endpoints are arr_p[:, 0] and arr_p[:, 2] (NOT arr_p[:, 1]!)
+        deg_sums = deg[arr_p[:, 0]] + deg[arr_p[:, 2]]
         # Cosine similarity in base spectral space (low = cross-community spectral bridge, high = intra-community)
-        cos_sim = np.sum(phi[arr_p[:, 0]] * phi[arr_p[:, 1]], axis=1)
+        cos_sim = np.sum(phi_norm[arr_p[:, 0]] * phi_norm[arr_p[:, 2]], axis=1)
 
-        # Stratified quantile pairing across 12 degree bins -> exact matched degree distribution!
+        # Stratified quantile pairing across 12 degree bins -> balanced 1,000 edges per bin per pool (12,000 total)
         order_deg = np.argsort(deg_sums + rng.uniform(0, 1e-4, size=len(pool)))
         n_bins = 12
+        per_bin = (3 * k_wave) // n_bins
         bins = np.array_split(order_deg, n_bins)
         intra_all: List[Tuple[int, int, int]] = []
         bridge_all: List[Tuple[int, int, int]] = []
         for b in bins:
-            # Sort within identical degree bin by spectral similarity
+            if len(b) < 2 * per_bin:
+                raise RuntimeError(f"3B degree bin too small: len(b)={len(b)} < 2*per_bin={2 * per_bin}")
             b_sorted = b[np.argsort(cos_sim[b])]
-            half = len(b_sorted) // 2
-            bridge_all.extend([pool[int(i)] for i in b_sorted[:half]])
-            intra_all.extend([pool[int(i)] for i in b_sorted[len(b_sorted) - half :]])
+            bridge_all.extend([pool[int(i)] for i in b_sorted[:per_bin]])
+            intra_all.extend([pool[int(i)] for i in b_sorted[len(b_sorted) - per_bin :]])
+        if len(bridge_all) != 3 * k_wave or len(intra_all) != 3 * k_wave:
+            raise RuntimeError(f"3B pool size mismatch: {len(bridge_all)}, {len(intra_all)} != {3 * k_wave}")
         rng.shuffle(bridge_all)
         rng.shuffle(intra_all)
         return (
@@ -1159,8 +1257,16 @@ def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
             deg,
         )
 
-    res_3a = _run_6wave_stream_suite("3A_Peripheral_vs_Hub_EqualEdge", N, M, train, valid, test, _build_periph_vs_hub, cfg)
-    res_3b = _run_6wave_stream_suite("3B_DegreeMatched_SpectralBridge", N, M, train, valid, test, _build_deg_matched_spectral_bridge, cfg)
+    res_3a = _run_6wave_stream_suite(
+        "3A_Peripheral_vs_Hub_EqualEdge", N, M, train, valid, test, _build_periph_vs_hub, cfg,
+        protocol_note="fixed_entity_replay_stream_peripheral_low_deg_vs_hub_high_deg_exact_4000_edges_per_wave",
+        enforce_shock_low_deg=True,
+    )
+    res_3b = _run_6wave_stream_suite(
+        "3B_DegreeQuantileStratified_SpectralBridge", N, M, train, valid, test, _build_deg_matched_spectral_bridge, cfg,
+        protocol_note="fixed_entity_replay_stream_degree_quantile_stratified_spectral_bridge_using_endogenous_Phi_grid",
+        enforce_shock_low_deg=False,
+    )
     return {
         "sub_3a_peripheral_vs_hub_equal_edge": res_3a,
         "sub_3b_degree_matched_spectral_bridge": res_3b,
@@ -1168,17 +1274,37 @@ def run_part_3_equal_edge_and_degree_matched() -> Dict[str, Any]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Final P0-Closing Dual-Timescale Benchmark Suite")
+    parser.add_argument(
+        "--part3-only",
+        action="store_true",
+        help="Preserve existing frozen Parts 1 & 2 in hpr_bench_dual_timescale_final.json and regenerate ONLY Part 3.",
+    )
+    args = parser.parse_args()
+
     dev_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    print(f"Running Final P0-Closing Dual-Timescale Suite on {dev_name}", flush=True)
-    out = {
-        "device": dev_name,
-        "part_1_guard_counterexample_and_qr_audit": run_part_1_guard_counterexample_and_qr_audit(),
-        "part_2_fair_roles_tier1_8wave": run_part_2_fair_roles_tier1_8wave(),
-        "part_3_equal_edge_and_degree_matched_6wave": run_part_3_equal_edge_and_degree_matched(),
-    }
     res_dir = ROOT / "NSR" / "Results"
     res_dir.mkdir(parents=True, exist_ok=True)
     out_path = res_dir / "hpr_bench_dual_timescale_final.json"
+
+    if args.part3_only:
+        if not out_path.exists():
+            raise FileNotFoundError(f"--part3-only requires existing frozen JSON at {out_path}")
+        print(f"Running --part3-only regeneration on {dev_name} (preserving frozen Parts 1 & 2)", flush=True)
+        out = json.loads(out_path.read_text(encoding="utf-8"))
+        if "part_1_guard_counterexample_and_qr_audit" not in out or "part_2_fair_roles_tier1_8wave" not in out:
+            raise RuntimeError("Existing JSON missing frozen Parts 1 & 2!")
+        out["part_3_equal_edge_and_degree_matched_6wave"] = run_part_3_equal_edge_and_degree_matched()
+        out["part3_rerun_provenance"] = {"device": dev_name, **_code_provenance()}
+    else:
+        print(f"Running Final P0-Closing Dual-Timescale Suite on {dev_name}", flush=True)
+        out = {
+            "device": dev_name,
+            "code_provenance": _code_provenance(),
+            "part_1_guard_counterexample_and_qr_audit": run_part_1_guard_counterexample_and_qr_audit(),
+            "part_2_fair_roles_tier1_8wave": run_part_2_fair_roles_tier1_8wave(),
+            "part_3_equal_edge_and_degree_matched_6wave": run_part_3_equal_edge_and_degree_matched(),
+        }
     out_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(f"\nSaved Final P0-Closing Benchmark -> {out_path}", flush=True)
 

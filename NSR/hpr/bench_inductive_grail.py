@@ -84,7 +84,8 @@ def _ensure_grail_repo() -> Tuple[Path, str]:
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
             )
             rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
-        assert rev == GRAIL_PINNED_COMMIT, f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}"
+        if rev != GRAIL_PINNED_COMMIT:
+            raise RuntimeError(f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}")
         return repo_dir / "data", rev
     GRAIL_CACHE.mkdir(parents=True, exist_ok=True)
     for attempt in range(4):
@@ -103,7 +104,8 @@ def _ensure_grail_repo() -> Tuple[Path, str]:
             )
             if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
                 rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
-                assert rev == GRAIL_PINNED_COMMIT, f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}"
+                if rev != GRAIL_PINNED_COMMIT:
+                    raise RuntimeError(f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}")
                 return repo_dir / "data", rev
         except Exception:
             time.sleep(2 * (attempt + 1))
