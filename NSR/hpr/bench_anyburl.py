@@ -121,8 +121,8 @@ def _parse_and_eval_anyburl_predictions(
         if not header:
             i += 1
             continue
-        parts = header.split("\t")
-        if len(parts) != 3:
+        parts = header.split()
+        if len(parts) != 3 or not parts[0].startswith("ent_"):
             i += 1
             continue
         h = int(parts[0].split("_", 1)[1])
