@@ -176,9 +176,12 @@ def verify_3_gpu_tensor_swr_d6() -> Dict[str, Any]:
         print(f"  Pure Tensor SWR D_6 L={L:2d}: Top1={acc:6.2f}% ({per_len[str(L)]['ms_per_query']:.2f} ms/q)", flush=True)
         assert acc == 100.0
 
-    # Assert strict non-backtracking on a linear 10-hop chain!
-    assert sample_wave_log["fwd_active_by_tau"] == [1, 1, 1, 1, 1], f"Backtrack leak detected: {sample_wave_log}"
+    # Assert strict non-backtracking on a 3-branch (1 true + 2 exact decoys) 10-hop D_6 tree!
+    # Forward wave from h tracks exact 3 branches with ZERO backtracking: [3, 3, 3, 3, 3];
+    # Reverse wave from t tracks exact 1 linear suffix with ZERO backtracking: [1, 1, 1, 1, 1]!
+    assert sample_wave_log["fwd_active_by_tau"] == [3, 3, 3, 3, 3], f"Backtrack/branch leak detected: {sample_wave_log}"
     assert sample_wave_log["rev_active_by_tau"] == [1, 1, 1, 1, 1], f"Backtrack leak detected: {sample_wave_log}"
+    assert sample_wave_log["n_midpoint_collisions"] == 1, f"Expected unique midpoint collision: {sample_wave_log}"
     print(f"  [PASS] Strict non-backtracking confirmed: {sample_wave_log}", flush=True)
     return {"per_len": per_len, "sample_10hop_wave_log": sample_wave_log, "passed": True}
 
