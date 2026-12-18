@@ -297,11 +297,17 @@ def bench_fully_inductive_disjoint() -> Dict[str, Any]:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+        # Runtime-computed zero-leakage verification (not hardcoded!)
+        sup_pairs = {(min(h, t), max(h, t)) for h, _, t in g2_sup}
+        tst_pairs = {(min(h, t), max(h, t)) for h, _, t in g2_test}
+        pair_leak_pct = 100.0 * len(sup_pairs & tst_pairs) / max(1, len(tst_pairs))
+        assert pair_leak_pct == 0.0, f"Canonical pair leakage detected: {pair_leak_pct:.2f}%"
+
         rec = {
             "N_train_graph": n1, "E_train_graph": len(g1),
             "N_test_graph": n2, "E_test_support": len(g2_sup), "E_test_queries": len(g2_test),
             "entity_overlap_pct": 0.0,
-            "canonical_pair_leakage_pct": 0.0,
+            "canonical_pair_leakage_pct": round(pair_leak_pct, 4),
             "project_sec": round(proj_s, 4),
             "nsr_fair_frozen_rules": {"MRR": round(float(ev_nsr["MRR"]), 4), "Hits@1": round(float(ev_nsr["Hits@1"]), 2), "Hits@10": round(float(ev_nsr["Hits@10"]), 2)},
             "hpr_full_zero_shot": {k: round(float(v), 4) for k, v in ev_full.items() if k in ("MRR", "Hits@1", "Hits@3", "Hits@10", "TargetCov")},
@@ -323,6 +329,7 @@ def bench_fully_inductive_disjoint() -> Dict[str, Any]:
     all_kin = list(dict.fromkeys(kin["train"] + kin["valid"] + kin["test"]))
     perm = rng.permutation(kin["N"])
     v1_k, v2_k = set(int(x) for x in perm[: kin["N"] // 2]), set(int(x) for x in perm[kin["N"] // 2 :])
+    assert len(v1_k & v2_k) == 0, "KINSHIP-Disjoint entity overlap!"
     n1k, g1k = _extract_reindexed_graph(all_kin, v1_k)
     n2k, g2k = _extract_reindexed_graph(all_kin, v2_k)
     results["KINSHIP_disjoint"] = _run_disjoint_pair("KINSHIP-Disjoint", kin["M"], n1k, g1k, n2k, g2k, min(48, n1k - 2), 0.75)

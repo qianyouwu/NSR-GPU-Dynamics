@@ -158,11 +158,10 @@ def build_kinship_benchmark(seed: int = 42):
                 eid += 1
                 if rng.random() < 0.5:
                     test_support_edges.append((b_node, 0, anchor))
-                    # b_node is a child of anchor -> distance from nodes[0]: (min(up, anchor_i), max(0, anchor_i-up)+1) if anchor_i>=up
-                    if anchor_i >= up:
-                        rb = _kin_rel_for_state(up, (anchor_i - up) + 1)
-                        if rb < KIN_M:
-                            test_valid_tails[(nodes[0], rb)].add(b_node)
+                    # b_node is a child of anchor -> exact state from nodes[0]: (min(up, anchor_i), max(0, anchor_i - up) + 1)
+                    rb = _kin_rel_for_state(min(up, anchor_i), max(0, anchor_i - up) + 1)
+                    if rb < KIN_M:
+                        test_valid_tails[(nodes[0], rb)].add(b_node)
                 else:
                     test_support_edges.append((anchor, 0, b_node))
                     if anchor_i <= up:
@@ -173,7 +172,16 @@ def build_kinship_benchmark(seed: int = 42):
             r_true = _kin_rel_for_state(up, down)
             test_by_len[L].append((nodes[0], r_true, nodes[-1]))
 
-    return eid, KIN_M, sorted(train_edges), sorted(set(test_support_edges)), test_by_len, test_valid_tails
+    # Globally randomly permute ALL entity IDs so entity numbering carries ZERO positional shortcut!
+    perm = rng.permutation(eid).tolist()
+    train_perm = sorted((perm[h], r, perm[t]) for (h, r, t) in train_edges)
+    supp_perm = sorted(set((perm[h], r, perm[t]) for (h, r, t) in test_support_edges))
+    test_perm = {L: [(perm[h], r, perm[t]) for (h, r, t) in qs] for L, qs in test_by_len.items()}
+    vt_perm: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
+    for (h, r), ts in test_valid_tails.items():
+        vt_perm[(perm[h], r)] = {perm[x] for x in ts}
+
+    return eid, KIN_M, train_perm, supp_perm, test_perm, vt_perm
 
 
 # ----------------------------------------------------------------------
@@ -278,13 +286,18 @@ def build_d6_benchmark(seed: int = 123):
                 test_support.append((nodes[i], _d6_elem_to_rel(g_step), nodes[i + 1]))
             for i, p_g in enumerate(pref_list):
                 test_valid_tails[(nodes[0], _d6_elem_to_rel(p_g))].add(nodes[i + 1])
-            # Add 2 same-distance length-L decoy branches from nodes[0] with DIFFERENT final group products
-            # so a trivial "endpoint-at-distance-L" baseline collapses to ~33% while exact D_6 algebra stays 100%!
-            for _dec in range(2):
+            # Strictly attach EXACTLY 2 distinct same-distance length-L decoy branches from nodes[0]
+            # with DIFFERENT final group products & non-identity prefixes (retrying until exact 2 built!).
+            used_dec_prods = {pref_list[-1]}
+            n_decoys_built = 0
+            for _attempt in range(64):
+                if n_decoys_built >= 2:
+                    break
                 dec_steps = list(steps)
-                # Flip last generator to guarantee a different final product while keeping exact same length L
-                alt_gens = [g for g in gens if g != dec_steps[-1]]
-                dec_steps[-1] = int(alt_gens[int(rng.integers(0, len(alt_gens)))])
+                # Mutate last step (or last 2 steps on later attempts) to guarantee non-identity & distinct final product
+                pos_to_flip = -1 if _attempt < 16 else -int(rng.integers(1, L + 1))
+                alt_gens = [g for g in gens if g != dec_steps[pos_to_flip]]
+                dec_steps[pos_to_flip] = int(alt_gens[int(rng.integers(0, len(alt_gens)))])
                 d_prod = 0
                 d_ok = True
                 for ds in dec_steps:
@@ -292,21 +305,34 @@ def build_d6_benchmark(seed: int = 123):
                     if d_prod == 0:
                         d_ok = False
                         break
-                if d_ok and d_prod != pref_list[-1]:
+                if d_ok and d_prod not in used_dec_prods:
+                    used_dec_prods.add(d_prod)
                     d_nodes = [nodes[0]] + list(range(eid, eid + L))
                     eid += L
                     for i, dg in enumerate(dec_steps):
                         test_support.append((d_nodes[i], _d6_elem_to_rel(dg), d_nodes[i + 1]))
-                    # Record any genuinely matching intermediate prefix on decoy branch into valid_tails filter
                     dp = 0
                     for i, dg in enumerate(dec_steps):
                         dp = _d6_mul(dp, dg)
                         if dp != 0:
                             test_valid_tails[(nodes[0], _d6_elem_to_rel(dp))].add(d_nodes[i + 1])
+                    n_decoys_built += 1
+            assert n_decoys_built == 2, f"Failed to build exact 2 decoy branches at L={L}"
             test_by_len[L].append((nodes[0], _d6_elem_to_rel(pref_list[-1]), nodes[-1]))
             cnt += 1
 
-    return eid, D6_M, sorted(train_edges), sorted(set(test_support)), test_by_len, test_valid_tails
+    # Globally randomly permute ALL entity IDs so min-entity-ID endpoint heuristics collapse to ~33%!
+    perm = rng.permutation(eid).tolist()
+    train_perm = sorted((perm[h], r, perm[t]) for (h, r, t) in train_edges)
+    supp_perm = sorted(set((perm[h], r, perm[t]) for (h, r, t) in test_support))
+    test_perm = {L: [(perm[h], r, perm[t]) for (h, r, t) in qs] for L, qs in test_by_len.items()}
+    vt_perm: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
+    for (h, r), ts in test_valid_tails.items():
+        vt_perm[(perm[h], r)] = {perm[x] for x in ts}
+
+    # Exact edge count check: 50 chains * sum_{L=2..10} (3 * L) = 50 * 3 * 54 = 8,100 edges!
+    assert len(supp_perm) == 8100, f"Expected exact 8100 D6 support edges, got {len(supp_perm)}"
+    return eid, D6_M, train_perm, supp_perm, test_perm, vt_perm
 
 
 def _eval_nsr_tail_by_len(
@@ -546,6 +572,72 @@ def run_suite_d6() -> Dict[str, Any]:
             flush=True,
         )
 
+    # Explicit shortcut-detector & symbolic baselines on the exact same 450 permuted D_6 queries:
+    #   1) min_entity_id_endpoint: picks smallest entity ID among all distance-L endpoints (must drop to ~33%!)
+    #   2) random_same_dist_endpoint: expected accuracy 1 / |endpoints at distance L| (exact 33.33%!)
+    #   3) binary_table_left_fold: pure empirical 2-hop lookup table folded left-to-right (symbolic baseline!)
+    out_adj: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    for u, r, v in test_support:
+        out_adj[u].append((r, v))
+    # Build empirical binary table strictly from train_only 2-hop triangles
+    tr_out: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    tr_direct: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
+    for u, r, v in train_only:
+        tr_out[u].append((r, v))
+        tr_direct[(u, v)].add(r)
+    bin_counts: Dict[Tuple[int, int], Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    for u, nbrs1 in tr_out.items():
+        for r1, x in nbrs1:
+            for r2, v in tr_out.get(x, []):
+                for r3 in tr_direct.get((u, v), ()):
+                    bin_counts[(r1, r2)][r3] += 1
+    bin_table: Dict[Tuple[int, int], int] = {
+        k: max(v.items(), key=lambda kv: kv[1])[0] for k, v in bin_counts.items()
+    }
+
+    min_id_hits, rand_end_acc_sum, lfold_rel_hits, lfold_tail_hits, n_total_d6 = 0, 0.0, 0, 0, 0
+    for L in range(2, 11):
+        for h, r_true, t in test_by_len[L]:
+            n_total_d6 += 1
+            # BFS/DFS along exact directed paths of length L from h
+            frontier: List[Tuple[int, Optional[int]]] = [(h, None)]
+            for _step in range(L):
+                nxt: List[Tuple[int, Optional[int]]] = []
+                for u, cur_r in frontier:
+                    for r_step, v in out_adj.get(u, []):
+                        nr = r_step if cur_r is None else bin_table.get((cur_r, r_step))
+                        nxt.append((v, nr))
+                frontier = nxt
+            endpoints = [v for (v, _) in frontier]
+            assert len(endpoints) == 3, f"Expected exact 3 endpoints at distance L={L}, got {len(endpoints)}"
+            if min(endpoints) == t:
+                min_id_hits += 1
+            rand_end_acc_sum += 1.0 / len(endpoints)
+            # Left-fold binary table predictions
+            for v, nr in frontier:
+                if v == t and nr == r_true:
+                    lfold_rel_hits += 1
+            matched_tails = [v for (v, nr) in frontier if nr == r_true]
+            if len(matched_tails) == 1 and matched_tails[0] == t:
+                lfold_tail_hits += 1
+
+    d6_controls = {
+        "n_total_queries": n_total_d6,
+        "exact_decoys_per_chain": 2,
+        "entity_ids_globally_permuted": True,
+        "baseline_min_entity_id_endpoint_pct": round(100.0 * min_id_hits / n_total_d6, 2),
+        "baseline_random_same_dist_endpoint_pct": round(100.0 * rand_end_acc_sum / n_total_d6, 2),
+        "baseline_binary_table_left_fold_rel_pct": round(100.0 * lfold_rel_hits / n_total_d6, 2),
+        "baseline_binary_table_left_fold_tail_pct": round(100.0 * lfold_tail_hits / n_total_d6, 2),
+    }
+    print(
+        f"  [D_6 Shortcut & Symbolic Controls] min-ID endpoint={d6_controls['baseline_min_entity_id_endpoint_pct']:.2f}% "
+        f"(random={d6_controls['baseline_random_same_dist_endpoint_pct']:.2f}%) | "
+        f"binary-table left-fold: Rel={d6_controls['baseline_binary_table_left_fold_rel_pct']:.2f}%, "
+        f"Tail={d6_controls['baseline_binary_table_left_fold_tail_pct']:.2f}%",
+        flush=True,
+    )
+
     nsr2 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=2)
     nsr3 = _eval_nsr_tail_by_len(N, M, train_only, test_support, test_by_len, valid_tails, hops=3)
     for L in range(2, 11):
@@ -561,6 +653,7 @@ def run_suite_d6() -> Dict[str, Any]:
         "n_test_support": len(test_support),
         "hpr_train_sec": round(hpr.timing["total_train_s"], 3),
         "hpr_binary_rules": int(hpr.pfc_bg.n_binary_rules),
+        "controls": d6_controls,
         "hpr_rel_inference": hpr_rel_acc,
         "hpr_tail_inference": hpr_tail_acc,
         "nsr_2hop": nsr2,

@@ -98,7 +98,7 @@ class PredictiveCodingCortex:
         # 3. CA1-EC Multi-Scale Predictive Map (Grid Velocity T_r + SR Proximity + Role)
         c_grid, c_sr, c_role = self.ca1_ec.score_batch_gpu(h_batch, r_batch)
 
-        # Exact Hat-Matrix Leave-One-Out adjustment for c_grid on (h_b, r_b, t_loo_b)!
+        # Exact Target-Column Hat-Matrix Leave-One-Out adjustment for c_grid strictly in float64!
         if (
             t_loo_batch is not None
             and self.ca1_ec.T_rel is not None
@@ -109,20 +109,24 @@ class PredictiveCodingCortex:
             r64 = r_batch.to(torch.int64)
             t64 = t_loo_batch.to(torch.int64)
             Phi = self.ca1_ec.Phi_grid
-            xh = Phi[h64]  # [B, d]
-            yt = Phi[t64]  # [B, d]
-            Ai = self.ca1_ec.A_inv[r64].to(torch.float32)  # [B, d, d]
-            Tr = self.ca1_ec.T_rel[r64]                    # [B, d, d]
-            # Leverage h_ii = x_h^T A_r^-1 x_h
-            u = torch.bmm(Ai, xh.unsqueeze(2)).squeeze(2)  # [B, d]
-            lev = (xh * u).sum(dim=1).clamp(0.0, 0.99)     # [B]
-            yhat = torch.bmm(xh.unsqueeze(1), Tr).squeeze(1)
+            xh64 = Phi[h64].to(torch.float64)  # [B, d]
+            yt64 = Phi[t64].to(torch.float64)  # [B, d]
+            Ai64 = self.ca1_ec.A_inv[r64].to(torch.float64)  # [B, d, d]
+            Tr64 = (
+                self.ca1_ec._T_rel64[r64]
+                if getattr(self.ca1_ec, "_T_rel64", None) is not None
+                else self.ca1_ec.T_rel[r64].to(torch.float64)
+            )
+            # Leverage h_ii = x_h^T A_r^-1 x_h in float64
+            u64 = torch.bmm(Ai64, xh64.unsqueeze(2)).squeeze(2)  # [B, d]
+            lev = (xh64 * u64).sum(dim=1).clamp(0.0, 0.99)       # [B]
+            yhat64 = torch.bmm(xh64.unsqueeze(1), Tr64).squeeze(1)
             # Exact LOO prediction: (yhat - lev * yt) / (1 - lev)
-            yhat_loo = (yhat - lev[:, None] * yt) / (1.0 - lev[:, None])
+            yhat_loo = (yhat64 - lev[:, None] * yt64) / (1.0 - lev[:, None])
             yn_loo = yhat_loo.norm(dim=1, keepdim=True)
             yhat_loo_n = yhat_loo / torch.clamp(yn_loo, min=1e-12)
             conf_loo = torch.clamp(yn_loo.squeeze(1), max=1.0)
-            loo_score = torch.clamp((yhat_loo_n * yt).sum(dim=1) * conf_loo, min=0.0)
+            loo_score = torch.clamp((yhat_loo_n * yt64).sum(dim=1) * conf_loo, min=0.0).to(torch.float32)
             b_idx = torch.arange(B, device=dev)
             c_grid[b_idx, t64] = loo_score
 
@@ -288,7 +292,11 @@ class PredictiveCodingCortex:
         R_all = torch.cat(rel_list, dim=0)        # [n_s]
 
         # Local 3-factor prediction-error plasticity passes (strictly pre x post x error; ZERO backprop!)
-        rel_counts = torch.bincount(R_all, minlength=self.K).clamp(min=1).to(torch.float32)
+        # Exclude rows with 0 valid negatives from rel_counts so they never dilute relation gradients!
+        has_valid_row = (M_neg.sum(dim=1) > 0).to(torch.float32)
+        rel_counts = torch.zeros(self.K, dtype=torch.float32, device=dev)
+        rel_counts.index_add_(0, R_all, has_valid_row)
+        rel_counts.clamp_(min=1.0)
         for ep in range(int(cfg.pc_epochs)):
             lr = lr_base / (1.0 + 0.08 * ep)
             W_r = self.W_pc[R_all]  # [n_s, 7]

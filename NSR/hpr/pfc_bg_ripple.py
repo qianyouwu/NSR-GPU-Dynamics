@@ -709,6 +709,7 @@ class PFCBasalGangliaRipple:
         *,
         deg_rho: float,
         max_deg_cap: int = 256,
+        exclude_prev: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Expand sparse (b, src, r_step, w) -> (b, dst, w * deg^-rho) on GPU."""
         dev = self.device
@@ -721,6 +722,7 @@ class PFCBasalGangliaRipple:
         lo_f = lo[found]
         hi_f = hi[found]
         w_f = weights[found]
+        prev_f = exclude_prev[found] if exclude_prev is not None else None
         deg = hi_f - lo_f
         # Cap extreme mega-hubs during recursive expansion for predictable sub-millisecond latency
         if max_deg_cap > 0:
@@ -729,6 +731,8 @@ class PFCBasalGangliaRipple:
                 z = torch.zeros(0, dtype=torch.int64, device=dev)
                 return z, z, torch.zeros(0, dtype=torch.float32, device=dev)
             b_f, lo_f, hi_f, w_f, deg = b_f[ok], lo_f[ok], hi_f[ok], w_f[ok], deg[ok]
+            if prev_f is not None:
+                prev_f = prev_f[ok]
 
         div = torch.pow(deg.to(torch.float32), -float(deg_rho)) if deg_rho > 0.0 else torch.ones_like(w_f)
         w_eff = w_f * div
@@ -742,7 +746,11 @@ class PFCBasalGangliaRipple:
         seg0 = torch.cumsum(deg, dim=0) - deg
         within = torch.arange(tot, device=dev) - seg0[rep]
         dst = self.ca3.d_ent_rel_tgts[lo_f[rep] + within].to(torch.int64)
-        return b_f[rep], dst, w_eff[rep]
+        b_out, w_out = b_f[rep], w_eff[rep]
+        if prev_f is not None:
+            keep = dst != prev_f[rep]
+            return b_out[keep], dst[keep], w_out[keep]
+        return b_out, dst, w_out
 
     @torch.no_grad()
     def score_tail_ripple_batch_gpu(
@@ -793,13 +801,14 @@ class PFCBasalGangliaRipple:
             found1, lo1, hi1 = self._gpu_lookup_er_slices(h64[b_r], r1)
             if bool(found1.any().item()):
                 b1 = b_r[found1]
+                r1_1 = r1[found1]
                 r2_1 = r2[found1]
                 cf_1 = cf[found1]
                 lo1_f, hi1_f = lo1[found1], hi1[found1]
                 deg1 = hi1_f - lo1_f
                 ok1 = deg1 <= 256
                 if bool(ok1.any().item()):
-                    b1, r2_1, cf_1, lo1_f, deg1 = b1[ok1], r2_1[ok1], cf_1[ok1], lo1_f[ok1], deg1[ok1]
+                    b1, r1_1, r2_1, cf_1, lo1_f, deg1 = b1[ok1], r1_1[ok1], r2_1[ok1], cf_1[ok1], lo1_f[ok1], deg1[ok1]
                     div1 = torch.pow(deg1.to(torch.float32), -rho) if rho > 0.0 else torch.ones_like(cf_1)
                     tot1 = int(deg1.sum().item())
                     # Chunk step-2 expansion if tot1 is large (> 250k)
@@ -807,8 +816,14 @@ class PFCBasalGangliaRipple:
                     s1_0 = torch.cumsum(deg1, dim=0) - deg1
                     x_all = self.ca3.d_ent_rel_tgts[lo1_f[rep1] + (torch.arange(tot1, device=dev) - s1_0[rep1])].to(torch.int64)
                     b_x = b1[rep1]
+                    r1_x = r1_1[rep1]
                     r2_x = r2_1[rep1]
                     w_x = cf_1[rep1] * div1[rep1]
+                    # Exclude self-loops h->h and strict Depth-2 LOO direct-edge guard (h, r_q, t_loo)
+                    ok_x = x_all != h64[b_x]
+                    if exclude_direct_t is not None:
+                        ok_x = ok_x & ~((r1_x == r64[b_x]) & (x_all == exclude_direct_t[b_x]))
+                    x_all, b_x, r2_x, w_x = x_all[ok_x], b_x[ok_x], r2_x[ok_x], w_x[ok_x]
 
                     chunk2 = 200_000
                     for c0 in range(0, len(x_all), chunk2):
@@ -881,14 +896,14 @@ class PFCBasalGangliaRipple:
                                 s1_0 = torch.cumsum(deg1, dim=0) - deg1
                                 x1 = self.ca3.d_ent_rel_tgts[lo1[rep1] + (torch.arange(tot1, device=dev) - s1_0[rep1])].to(torch.int64)
                                 bx1, r2_x1, r3_x1, wx1 = b_i[rep1], r2_i[rep1], r3_i[rep1], w_i[rep1] * div1[rep1]
-                                # LOO self-edge guard: prevent 3-hop backtrack h --r_q--> t_loo --r2--> y --r3--> t_loo!
+                                # Exclude self-loop h->h + LOO self-edge guard (h, r_q, t_loo)
+                                ok_x1 = x1 != h64[bx1]
                                 if exclude_direct_t is not None:
                                     r1_rep = r1_i[f1][ok1][rep1]
-                                    not_loo_edge = ~((r1_rep == r64[bx1]) & (x1 == exclude_direct_t[bx1]))
-                                    x1, bx1, r2_x1, r3_x1, wx1 = (
-                                        x1[not_loo_edge], bx1[not_loo_edge], r2_x1[not_loo_edge],
-                                        r3_x1[not_loo_edge], wx1[not_loo_edge],
-                                    )
+                                    ok_x1 = ok_x1 & ~((r1_rep == r64[bx1]) & (x1 == exclude_direct_t[bx1]))
+                                x1, bx1, r2_x1, r3_x1, wx1 = (
+                                    x1[ok_x1], bx1[ok_x1], r2_x1[ok_x1], r3_x1[ok_x1], wx1[ok_x1]
+                                )
                                 if x1.numel() == 0:
                                     return s_rip2, s_rip3
 
@@ -915,33 +930,37 @@ class PFCBasalGangliaRipple:
                                                 rep2 = torch.repeat_interleave(torch.arange(p1 - p0, device=dev), d2_c)
                                                 s2_0 = torch.cumsum(d2_c, dim=0) - d2_c
                                                 y2 = self.ca3.d_ent_rel_tgts[lo2[p0:p1][rep2] + (torch.arange(t2_c, device=dev) - s2_0[rep2])].to(torch.int64)
+                                                x1_y2 = x1_f[p0:p1][rep2]
                                                 by2 = bx1[p0:p1][rep2]
                                                 r3_y2 = r3_x1[p0:p1][rep2]
                                                 wy2 = wx1[p0:p1][rep2] * div2[p0:p1][rep2]
-                                                # Exclude step-2 return to head h
-                                                ok_y2 = y2 != h64[by2]
-                                                y2, by2, r3_y2, wy2 = y2[ok_y2], by2[ok_y2], r3_y2[ok_y2], wy2[ok_y2]
+                                                # Exclude step-2 return to head h and self-loop y2 == x1
+                                                ok_y2 = (y2 != h64[by2]) & (y2 != x1_y2)
+                                                y2, x1_y2, by2, r3_y2, wy2 = y2[ok_y2], x1_y2[ok_y2], by2[ok_y2], r3_y2[ok_y2], wy2[ok_y2]
                                                 if y2.numel() == 0:
                                                     continue
 
-                                                # Deduplicate (b, y2, r3) before step 3!
+                                                # Deduplicate (b, y2, r3) while preserving x1_y2 of strongest path!
                                                 if len(y2) > 20_000 and self.K < (1 << 16) and N < (1 << 24):
                                                     k3 = (by2 << 40) | (y2 << 16) | r3_y2
-                                                    o3 = torch.argsort(k3)
-                                                    uk3, inv3 = torch.unique_consecutive(k3[o3], return_inverse=True)
-                                                    w_agg = torch.zeros(uk3.numel(), dtype=torch.float32, device=dev)
-                                                    w_agg.scatter_reduce_(0, inv3, wy2[o3], reduce="amax", include_self=False)
-                                                    by2 = (uk3 >> 40)
-                                                    y2 = (uk3 >> 16) & 0xFFFFFF
-                                                    r3_y2 = uk3 & 0xFFFF
-                                                    wy2 = w_agg
+                                                    ow3 = torch.argsort(wy2, descending=True)
+                                                    k3_w = k3[ow3]
+                                                    ok3 = torch.argsort(k3_w, stable=True)
+                                                    ks3 = k3_w[ok3]
+                                                    kp3 = torch.ones(len(ks3), dtype=torch.bool, device=dev)
+                                                    kp3[1:] = ks3[1:] != ks3[:-1]
+                                                    sel3 = ow3[ok3[kp3]]
+                                                    by2, y2, x1_y2, r3_y2, wy2 = (
+                                                        by2[sel3], y2[sel3], x1_y2[sel3], r3_y2[sel3], wy2[sel3]
+                                                    )
 
                                                 chunk3 = 200_000
                                                 for c0 in range(0, len(y2), chunk3):
                                                     c1 = min(len(y2), c0 + chunk3)
                                                     b3, t3, w3 = self._expand_1hop_gpu(
                                                         by2[c0:c1], y2[c0:c1], r3_y2[c0:c1], wy2[c0:c1],
-                                                        deg_rho=rho, max_deg_cap=128
+                                                        deg_rho=rho, max_deg_cap=128,
+                                                        exclude_prev=x1_y2[c0:c1],
                                                     )
                                                     if b3.numel() == 0:
                                                         continue

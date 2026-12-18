@@ -36,7 +36,11 @@ from hpr.bench_long_horizon import build_d6_benchmark  # noqa: E402
 
 
 def verify_1_and_2_local_grid_and_force_rls() -> Dict[str, Any]:
-    print("\n=== Test 1 & 2: Oversampled Local Oja Grid (r > 0.999 vs Exact eigh) + Local FORCE-RLS vs Cholesky ===", flush=True)
+    print(
+        "\n=== Test 1 & 2: Oversampled Local Oja Grid (KINSHIP >0.995, Gapped k_sub<N >0.999) "
+        "+ Offline & Online FORCE-RLS vs Cholesky ===",
+        flush=True,
+    )
     kin = load_dataset("KINSHIP", None)
     N, M, train = kin["N"], kin["M"], kin["train"]
     # Use the actual KINSHIP model dimension d = N - 2 = 102 (where fast HPRModel uses exact eigh!)
@@ -99,20 +103,45 @@ def verify_1_and_2_local_grid_and_force_rls() -> Dict[str, Any]:
     assert max_diff_T < 1e-4, f"Local FORCE-RLS vs Cholesky T_rel mismatch: {max_diff_T}"
     assert max_diff_P < 1e-4, f"Local FORCE-RLS vs Cholesky P_inv mismatch: {max_diff_P}"
 
+    # Test 2b: Online stream_update_local_force parity vs closed-form float64 ridge!
+    rng_on = np.random.default_rng(99)
+    extra_edges = [(int(rng_on.integers(0, N)), int(rng_on.integers(0, M)), int(rng_on.integers(0, N))) for _ in range(15)]
+    for h_e, r_e, t_e in extra_edges:
+        f_same.stream_update_local_force(h_e, r_e, t_e, sign=+1.0)
+        fast.ca1_ec.stream_update_velocity_op(h_e, r_e, t_e, sign=+1.0)
+    online_diff_T = float((f_same.T_rel - fast.ca1_ec.T_rel).abs().max().item())
+    online_diff_P = float((f_same.P_inv - fast.ca1_ec.A_inv).abs().max().item())
+    assert online_diff_T < 1e-4, f"Online stream_update_local_force T mismatch: {online_diff_T}"
+    assert online_diff_P < 1e-4, f"Online stream_update_local_force P mismatch: {online_diff_P}"
+
+    # Test 1c: Adversarial orthogonal-to-all-ones Oja scaling check (no divergence!)
+    V_adv = torch.randn((40, 8), device=f_same.device, dtype=torch.float32)
+    V_adv[:, 0] = 0.0
+    V_adv[:20, 0] = 50.0
+    V_adv[20:, 0] = -50.0  # sum == 0 -> strictly orthogonal to all-ones vector!
+    V_adv_orth = HPRFaithfulDynamics._local_oja_orthogonalize(V_adv, n_inh_steps=20)
+    adv_ortho_err = float((V_adv_orth.t() @ V_adv_orth - torch.eye(8, device=f_same.device)).abs().max().item())
+    assert np.isfinite(adv_ortho_err) and adv_ortho_err < 1e-4, f"Adversarial Oja scaling failed: {adv_ortho_err}"
+
     res = {
         "grid_final_ortho_err": ortho_err,
         "kinship_d102_grid_gram_pearson_r": round(grid_corr, 6),
         "kinship_d102_sr_gram_pearson_r": round(sr_corr, 6),
-        "oversampled_subspace_ksub32_vs_eigh_r": round(subspace_corr, 6),
+        "oversampled_subspace_n120_d12_ksub32_vs_eigh_r": round(subspace_corr, 6),
+        "adversarial_oja_ortho_err": round(adv_ortho_err, 8),
         "force_rls_vs_cholesky_max_diff_T": max_diff_T,
         "force_rls_vs_cholesky_max_diff_P": max_diff_P,
+        "online_force_stream_max_diff_T": online_diff_T,
+        "online_force_stream_max_diff_P": online_diff_P,
         "force_rls_single_pass_sec": round(force_sec, 3),
         "passed": True,
     }
     print(
-        f"  [PASS] Oja ortho_err={ortho_err:.2e} | KINSHIP(d=102) Grid r={grid_corr:.6f} SR r={sr_corr:.6f} | "
-        f"Oversampled(k_sub=32<N=120) vs exact eigh r={subspace_corr:.6f} (>0.999!)\n"
-        f"  [PASS] Single-Pass FORCE-RLS vs Cholesky: max_diff_T={max_diff_T:.2e} max_diff_P={max_diff_P:.2e} ({force_sec:.2f}s)",
+        f"  [PASS] Oja ortho_err={ortho_err:.2e} (adv_scale={adv_ortho_err:.2e}) | "
+        f"KINSHIP(d=102) Grid r={grid_corr:.6f} SR r={sr_corr:.6f} | "
+        f"Oversampled(N=120,d=12,k_sub=32) vs eigh r={subspace_corr:.6f}\n"
+        f"  [PASS] Single-Pass FORCE-RLS vs Cholesky: max_diff_T={max_diff_T:.2e} max_diff_P={max_diff_P:.2e} ({force_sec:.2f}s) | "
+        f"Online stream diff_T={online_diff_T:.2e}",
         flush=True,
     )
     return res
@@ -172,6 +201,24 @@ def verify_4_nonlinear_attractor_ode_real_kgs() -> Dict[str, Any]:
         faithful = HPRFaithfulDynamics(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
         m_ode, m_pre, traj = faithful.evaluate_filtered_ode_gpu(test, known, batch_size=bs, n_ode_steps=20)
 
+        # Verify strict batch-size invariance (B=1 vs B=16) on _swr_tail_wave_batch_gpu
+        # AND isolate data-dependent CA1 S_norm coupling (beta_inh=0) on a 16-query probe!
+        b_probe = min(16, len(test))
+        hp = torch.tensor([test[i][0] for i in range(b_probe)], dtype=torch.int32, device=faithful.device)
+        rp = torch.tensor([test[i][1] for i in range(b_probe)], dtype=torch.int32, device=faithful.device)
+        r2_b, r3_b = faithful._swr_tail_wave_batch_gpu(hp, rp, max_hops=3)
+        r2_1, r3_1 = faithful._swr_tail_wave_batch_gpu(hp[:1], rp[:1], max_hops=3)
+        batch_inv_diff = max(
+            float((r2_b[0] - r2_1[0]).abs().max().item()),
+            float((r3_b[0] - r3_1[0]).abs().max().item()),
+        )
+        assert batch_inv_diff < 1e-4, f"SWR batch-size invariance failed on {name}: diff={batch_inv_diff}"
+        _, _, traj_ca1_only = faithful.relax_cortical_ode_gpu(
+            hp, rp, n_ode_steps=20, beta_rec=0.14, beta_inh=0.0, record_trajectory=True
+        )
+        ca1_only_nonlin_dev = float(traj_ca1_only["nonlinear_non_collinear_deviation"])
+        assert ca1_only_nonlin_dev > 0.005, f"Data-dependent CA1 S_norm coupling trivial on {name}: {ca1_only_nonlin_dev}"
+
         eg = traj["cohen_grossberg_energy_trace"]
         mono = all(eg[i + 1] <= eg[i] + 1e-6 for i in range(len(eg) - 1)) and (eg[-1] < eg[0])
         assert mono, f"Cohen-Grossberg energy not monotonically decreasing on {name}: {eg}"
@@ -189,6 +236,8 @@ def verify_4_nonlinear_attractor_ode_real_kgs() -> Dict[str, Any]:
             "faithful_train_sec": faithful.dynamics_log["total_train_sec"],
             "faithful_eval_sec": m_ode["eval_sec"],
             "grid_final_ortho_err": faithful.dynamics_log["grid_final_ortho_err"],
+            "swr_batch_invariance_max_diff": round(batch_inv_diff, 8),
+            "ca1_snorm_only_nonlin_dev": round(ca1_only_nonlin_dev, 5),
             "cohen_grossberg_energy_start": eg[0],
             "cohen_grossberg_energy_end": eg[-1],
             "cohen_grossberg_energy_trace": eg,
@@ -200,7 +249,8 @@ def verify_4_nonlinear_attractor_ode_real_kgs() -> Dict[str, Any]:
         print(
             f"  [{name:7s}] Fast={m_fast['MRR']:.4f} | Faithful pre-ODE={m_pre['MRR']:.4f} -> "
             f"post-ODE={m_ode['MRR']:.4f} (Δ={m_ode['MRR']-m_pre['MRR']:+.4f}, H@10={m_ode['Hits@10']:.1f}%) | "
-            f"E_CG: {eg[0]:.2f} -> {eg[-1]:.2f} | nonlin_dev={nonlin_dev:.4f} | top1_flips={traj['top1_attractor_flip_pct']:.1f}% | "
+            f"E_CG: {eg[0]:.2f} -> {eg[-1]:.2f} | nonlin_dev={nonlin_dev:.4f} (CA1-only={ca1_only_nonlin_dev:.4f}) | "
+            f"swr_batch_diff={batch_inv_diff:.2e} | top1_flips={traj['top1_attractor_flip_pct']:.1f}% | "
             f"train={faithful.dynamics_log['total_train_sec']:.2f}s",
             flush=True,
         )

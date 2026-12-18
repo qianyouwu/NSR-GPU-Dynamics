@@ -79,27 +79,42 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
                 torch.cuda.synchronize()
             del_ms.append((time.perf_counter() - ts) * 1000.0)
 
-        # Explicitly measure (1) first COLD full GPU query after write (triggers sync_gpu + batch score)
-        # and (2) WARM GPU query (already synced) so end-to-end service latency is 100% transparent!
-        q_h = torch.tensor([test[int(picks[5])][0]], dtype=torch.int32, device=model.device)
-        q_r = torch.tensor([test[int(picks[5])][1]], dtype=torch.int32, device=model.device)
+        # Explicitly measure:
+        # (1) first COLD single GPU query (B=1) after write (triggers sync_gpu CSR repack + score)
+        # (2) WARM single GPU query (B=1, already synced)
+        # (3) WARM batched GPU query (B=64, real multi-query batching)
+        q_h1 = torch.tensor([test[int(picks[5])][0]], dtype=torch.int32, device=model.device)
+        q_r1 = torch.tensor([test[int(picks[5])][1]], dtype=torch.int32, device=model.device)
+        b_sz = min(64, len(test))
+        q_hb = torch.tensor([test[i][0] for i in range(b_sz)], dtype=torch.int32, device=model.device)
+        q_rb = torch.tensor([test[i][1] for i in range(b_sz)], dtype=torch.int32, device=model.device)
+
         model.ca3._dirty_gpu = True
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         tc0 = time.perf_counter()
-        _ = model.cortex.score_batch_gpu(q_h, q_r)
+        _ = model.cortex.score_batch_gpu(q_h1, q_r1)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
-        first_cold_query_s = time.perf_counter() - tc0
+        first_cold_query_b1_s = time.perf_counter() - tc0
 
-        warm_ms_list = []
+        warm_b1_ms_list = []
         for _ in range(10):
             tw0 = time.perf_counter()
-            _ = model.cortex.score_batch_gpu(q_h, q_r)
+            _ = model.cortex.score_batch_gpu(q_h1, q_r1)
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
-            warm_ms_list.append((time.perf_counter() - tw0) * 1000.0)
-        warm_query_ms = float(np.median(warm_ms_list))
+            warm_b1_ms_list.append((time.perf_counter() - tw0) * 1000.0)
+        warm_query_b1_ms = float(np.median(warm_b1_ms_list))
+
+        warm_b64_ms_list = []
+        for _ in range(5):
+            tw0 = time.perf_counter()
+            _ = model.cortex.score_batch_gpu(q_hb, q_rb)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            warm_b64_ms_list.append((time.perf_counter() - tw0) * 1000.0)
+        warm_query_b64_ms = float(np.median(warm_b64_ms_list))
 
         all_ms = np.asarray(ins_ms + del_ms, dtype=np.float64)
         res = {
@@ -114,14 +129,17 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
             "max_ms": round(float(all_ms.max()), 4),
             "insert_median_ms": round(float(np.median(ins_ms)), 4),
             "delete_median_ms": round(float(np.median(del_ms)), 4),
-            "first_cold_gpu_query_after_write_sec": round(first_cold_query_s, 4),
-            "warm_gpu_query_median_ms": round(warm_query_ms, 4),
+            "first_cold_gpu_query_b1_after_write_sec": round(first_cold_query_b1_s, 4),
+            "warm_gpu_query_b1_median_ms": round(warm_query_b1_ms, 4),
+            "warm_gpu_query_b64_median_ms": round(warm_query_b64_ms, 4),
+            "warm_gpu_query_b64_ms_per_query": round(warm_query_b64_ms / max(1, b_sz), 4),
         }
         results[name] = res
         print(
             f"  {name:10s}: full_init={res['full_init_sec']:6.2f}s | "
-            f"write={res['median_ms']:.4f} ms | first_cold_gpu_q={res['first_cold_gpu_query_after_write_sec']:.3f}s | "
-            f"warm_gpu_q={res['warm_gpu_query_median_ms']:.2f} ms",
+            f"write={res['median_ms']:.4f} ms | cold_b1={res['first_cold_gpu_query_b1_after_write_sec']:.3f}s | "
+            f"warm_b1={res['warm_gpu_query_b1_median_ms']:.2f} ms | "
+            f"warm_b{b_sz}={res['warm_gpu_query_b64_median_ms']:.2f} ms ({res['warm_gpu_query_b64_ms_per_query']:.2f} ms/q)",
             flush=True,
         )
         del model
@@ -312,15 +330,38 @@ def bench_spectral_drift(datasets: List[str]) -> Dict[str, Any]:
             mf = model.evaluate_filtered_gpu(test, known, batch_size=bs)
             checkpoints[label] = round(mf["MRR"], 4)
 
+        # Factor 1: Pure Phi_grid + Phi_sr + T_rel spectral refresh ONLY (keeping W_RR, C, roles, W_pc FROZEN from 80%!)
+        saved_psi = model.ca1_ec.Psi_role.clone() if model.ca1_ec.Psi_role is not None else None
+        saved_mut = model.ca1_ec.mu_tail_role.clone() if model.ca1_ec.mu_tail_role is not None else None
+        saved_muh = model.ca1_ec.mu_head_role.clone() if model.ca1_ec.mu_head_role is not None else None
+        saved_spec = model.ca1_ec.role_spec.clone() if model.ca1_ec.role_spec is not None else None
+        t_grid0 = time.perf_counter()
+        model.ca1_ec.fit_cognitive_map(seed=42)
+        if saved_psi is not None:
+            model.ca1_ec.Psi_role = saved_psi
+            model.ca1_ec.mu_tail_role = saved_mut
+            model.ca1_ec.mu_head_role = saved_muh
+            model.ca1_ec.role_spec = saved_spec
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        grid_refresh_s = time.perf_counter() - t_grid0
+        m_grid_only = model.evaluate_filtered_gpu(test, known, batch_size=bs)
+        checkpoints["refresh_grid_only_100pct"] = round(m_grid_only["MRR"], 4)
+        checkpoints["grid_only_refresh_sec"] = round(grid_refresh_s, 3)
+        checkpoints["pure_grid_drift_gap_at_20pct"] = round(m_grid_only["MRR"] - checkpoints["stream_plus_20pct"], 4)
+
         del model
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        # Full sleep-consolidation refresh on 100% of train
+        # Factor 2: Full sleep-consolidation refresh on 100% of train (refreshes Phi_grid + W_RR + C + roles + W_pc)
+        t_full0 = time.perf_counter()
         refreshed = HPRModel(N, M, cfg).fit(train, seed=42, consolidate_pc=True)
+        full_refresh_s = time.perf_counter() - t_full0
         m_ref = refreshed.evaluate_filtered_gpu(test, known, batch_size=bs)
-        checkpoints["sleep_refresh_100pct"] = round(m_ref["MRR"], 4)
-        checkpoints["drift_gap_at_20pct"] = round(m_ref["MRR"] - checkpoints["stream_plus_20pct"], 4)
+        checkpoints["full_sleep_refresh_100pct"] = round(m_ref["MRR"], 4)
+        checkpoints["full_refresh_sec"] = round(full_refresh_s, 3)
+        checkpoints["total_full_refresh_gap_at_20pct"] = round(m_ref["MRR"] - checkpoints["stream_plus_20pct"], 4)
         del refreshed
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
