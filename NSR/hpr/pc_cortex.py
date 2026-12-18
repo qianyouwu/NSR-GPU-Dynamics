@@ -152,16 +152,23 @@ class PredictiveCodingCortex:
             b_idx = torch.arange(B, device=dev)
             c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_contrib, min=0.0)
 
-        # Build continuous-map expected goal-region embedding in CA1 SR space (ZERO test leakage!)
+        # Build continuous-map expected goal embeddings in CA1 SR & EC Grid space (ZERO test leakage!)
         goal_sr_vec = None
-        if beam_step1 > 0 and guide_mode == "map_guided" and self.ca1_ec.Phi_sr is not None and B > 0:
-            cont_prior = c_grid + 0.5 * c_sr + 0.5 * c_role
-            k_g = min(16, N)
-            top_v, top_u = torch.topk(cont_prior, k=k_g, dim=1)
-            probs = torch.softmax(5.0 * top_v, dim=1)  # [B, k_g]
-            phi_top = self.ca1_ec.Phi_sr[top_u]        # [B, k_g, d]
-            g_sr = (probs.unsqueeze(2) * phi_top).sum(dim=1)
-            goal_sr_vec = g_sr / torch.clamp(g_sr.norm(dim=1, keepdim=True), min=1e-12)
+        goal_grid_vec = None
+        if beam_step1 > 0 and guide_mode == "map_guided" and B > 0:
+            if self.ca1_ec.Phi_sr is not None:
+                cont_prior = c_grid + 0.5 * c_sr + 0.5 * c_role
+                k_g = min(16, N)
+                top_v, top_u = torch.topk(cont_prior, k=k_g, dim=1)
+                probs = torch.softmax(5.0 * top_v, dim=1)  # [B, k_g]
+                phi_top = self.ca1_ec.Phi_sr[top_u]        # [B, k_g, d]
+                g_sr = (probs.unsqueeze(2) * phi_top).sum(dim=1)
+                goal_sr_vec = g_sr / torch.clamp(g_sr.norm(dim=1, keepdim=True), min=1e-12)
+            if self.ca1_ec.Phi_grid is not None and self.ca1_ec.T_rel is not None:
+                h64_g = h_batch.to(torch.int64)
+                r64_g = r_batch.to(torch.int64)
+                yh_g = torch.bmm(self.ca1_ec.Phi_grid[h64_g].unsqueeze(1), self.ca1_ec.T_rel[r64_g]).squeeze(1)
+                goal_grid_vec = yh_g / torch.clamp(yh_g.norm(dim=1, keepdim=True), min=1e-12)
 
         # 3. PFC-BG Striatal-Gated Recursive Ripple (optionally Map-Guided under strict beam_step1 budget!)
         c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(
@@ -172,6 +179,9 @@ class PredictiveCodingCortex:
             guide_mode=guide_mode,
             goal_sr_vec=goal_sr_vec,
             phi_sr=self.ca1_ec.Phi_sr,
+            goal_grid_vec=goal_grid_vec,
+            phi_grid=self.ca1_ec.Phi_grid,
+            T_rel=self.ca1_ec.T_rel,
             psi_role=self.ca1_ec.Psi_role,
             mu_head_role=self.ca1_ec.mu_head_role,
             alpha_sr=alpha_sr,
