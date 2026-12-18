@@ -336,7 +336,7 @@ def bench_spectral_drift(datasets: List[str]) -> Dict[str, Any]:
         saved_muh = model.ca1_ec.mu_head_role.clone() if model.ca1_ec.mu_head_role is not None else None
         saved_spec = model.ca1_ec.role_spec.clone() if model.ca1_ec.role_spec is not None else None
         t_grid0 = time.perf_counter()
-        model.ca1_ec.fit_cognitive_map(seed=42)
+        model.ca1_ec.fit(seed=42)
         if saved_psi is not None:
             model.ca1_ec.Psi_role = saved_psi
             model.ca1_ec.mu_tail_role = saved_mut
