@@ -265,8 +265,12 @@ def _run_anyburl_experiment(
             timeout=max(snapshots) + 180,
         )
         learn_wall = time.perf_counter() - t0
-        if proc_l.returncode != 0:
-            raise RuntimeError(f"AnyBURL Learn failed ({proc_l.returncode}): {proc_l.stderr[-800:]}")
+        # Note: official AnyBURL-23-1x exits with code 1 after writing snapshots ("Bye, bye.")
+        if not any((work / f"rules-{s}").exists() for s in snapshots):
+            raise RuntimeError(
+                f"AnyBURL Learn produced no rules (rc={proc_l.returncode}): "
+                f"stdout={proc_l.stdout[-500:]} stderr={proc_l.stderr[-300:]}"
+            )
 
         snap_results: Dict[str, Any] = {"learn_wall_sec": round(learn_wall, 2)}
         for s in snapshots:
@@ -293,8 +297,11 @@ def _run_anyburl_experiment(
                 timeout=300,
             )
             apply_wall = time.perf_counter() - ta0
-            if proc_a.returncode != 0:
-                raise RuntimeError(f"AnyBURL Apply ({s}s) failed: {proc_a.stderr[-800:]}")
+            if not p_pred.exists() or p_pred.stat().st_size == 0:
+                raise RuntimeError(
+                    f"AnyBURL Apply ({s}s) produced no predictions (rc={proc_a.returncode}): "
+                    f"stdout={proc_a.stdout[-500:]} stderr={proc_a.stderr[-300:]}"
+                )
             metrics = _parse_and_eval_anyburl_predictions(
                 p_pred, test_triples, all_known_tail, all_known_head, N
             )

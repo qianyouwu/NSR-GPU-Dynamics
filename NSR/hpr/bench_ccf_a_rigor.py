@@ -608,6 +608,9 @@ def main() -> None:
     if "--part-a-only" in sys.argv and out_path.exists():
         results = json.loads(out_path.read_text(encoding="utf-8"))
         results["part_a_oof_rigorous_baselines"] = run_part_a_oof_rigorous_baselines()
+    elif "--part-b-only" in sys.argv and out_path.exists():
+        results = json.loads(out_path.read_text(encoding="utf-8"))
+        results["part_b_5split_inductive_ci"] = run_part_b_5split_inductive_ci()
     else:
         results = {
             "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",

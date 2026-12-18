@@ -20,7 +20,7 @@ Bastos et al., Neuron 2012; Whittington & Bogacz 2019):
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import torch
@@ -250,15 +250,19 @@ class PredictiveCodingCortex:
     # Local 3-Factor Predictive-Coding Consolidation (ZERO Backprop!)
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def consolidate_local_pc(self, *, seed: int = 42, max_hops: Optional[int] = None) -> "PredictiveCodingCortex":
+    def consolidate_local_pc(
+        self,
+        *,
+        seed: int = 42,
+        max_hops: Optional[int] = None,
+        oof_triples: Optional[Sequence[Tuple[int, int, int]] | np.ndarray] = None,
+    ) -> "PredictiveCodingCortex":
         """Learn per-relation excitatory/inhibitory cortical gains W_pc via local 3-factor error rule.
 
-        For each sampled training triple (h, r, t^+):
-          1. Compute unbiased leave-one-out cortical channels phi(t) across all N entities.
-          2. Identify top-K active competing attractors t^- (hard negatives currently firing!).
-          3. Superficial error neurons compute local margin error eps = 1 - sigmoid(V(t^+) - V(t^-)).
-          4. Local 3-factor synaptic update: dW[r] = lr * eps * (phi(t^+) - phi(t^-)) - homeo * (W[r] - prior).
-        Zero autograd, zero backprop, < 0.8s on GPU!
+        When ``oof_triples`` is supplied (Complementary Learning Systems episodic replay buffer),
+        replay triples are strictly out-of-fold from CA3, Phi_grid, Phi_sr, and Psi_role —
+        eliminating in-sample spectral/SR inflation with zero test/valid leakage.
+        Zero autograd, zero backprop, strict Dale's Law!
         """
         cfg = self.cfg
         dev = self.device
@@ -266,7 +270,23 @@ class PredictiveCodingCortex:
         if cfg.pc_epochs <= 0 or self.ca3.d_triples_ext is None or self.ca3.d_triples_ext.numel() == 0:
             return self
 
-        tri = self.ca3.d_triples_ext
+        use_oof = oof_triples is not None and len(oof_triples) > 0
+        oof_known: Dict[Tuple[int, int], Set[int]] = {}
+        if use_oof:
+            arr_oof = np.ascontiguousarray(oof_triples, dtype=np.int32)
+            M = self.ca3.M
+            inv_oof = np.stack([arr_oof[:, 2], arr_oof[:, 1] + M, arr_oof[:, 0]], axis=1)
+            ext_oof = np.concatenate([arr_oof, inv_oof], axis=0)
+            for row in ext_oof:
+                hk, rk, tk = int(row[0]), int(row[1]), int(row[2])
+                s = oof_known.get((hk, rk))
+                if s is None:
+                    oof_known[(hk, rk)] = {tk}
+                else:
+                    s.add(tk)
+            tri = torch.from_numpy(ext_oof).to(dev)
+        else:
+            tri = self.ca3.d_triples_ext
         # Train on forward + inverse extended triples so both directions calibrate cleanly!
         n_tot = int(tri.shape[0])
         rng = np.random.default_rng(seed)
@@ -314,7 +334,9 @@ class PredictiveCodingCortex:
             hb = sub_tri[s0:s1, 0].to(torch.int32)
             rb = sub_tri[s0:s1, 1].to(torch.int32)
             tb = sub_tri[s0:s1, 2].to(torch.int64)
-            chans = self.compute_channel_tensors_gpu(hb, rb, t_loo_batch=tb, max_hops=max_hops)
+            chans = self.compute_channel_tensors_gpu(
+                hb, rb, t_loo_batch=None if use_oof else tb, max_hops=max_hops
+            )
 
             # Current prior somatic score to select active competing attractors (hard negatives!)
             sc = torch.zeros((B, N), dtype=torch.float32, device=dev)
@@ -329,8 +351,11 @@ class PredictiveCodingCortex:
             rb_cpu = rb.cpu().tolist()
             for j in range(B):
                 nbrs = self.ca3.neighbors(hb_cpu[j], rb_cpu[j])
-                if len(nbrs) > 1:
+                sibs = oof_known.get((hb_cpu[j], rb_cpu[j])) if use_oof else None
+                if nbrs or (sibs and len(sibs) > 1):
                     mask_ids = [int(x) for x in nbrs if int(x) < N]
+                    if sibs:
+                        mask_ids.extend(int(x) for x in sibs if int(x) < N)
                     if mask_ids:
                         valid_ent[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = False
             sc_masked = torch.where(valid_ent, sc, torch.full_like(sc, -1e9))

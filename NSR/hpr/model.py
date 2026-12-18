@@ -77,8 +77,27 @@ class HPRModel:
         t4 = time.perf_counter()
 
         # 5. Cortical Predictive-Coding Local 3-Factor Consolidation
+        #    For graphs with >= 500 training facts, use Complementary Learning Systems (CLS)
+        #    Episodic Replay: calibrate W_pc on a 15% out-of-fold episodic buffer against an 85%
+        #    core cortical map (zero in-sample Phi_sr/Phi_grid inflation, zero valid/test leakage!).
         if consolidate_pc:
-            self.cortex.consolidate_local_pc(seed=seed)
+            n_tr = self.ca3.num_triples()
+            if n_tr >= 500 and self.cfg.pc_epochs > 0:
+                tr_arr = self.ca3.forward_triples_array()
+                rng_pc = np.random.default_rng(seed + 9001)
+                perm_pc = rng_pc.permutation(len(tr_arr))
+                cut_pc = int(0.85 * len(tr_arr))
+                core_tri = tr_arr[perm_pc[:cut_pc]]
+                replay_tri = tr_arr[perm_pc[cut_pc:]]
+                core = HPRModel(self.N, self.M, self.cfg)
+                core.fit(core_tri, seed=seed, consolidate_pc=False, verbose=False)
+                core.cortex.consolidate_local_pc(seed=seed, oof_triples=replay_tri)
+                self.cortex.W_pc = core.cortex.W_pc.clone()
+                del core
+                if self.device.type == "cuda":
+                    torch.cuda.empty_cache()
+            else:
+                self.cortex.consolidate_local_pc(seed=seed)
         self._sync()
         t5 = time.perf_counter()
 
