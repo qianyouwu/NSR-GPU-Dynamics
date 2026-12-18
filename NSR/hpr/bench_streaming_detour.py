@@ -89,7 +89,9 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
         q_hb = torch.tensor([test[i][0] for i in range(b_sz)], dtype=torch.int32, device=model.device)
         q_rb = torch.tensor([test[i][1] for i in range(b_sz)], dtype=torch.int32, device=model.device)
 
-        model.ca3._dirty_gpu = True
+        # Perform a REAL live write (uncancelled insert) so cold_b1 measures genuine GPU-incremental sync!
+        h_live, r_live, t_live = test[int(picks[5])]
+        model.stream_insert(h_live, r_live, t_live, update_grid_op=True)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         tc0 = time.perf_counter()
@@ -97,6 +99,9 @@ def bench_streaming_real_kgs(datasets: List[str], n_pairs: int = 200) -> Dict[st
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         first_cold_query_b1_s = time.perf_counter() - tc0
+        # Restore exact graph state cleanly before warm measurements
+        model.stream_delete(h_live, r_live, t_live, update_grid_op=True)
+        model.ca3.sync_gpu()
 
         warm_b1_ms_list = []
         for _ in range(10):
