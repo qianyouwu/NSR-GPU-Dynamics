@@ -601,15 +601,17 @@ class CA1ECPredictiveMap:
     # ------------------------------------------------------------------
     @torch.no_grad()
     def compute_spectral_drift_residual(self) -> Dict[str, Any]:
-        """Compute Theorem 1 dual-criterion spectral instability probe of frozen V_grid under live CA3 graph!
+        """Compute Theorem 1 dual-criterion spectral instability probe of frozen V_grid under live CA3 graph.
 
-        1) Invariant-subspace residual (detects off-subspace rotation):
-               R_DK(P', V) = || P'_lazy V - V (V^T V)^-1 (V^T P'_lazy V) ||_F / || V ||_F
-        2) Guard-band Rayleigh-Ritz eigenvalue separation (detects invariant-subspace eigenvalue swaps
-           such as the 4-node Hadamard counterexample where R_DK == 0 while sin(Theta) == 1!):
-               ritz_gap = lambda_min(Rayleigh(P', V)) - lambda_max(Rayleigh(P', V_guard_perp))
-               guard_swap_detected = (ritz_gap <= 0.0)
-        Requires only ONE sparse SpMM + tiny d x d / g x g ops (~3-5 ms on GPU, ZERO full eigendecomposition!).
+        1) Exact QR-orthonormalized invariant-subspace residual (Theorem 1 / Corollary 1.1):
+               Q_v = qr(V),  R_DK(P'_lazy, Q_v) = || (I - Q_v Q_v^T) P'_lazy Q_v ||_F / sqrt(d_eff)
+        2) Exact orthogonal-complement guard-band Rayleigh-Ritz warning statistic (Proposition 1.2):
+               Q_g = qr((I - Q_v Q_v^T) V_guard),
+               ritz_gap = lambda_min(Q_v^T P'_lazy Q_v) - lambda_max(Q_g^T P'_lazy Q_g)
+               guard_swap_detected = (base_gap > 1e-3) and (ritz_gap <= 1e-7)
+           (On general perturbations, ritz_gap < 0 certifies Q_v is NOT an exact top-d eigenspace;
+            when R_DK == 0, it additionally certifies loss of strict top-d spectral separation.)
+        Uses ONE single stacked sparse SpMM on [Q_v, Q_g] (~3-10 ms GPU, zero full SVD).
         """
         self.ca3.sync_gpu()
         if self.V_grid is None or self.V_grid.numel() == 0:
@@ -621,6 +623,8 @@ class CA1ECPredictiveMap:
                 "ritz_top_min": 0.0,
                 "ritz_guard_max": 0.0,
                 "ritz_gap": 0.0,
+                "baseline_ritz_gap": 0.0,
+                "guard_orth_max_err": 0.0,
                 "guard_swap_detected": False,
                 "probe_ms": 0.0,
             }
@@ -641,55 +645,76 @@ class CA1ECPredictiveMap:
             return M_in
 
         V = _align_rows(self.V_grid)
-        PV = 0.5 * V + 0.5 * torch.sparse.mm(P_sym, V)
-        G = V.t() @ V
-        M_ray = V.t() @ PV
-        try:
-            proj_coeff = torch.linalg.solve(G + 1e-6 * torch.eye(G.shape[0], device=dev), M_ray)
-        except Exception:
-            proj_coeff = M_ray
-        resid = PV - V @ proj_coeff
-        v_norm = float(V.norm().clamp(min=1e-12).item())
-        res_fro = float(resid.norm().item()) / v_norm
+        # Exact reduced QR orthonormalization of V handles non-orthonormal / zero-padded bases rigorously
+        Qv_raw, Rv = torch.linalg.qr(V, mode="reduced")
+        keep_v = Rv.diagonal().abs() > 1e-6
+        if not bool(keep_v.any().item()):
+            return {
+                "subspace_residual_fro": 0.0,
+                "baseline_residual_fro": 0.0,
+                "delta_subspace_residual_fro": 0.0,
+                "rayleigh_eig_drift_rms": 0.0,
+                "ritz_top_min": 0.0,
+                "ritz_guard_max": 0.0,
+                "ritz_gap": 0.0,
+                "baseline_ritz_gap": float(getattr(self, "_baseline_ritz_gap", 0.0)),
+                "guard_orth_max_err": 0.0,
+                "guard_swap_detected": False,
+                "probe_ms": 0.0,
+            }
+        Qv = Qv_raw[:, keep_v]
+        d_eff = int(Qv.shape[1])
 
-        # Exact generalized Rayleigh-Ritz spectrum of retained top-d subspace: eigvalsh(L^-1 M_ray L^-T)
-        G_reg = 0.5 * (G + G.t()) + 1e-6 * torch.eye(G.shape[0], device=dev)
-        M_sym = 0.5 * (M_ray + M_ray.t())
-        try:
-            L_g = torch.linalg.cholesky(G_reg)
-            Y_g = torch.linalg.solve_triangular(L_g, M_sym, upper=False)
-            R_sym = torch.linalg.solve_triangular(L_g, Y_g.t(), upper=False).t()
-            R_sym = 0.5 * (R_sym + R_sym.t())
-        except Exception:
-            R_sym = 0.5 * (proj_coeff + proj_coeff.t())
-        ritz_top_vals = torch.linalg.eigvalsh(R_sym)
+        # Exact orthogonal-complement projection of V_guard via orthonormal Qv (V_g^perp = (I - Qv Qv^T) V_g)
+        Vg_q: Optional[torch.Tensor] = None
+        guard_orth_err = 0.0
+        if self.V_guard is not None and self.V_guard.numel() > 0:
+            Vg = _align_rows(self.V_guard)
+            Vg_perp = Vg - Qv @ (Qv.t() @ Vg)
+            # Second pass classical Gram-Schmidt for machine-precision orthogonality
+            Vg_perp = Vg_perp - Qv @ (Qv.t() @ Vg_perp)
+            col_n = Vg_perp.norm(dim=0)
+            keep_g = col_n > 1e-5
+            if bool(keep_g.any().item()):
+                Qg_raw, Rg = torch.linalg.qr(Vg_perp[:, keep_g], mode="reduced")
+                keep_g2 = Rg.diagonal().abs() > 1e-6
+                if bool(keep_g2.any().item()):
+                    Vg_q = Qg_raw[:, keep_g2]
+                    guard_orth_err = float((Qv.t() @ Vg_q).abs().max().item())
+
+        # ONE single stacked sparse-dense SpMM on [Qv, Vg_q]
+        if Vg_q is not None:
+            Q_all = torch.cat([Qv, Vg_q], dim=1)
+            PQ_all = 0.5 * Q_all + 0.5 * torch.sparse.mm(P_sym, Q_all)
+            PQ_v = PQ_all[:, :d_eff]
+            PQ_g = PQ_all[:, d_eff:]
+        else:
+            PQ_v = 0.5 * Qv + 0.5 * torch.sparse.mm(P_sym, Qv)
+            PQ_g = None
+
+        H_v = Qv.t() @ PQ_v
+        H_v = 0.5 * (H_v + H_v.t())
+        resid = PQ_v - Qv @ H_v
+        res_fro = float(resid.norm().item()) / math.sqrt(float(d_eff))
+
+        ritz_top_vals = torch.linalg.eigvalsh(H_v)
         ritz_top_min = float(ritz_top_vals[0].item())
         if self.eigvals is not None and self.eigvals.numel() == ritz_top_vals.numel():
             eig_rms = float((ritz_top_vals.flip(0) - self.eigvals).pow(2).mean().sqrt().item())
         else:
             eig_rms = 0.0
 
-        # Guard-band Rayleigh-Ritz max eigenvalue (catches invariant-subspace eigenvalue crossing!)
         ritz_guard_max = 0.0
         ritz_gap = ritz_top_min
         guard_swap = False
-        if self.V_guard is not None and self.V_guard.numel() > 0:
-            Vg = _align_rows(self.V_guard)
-            # Orthogonalize Vg against V (preserves exact complement under padding)
-            Vg_perp = Vg - V @ (V.t() @ Vg)
-            col_n = Vg_perp.norm(dim=0)
-            keep = col_n > 1e-5
-            if bool(keep.any().item()):
-                Vg_q, _ = torch.linalg.qr(Vg_perp[:, keep], mode="reduced")
-                PVg = 0.5 * Vg_q + 0.5 * torch.sparse.mm(P_sym, Vg_q)
-                Mg = Vg_q.t() @ PVg
-                Mg = 0.5 * (Mg + Mg.t())
-                ritz_guard_max = float(torch.linalg.eigvalsh(Mg)[-1].item())
-                ritz_gap = ritz_top_min - ritz_guard_max
-                base_gap = float(getattr(self, "_baseline_ritz_gap", 0.0))
-                # Only flag a genuine eigenvalue crossing when the baseline cutoff actually had a positive gap (>1e-3)
-                # (avoids false positives on multi-component KGs like WN18RR where lambda_d == lambda_{d+1} == 1.0!)
-                guard_swap = bool((base_gap > 1e-3) and (ritz_gap <= 1e-7))
+        base_gap = float(getattr(self, "_baseline_ritz_gap", 0.0))
+        if Vg_q is not None and PQ_g is not None:
+            H_g = Vg_q.t() @ PQ_g
+            H_g = 0.5 * (H_g + H_g.t())
+            ritz_guard_max = float(torch.linalg.eigvalsh(H_g)[-1].item())
+            ritz_gap = ritz_top_min - ritz_guard_max
+            # Require baseline gap > 1e-3 to avoid spurious alerts on multi-component graphs (lambda_d == lambda_{d+1} == 1.0)
+            guard_swap = bool((base_gap > 1e-3) and (ritz_gap <= 1e-7))
 
         if torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -704,6 +729,8 @@ class CA1ECPredictiveMap:
             "ritz_top_min": round(ritz_top_min, 6),
             "ritz_guard_max": round(ritz_guard_max, 6),
             "ritz_gap": round(ritz_gap, 6),
+            "baseline_ritz_gap": round(base_gap, 6),
+            "guard_orth_max_err": round(guard_orth_err, 8),
             "guard_swap_detected": bool(guard_swap),
             "probe_ms": round(probe_ms, 3),
         }
@@ -779,9 +806,18 @@ class CA1ECPredictiveMap:
         """
         probe = self.compute_spectral_drift_residual()
         trig_resid = probe["delta_subspace_residual_fro"] > float(residual_threshold)
-        trig_swap = bool(check_guard_swap) and bool(probe["guard_swap_detected"])
-        trig_gap = (ritz_gap_min is not None) and (probe["ritz_gap"] < float(ritz_gap_min))
-        consolidated = bool(trig_resid or trig_swap or trig_gap)
+        trig_guard = (bool(check_guard_swap) and bool(probe["guard_swap_detected"])) or (
+            (ritz_gap_min is not None) and (probe["ritz_gap"] < float(ritz_gap_min))
+        )
+        consolidated = bool(trig_resid or trig_guard)
+        if trig_resid and trig_guard:
+            trigger_source = "both"
+        elif trig_resid:
+            trigger_source = "residual_only"
+        elif trig_guard:
+            trigger_source = "guard_only"
+        else:
+            trigger_source = "none"
 
         if torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -803,8 +839,7 @@ class CA1ECPredictiveMap:
             "threshold": float(residual_threshold),
             "action": action,
             "consolidated": consolidated,
-            "trigger_reason": (
-                "guard_swap" if trig_swap else ("resid" if trig_resid else ("ritz_gap" if trig_gap else "none"))
-            ),
+            "trigger_source": trigger_source,
+            "trigger_reason": trigger_source,
             "action_sec": round(action_sec, 4),
         }

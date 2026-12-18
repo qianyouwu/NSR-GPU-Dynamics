@@ -70,13 +70,21 @@ GRAIL_PINNED_COMMIT = "2a3dffa719518e7e6250e355a2fb37cd932de91e"
 
 
 def _ensure_grail_repo() -> Tuple[Path, str]:
-    """Clone kkteru/grail and pin commit 2a3dffa719518e7e6250e355a2fb37cd932de91e for exact reproducibility."""
+    """Clone kkteru/grail and strictly enforce commit 2a3dffa719518e7e6250e355a2fb37cd932de91e."""
     repo_dir = GRAIL_CACHE / "grail_repo"
     if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
-        try:
+        rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
+        if rev != GRAIL_PINNED_COMMIT:
+            subprocess.run(
+                ["git", "-C", str(repo_dir), "fetch", "--depth", "1", "origin", GRAIL_PINNED_COMMIT],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+            )
+            subprocess.run(
+                ["git", "-C", str(repo_dir), "checkout", GRAIL_PINNED_COMMIT],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            )
             rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
-        except Exception:
-            rev = "cached_unknown"
+        assert rev == GRAIL_PINNED_COMMIT, f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}"
         return repo_dir / "data", rev
     GRAIL_CACHE.mkdir(parents=True, exist_ok=True)
     for attempt in range(4):
@@ -87,18 +95,19 @@ def _ensure_grail_repo() -> Tuple[Path, str]:
             )
             subprocess.run(
                 ["git", "-C", str(repo_dir), "fetch", "--depth", "1", "origin", GRAIL_PINNED_COMMIT],
-                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
             )
             subprocess.run(
                 ["git", "-C", str(repo_dir), "checkout", GRAIL_PINNED_COMMIT],
-                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
             )
             if (repo_dir / "data" / "WN18RR_v1" / "train.txt").exists():
                 rev = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
+                assert rev == GRAIL_PINNED_COMMIT, f"GraIL commit mismatch: {rev} != {GRAIL_PINNED_COMMIT}"
                 return repo_dir / "data", rev
         except Exception:
             time.sleep(2 * (attempt + 1))
-    return GRAIL_CACHE, "fallback_raw"
+    raise RuntimeError(f"Failed to fetch pinned kkteru/grail@{GRAIL_PINNED_COMMIT}")
 
 
 def _download_file(url: str, dst: Path) -> None:

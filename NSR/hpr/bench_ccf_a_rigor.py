@@ -178,7 +178,8 @@ def _fit_hpr_local_3factor_from_cached(
         grad_sum = torch.zeros_like(W_pc)
         grad_sum.index_add_(0, R_all, drive)
         grad_rel = grad_sum / (rel_counts.unsqueeze(1) + tau_eb)
-        W_pc = W_pc + eta * (grad_rel - max(0.015, homeo * 3.0) * (W_pc - w_glob[None, :]))
+        # Canonical shrinkage matching production solve_hierarchical_local_pc (homeo=0.05)
+        W_pc = W_pc + eta * (grad_rel - max(0.02, homeo) * (W_pc - w_glob[None, :]))
         W_pc[:, :6].clamp_(min=0.0, max=8.0)
         W_pc[:, 6].clamp_(min=-8.0, max=0.0)
     return W_pc
