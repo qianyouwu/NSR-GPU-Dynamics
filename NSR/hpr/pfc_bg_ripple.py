@@ -601,7 +601,9 @@ class PFCBasalGangliaRipple:
             if corridor_set is not None and x in corridor_set:
                 base *= 10.0
             if guide_mode == "map_sr" and goal_sr is not None and x < len(phi_sr_np):
-                sim = max(0.0, float(np.dot(phi_sr_np[x], goal_sr)))
+                # Do NOT clamp negative far-field cosine similarities to 0.0: exp(beta * sim) is
+                # strictly positive on [-1, 1] and preserves far-field geodesic gradients (e.g. L >= 8)!
+                sim = float(np.dot(phi_sr_np[x], goal_sr))
                 return base * math.exp(float(map_guide_beta) * sim)
             if guide_mode == "degree":
                 return base / (1.0 + 0.1 * _deg_ent(x))
