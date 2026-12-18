@@ -1,0 +1,1630 @@
+"""HPR-CLS-Dynamics: Pure Coupled Local Brain-Region Neural Dynamics with
+Complementary Learning Systems (Wake-Sleep Fast/Slow Plasticity).
+
+A completely backpropagation-free, zero-decomposition (ZERO qr, eigh, svd,
+cholesky, inv, solve, Python-dict beam search) 4-region coupled neural circuit:
+
+  1. **CA3 Rapid Episodic Memory & SWR Replay Buffer**:
+     * O(1) episodic fact encoding/retraction (100% deletion hygiene).
+     * Tracks per-episode surprise (prediction error) & consolidation epoch.
+     * Generates Interleaved Prioritized Sharp-Wave Ripple (SWR) replay batches
+       during Sleep (mixing consolidated old anchors + high-surprise new episodes).
+
+  2. **CA1-EC Self-Organizing Oja Cognitive Map & Dual-Timescale Synapses (tau_f << tau_s)**:
+     * **Map Self-Organization**: Oversampled local Oja lateral-inhibition dynamics
+       (V <- V + 0.5 V (I - V^T V)) + local Bellman recurrent multi-scale SR & CA1
+       role fields. During Sleep, warm-started Oja relaxation smoothly unifies old
+       and new entities without destructive global re-initialization.
+     * **Slow Neocortical Synapses (T_r^(s), mu_r^(s), time constant tau_s)**:
+       Learned via GPU-parallel local homeostatic Eligibility-Trace Delta-Rule ODE
+       (Turrigiano presynaptic scaling + Gerstner eligibility trace; ZERO Cholesky/inv!).
+       Updated ONLY during Sleep via CA3 interleaved old+new SWR replay.
+     * **Fast Hippocampal Synapses (T_r^(f), mu_r^(f), time constant tau_f << tau_s)**:
+       Updated immediately during Wake via Prediction-Error-Gated Local Plasticity:
+           eps_i = ||y_i - x_i^T (T_r^(s) + T_r^(f))||_2
+           g(eps_i) = sigmoid(alpha * (eps_i - theta))
+       Preserves slow cortical anchor during Wake, then undergoes Synaptic Homeostasis
+       downscaling (SHY; Tononi & Cirelli 2014) after Sleep consolidation.
+     * **Endogenous Sleep Pressure (Process S)**:
+       Monitors label-free Wake prediction error surplus & fast-slow divergence D_fs
+       to autonomously decide WHEN to trigger Sleep SWR consolidation (zero Davis-Kahan
+       heuristic, zero always-fire scheduling).
+
+  3. **PFC-Basal Ganglia Sparse-Tensor SWR Activity Waves**:
+     * Pure GPU sparse-tensor arbitrary-depth compositional waves + Striatal Go/NoGo
+       backward goal gating (ZERO Python-dict beam search).
+
+  4. **Functional Nonlinear Coupled E/I Cortical-CA1 Competitive Attractor ODE**:
+     * Integrates nonlinear firing rates r(t) = ReLU(v(t)) over competing candidates:
+           tau_v dv/dt = -v + I_tot + W_lat @ r(t)
+       where W_lat = beta_E * S_consensus - beta_I * M_comp couples candidates via
+       symmetric CA1 SR + Role consensus excitation and PV/SOM competitive inhibition
+       (strictly guaranteeing monotonic Cohen-Grossberg Lyapunov energy descent!).
+     * Exposes emergent cognitive observables: noise-denoised attractor states,
+       dynamical settling time (reaction time) tau_settle, and winner dominance
+       confidence c_att for uncertainty calibration & selective abstention.
+
+  5. **Clean Lesion Flags for 7-Circuit Double-Dissociation Studies**:
+     * Supports targeted circuit lesions (CA3, CA1-EC map, Sleep SWR replay, Wake fast
+       synapses, Inhibitory interneurons/Dale's Law, Cortical attractor coupling,
+       PFC-BG multi-hop SWR) plus capacity-matched random controls.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+
+import numpy as np
+import torch
+
+from .ca3_memory import CA3AssociativeMemory, Triple
+from .config import HPRConfig
+from .faithful_dynamics import HPRFaithfulDynamics
+from .pc_cortex import NUM_CHANNELS
+from .pfc_bg_ripple import PFCBasalGangliaRipple
+
+if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
+    torch.sparse.check_sparse_tensor_invariants.disable()
+
+
+@dataclass
+class CLSDynamicsConfig:
+    """Biophysical parameters for HPR-CLS-Dynamics."""
+
+    # Base HPR geometry & circuit sizes
+    grid_dim: int = 192
+    grid_oversample: int = 24
+    grid_power_iters: int = 8
+    grid_gamma: float = 0.80
+    sr_gammas: Tuple[float, ...] = (0.35, 0.72, 0.92)
+    ca1_role_gammas: Tuple[float, ...] = (0.0, 0.50, 0.85)
+    ca1_role_iters: int = 6
+
+    # Local homeostatic Eligibility-Trace Delta-Rule ODE for velocity synapses T_r
+    velocity_ridge: float = 1.0
+    slow_ode_ticks: int = 44         # Initial offline / sleep consolidation ticks
+    slow_eta: float = 0.65           # Slow synaptic step (with local presynaptic homeostasis)
+    slow_elig_decay: float = 0.55    # Synaptic eligibility trace momentum (Gerstner et al.)
+    sleep_ode_ticks: int = 32        # Warm-started Sleep SWR consolidation ticks
+    sleep_oja_ticks: int = 8         # Warm-started local Oja map relaxation ticks during Sleep
+
+    # Fast Wake Hippocampal Synapses (tau_f << tau_s) & BCM PE-Gated Plasticity
+    fast_ode_ticks: int = 16         # Rapid Wake local error-driven adaptation ticks
+    fast_eta: float = 0.75           # Fast hippocampal learning rate
+    fast_decay: float = 0.08         # Fast synaptic decay rate (1 / tau_f)
+    pe_gate_alpha: float = 8.0       # BCM sliding-threshold steepness: g(eps)=sigmoid(alpha*(eps - baseline_pe))
+    pe_gate_theta_offset: float = 0.0  # Offset added to sliding BCM threshold baseline_pe
+    fast_role_beta: float = 0.55     # Blending gain of fast role prototype for novel entities
+    shy_downscale: float = 0.15      # Post-Sleep Synaptic Homeostasis (SHY) retention of T_f
+
+    # Per-neuron synaptic consolidation tag (Lisman-Grace CA1 novelty loop)
+    use_synaptic_novelty_tag: bool = True
+    sleep_tag_decay: float = 0.20    # Consolidation decay of novelty tag after Sleep SWR
+    tag_fast_floor: float = 0.15     # Minimal fast-trace contribution on consolidated entities
+    tag_fast_gain: float = 0.85      # Extra fast-trace recruitment on fresh Wake engrams
+
+    # Autonomous Endogenous Sleep Pressure (Process S)
+    sleep_pe_weight: float = 2.5
+    sleep_div_weight: float = 0.45
+    sleep_threshold: float = 0.28    # Sleep triggers ONLY when S_press > sleep_threshold
+    sleep_old_anchor_frac: float = 0.55  # Fraction of interleaved SWR replay devoted to old anchors
+
+    # CLS 85/15 OOF 3-Factor Local Cortical PC (strictly unified homeo_reg = 0.05!)
+    pc_epochs: int = 24
+    pc_lr: float = 0.45
+    pc_homeo_reg: float = 0.05
+    pc_tau_eb: float = 25.0
+    pc_max_train_samples: int = 20000
+    pc_batch_size: int = 128
+
+    # Functional Nonlinear Coupled E/I Cortical-CA1 Attractor ODE
+    ode_steps: int = 24
+    ode_dt: float = 0.22
+    ode_k_attractor: int = 128
+    ode_beta_exc: float = 0.48       # CA1 SR + Role consensus re-entrant excitation
+    ode_beta_inh: float = 0.55       # PV/SOM global competitive lateral inhibition
+    ode_settle_tol: float = 0.015    # Relative ||dv||/||v|| threshold for reaction time tau_settle
+
+    # Targeted Lesion Switches (all False = Intact circuit!)
+    lesion_ca3: bool = False
+    lesion_ca1_ec: bool = False
+    lesion_sleep_replay: bool = False
+    lesion_wake_fast: bool = False
+    lesion_inhibition: bool = False
+    lesion_attractor: bool = False
+    lesion_pfc_swr: bool = False
+    lesion_random_capacity_frac: float = 0.0  # Parameter/capacity-matched random ablation control!
+
+    device: str = "cuda"
+
+    def to_hpr_cfg(self) -> HPRConfig:
+        return HPRConfig(
+            grid_dim=self.grid_dim,
+            grid_power_iters=self.grid_power_iters,
+            grid_oversample=self.grid_oversample,
+            grid_gamma=self.grid_gamma,
+            sr_gammas=self.sr_gammas,
+            velocity_ridge=self.velocity_ridge,
+            ca1_role_gammas=self.ca1_role_gammas,
+            ca1_role_iters=self.ca1_role_iters,
+            pc_epochs=self.pc_epochs,
+            pc_lr=self.pc_lr,
+            pc_homeo_reg=self.pc_homeo_reg,
+            pc_max_train_samples=self.pc_max_train_samples,
+            pc_batch_size=self.pc_batch_size,
+            device=self.device,
+        )
+
+
+class HPRCLSDynamics:
+    """Pure coupled local brain-region dynamics with CLS Wake-Sleep fast/slow plasticity."""
+
+    def __init__(self, num_entities: int, num_relations: int, cls_cfg: Optional[CLSDynamicsConfig] = None):
+        self.N = int(num_entities)
+        self.M = int(num_relations)
+        self.K = 2 * self.M
+        self.cls_cfg = cls_cfg if cls_cfg is not None else CLSDynamicsConfig()
+        self.cfg = self.cls_cfg.to_hpr_cfg()
+        self.ca3 = CA3AssociativeMemory(self.N, self.M, self.cfg)
+        self.device = self.ca3.device
+        self.pfc_bg = PFCBasalGangliaRipple(self.ca3, self.cfg)
+
+        # Region 1: CA3 Episodic Buffer with consolidated-anchor vs recent-wake sets
+        self._consolidated_edges: Set[Triple] = set()
+        self._recent_wake_edges: List[Triple] = []
+        self._recent_wake_surprises: List[float] = []
+
+        # Region 2: Self-Organizing Oja Cognitive Map & Dual-Timescale Synapses
+        self.d: int = 0
+        self.V_grid: Optional[torch.Tensor] = None
+        self.H_rec: Optional[torch.Tensor] = None
+        self.Phi_grid: Optional[torch.Tensor] = None
+        self.Phi_sr: Optional[torch.Tensor] = None
+        self.ent_deg_w: Optional[torch.Tensor] = None
+        # Slow Neocortical Synapses (tau_s, Sleep-consolidated)
+        self.T_slow: Optional[torch.Tensor] = None        # [K, d, d]
+        self.hom_slow: Optional[torch.Tensor] = None      # [K]
+        self.Psi_role: Optional[torch.Tensor] = None      # [N, S*K]
+        self.mu_tail_slow: Optional[torch.Tensor] = None  # [K, S*K]
+        self.mu_head_slow: Optional[torch.Tensor] = None  # [K, S*K]
+        self.role_spec_slow: Optional[torch.Tensor] = None
+        # Fast Hippocampal Synapses (tau_f << tau_s, Wake PE-gated)
+        self.T_fast: Optional[torch.Tensor] = None        # [K, d, d]
+        self.hom_fast: Optional[torch.Tensor] = None      # [K]
+        self.mu_tail_fast: Optional[torch.Tensor] = None  # [K, S*K]
+        self.role_spec_fast: Optional[torch.Tensor] = None
+        # Per-entity synaptic novelty / early-LTP tag nu(e) in [0, 1] (label-free!)
+        self.ent_novelty_tag: torch.Tensor = torch.zeros(self.N, dtype=torch.float32, device=self.device)
+        # Endogenous Process-S Sleep Pressure state
+        self.baseline_pe: float = 0.0
+        self.sleep_pressure: float = 0.0
+        self.sleep_count: int = 0
+        self.wake_waves_since_sleep: int = 0
+
+        # Region 3: GPU Sparse-Tensor Binary Composition Algebra
+        self.d_c_r1: Optional[torch.Tensor] = None
+        self.d_c_r2: Optional[torch.Tensor] = None
+        self.d_c_r3: Optional[torch.Tensor] = None
+        self.d_c_conf: Optional[torch.Tensor] = None
+        self._d_c_pair_ip: Optional[torch.Tensor] = None
+        self._d_c_reach_mat: Optional[torch.Tensor] = None
+
+        # Region 4: Cortical 3-Factor Dendritic Gains W_pc [K, 7]
+        self.prior_w = torch.tensor(self.cfg.prior_weights, dtype=torch.float32, device=self.device)
+        self.W_pc = self.prior_w.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
+        self._rand_grid_mask: Optional[torch.Tensor] = None
+        self.dynamics_log: Dict[str, Any] = {}
+
+    def _sync(self) -> None:
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+
+    # ------------------------------------------------------------------
+    # Region 1 Helper: Symmetric Normalized Diffusion Operator P_sym
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _build_p_sym_sparse(self) -> Tuple[torch.Tensor, torch.Tensor]:
+        self.ca3.sync_gpu()
+        dev = self.device
+        N = self.ca3.N
+        self.N = N
+        tri = self.ca3.d_triples_ext
+        if tri is None or tri.numel() == 0:
+            idx = torch.arange(N, dtype=torch.int64, device=dev)
+            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
+            return eye, torch.ones(N, dtype=torch.float32, device=dev)
+
+        u, r, v = tri[:, 0].to(torch.int64), tri[:, 1].to(torch.int64), tri[:, 2].to(torch.int64)
+        w = self.ca3.d_rel_idf[r]
+        not_self = u != v
+        u, v, w = u[not_self], v[not_self], w[not_self]
+        if u.numel() == 0:
+            idx = torch.arange(N, dtype=torch.int64, device=dev)
+            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
+            return eye, torch.ones(N, dtype=torch.float32, device=dev)
+
+        key = u * N + v
+        ord_k = torch.argsort(key)
+        uk, inv = torch.unique_consecutive(key[ord_k], return_inverse=True)
+        agg_w = torch.zeros(uk.numel(), dtype=torch.float32, device=dev)
+        agg_w.scatter_add_(0, inv, w[ord_k])
+        uu, vv = uk // N, uk % N
+
+        deg = torch.zeros(N, dtype=torch.float32, device=dev)
+        deg.scatter_add_(0, uu, agg_w)
+        inv_sqrt = torch.rsqrt(torch.clamp(deg, min=1e-12))
+        P_sym = torch.sparse_coo_tensor(
+            torch.stack([uu, vv]), agg_w * inv_sqrt[uu] * inv_sqrt[vv], size=(N, N), device=dev
+        ).coalesce()
+        return P_sym, deg
+
+    # ------------------------------------------------------------------
+    # Region 2A: Pure Local Oja Grid & Bellman Multi-Scale SR (ZERO qr/eigh/svd!)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _evolve_oja_cognitive_map(
+        self,
+        P_sym: torch.Tensor,
+        *,
+        warm_start: bool = False,
+        n_ticks: Optional[int] = None,
+        seed: int = 42,
+    ) -> float:
+        """Self-organize or warm-relax CA1-EC grid & multi-scale SR via pure local Oja dynamics."""
+        dev = self.device
+        N = self.N
+        cfg = self.cls_cfg
+        d = min(int(cfg.grid_dim), max(2, N - 2)) if N > 4 else max(1, N)
+        self.d = d
+
+        def _apply_p_lazy(X: torch.Tensor) -> torch.Tensor:
+            return 0.5 * X + 0.5 * torch.sparse.mm(P_sym, X)
+
+        oja_orth = HPRFaithfulDynamics._local_oja_orthogonalize
+        inv_sqrt_s = HPRFaithfulDynamics._recurrent_inv_sqrt_series
+        sr_s = HPRFaithfulDynamics._recurrent_sr_series
+
+        if warm_start and self.V_grid is not None and self.V_grid.shape[1] == d:
+            # Biological Sleep consolidation: warm-start directly from existing Oja neurons!
+            V = self.V_grid
+            if V.shape[0] < N:
+                V_pad = torch.zeros((N, d), dtype=torch.float32, device=dev)
+                V_pad[: V.shape[0]] = V
+                V = V_pad
+            elif V.shape[0] > N:
+                V = V[:N]
+            V = oja_orth(V, n_inh_steps=10)
+            steps = int(cfg.sleep_oja_ticks if n_ticks is None else n_ticks)
+            for _ in range(steps):
+                V = _apply_p_lazy(_apply_p_lazy(V))
+                V = oja_orth(V, n_inh_steps=10)
+        else:
+            gen = torch.Generator(device=dev)
+            gen.manual_seed(int(seed))
+            k_sub = N if N <= d + 32 else min(N, d + int(cfg.grid_oversample))
+            if k_sub == N:
+                V_sub = torch.eye(N, dtype=torch.float32, device=dev)
+            else:
+                V_sub = torch.randn((N, k_sub), generator=gen, dtype=torch.float32, device=dev)
+                V_sub = oja_orth(V_sub, n_inh_steps=18)
+                n_outer = max(14, int(cfg.grid_power_iters) * 2) if n_ticks is None else int(n_ticks)
+                for _ in range(n_outer):
+                    V_sub = _apply_p_lazy(_apply_p_lazy(V_sub))
+                    V_sub = oja_orth(V_sub, n_inh_steps=10)
+
+            H_sub = V_sub.t() @ _apply_p_lazy(V_sub)
+            H_sub = 0.5 * (H_sub + H_sub.t())
+            if k_sub > d:
+                H2 = H_sub @ H_sub
+                H4 = H2 @ H2
+                W = torch.randn((k_sub, d), generator=gen, dtype=torch.float32, device=dev)
+                W = oja_orth(W, n_inh_steps=18)
+                for _ in range(32):
+                    W = H4 @ W
+                    W = oja_orth(W, n_inh_steps=10)
+                V = (V_sub @ W).contiguous()
+            else:
+                V = V_sub.contiguous()
+            V = oja_orth(V, n_inh_steps=12).contiguous()
+
+        eye_d = torch.eye(d, dtype=torch.float32, device=dev)
+        ortho_err = float((V.t() @ V - eye_d).abs().max().item())
+
+        self.V_grid = V
+        H = V.t() @ _apply_p_lazy(V)
+        H = 0.5 * (H + H.t())
+        self.H_rec = H
+
+        # Grid coordinates via local binomial recurrent series (ZERO eigh!)
+        S_half = inv_sqrt_s(H, float(cfg.grid_gamma), n_steps=64)
+        phi_raw = V @ S_half
+        self.Phi_grid = phi_raw / torch.clamp(phi_raw.norm(dim=1, keepdim=True), min=1e-12)
+
+        # Multi-scale Dorsal -> Ventral SR via local Bellman recurrence + Denman-Beavers sqrt (ZERO eigh!)
+        M_avg = torch.zeros_like(H)
+        for g in cfg.sr_gammas:
+            M_avg.add_(sr_s(H, float(g), n_steps=128))
+        M_avg.div_(float(max(1, len(cfg.sr_gammas))))
+        vec = torch.ones((d, 1), dtype=M_avg.dtype, device=dev)
+        for _ in range(8):
+            vec = M_avg @ vec
+            vec = vec / torch.clamp(vec.norm(), min=1e-12)
+        c_scale = float((vec.t() @ (M_avg @ vec)).squeeze().item()) * 1.05 + 1e-6
+        Y = M_avg / c_scale
+        Z = eye_d.clone()
+        for _ in range(16):
+            T_m = 0.5 * (3.0 * eye_d - Z @ Y)
+            Y = Y @ T_m
+            Z = T_m @ Z
+        M_sqrt = Y * math.sqrt(c_scale)
+        phi_sr_raw = V @ M_sqrt
+        self.Phi_sr = phi_sr_raw / torch.clamp(phi_sr_raw.norm(dim=1, keepdim=True), min=1e-12)
+
+        # Capacity-matched random ablation mask (if enabled for lesion control)
+        if cfg.lesion_random_capacity_frac > 0.0:
+            g_m = torch.Generator(device=dev)
+            g_m.manual_seed(seed + 999)
+            keep_p = max(0.05, 1.0 - float(cfg.lesion_random_capacity_frac))
+            self._rand_grid_mask = (torch.rand(d, generator=g_m, device=dev) < keep_p).to(torch.float32)
+            self.Phi_grid = self.Phi_grid * self._rand_grid_mask[None, :]
+            self.Phi_sr = self.Phi_sr * self._rand_grid_mask[None, :]
+        else:
+            self._rand_grid_mask = None
+
+        self.dynamics_log["oja_ortho_err"] = round(ortho_err, 8)
+        return ortho_err
+
+    # ------------------------------------------------------------------
+    # Region 2B: GPU-Parallel Local Homeostatic Eligibility-Trace Delta-Rule ODE
+    #            for Slow (tau_s) & Fast (tau_f << tau_s) Velocity Synapses!
+    #            (ZERO cholesky, ZERO inv, ZERO solve, ZERO serial edge loop!)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _gather_ext_edges_tensor(self, edges: Sequence[Triple]) -> torch.Tensor:
+        dev = self.device
+        if not edges:
+            return torch.zeros((0, 3), dtype=torch.int64, device=dev)
+        arr = np.asarray(edges, dtype=np.int64)
+        h = torch.from_numpy(arr[:, 0]).to(dev)
+        r = torch.from_numpy(arr[:, 1]).to(dev)
+        t = torch.from_numpy(arr[:, 2]).to(dev)
+        M = self.M
+        r_inv = torch.where(r < M, r + M, r - M)
+        fwd = torch.stack([h, r, t], dim=1)
+        rev = torch.stack([t, r_inv, h], dim=1)
+        return torch.cat([fwd, rev], dim=0)
+
+    @torch.no_grad()
+    def _local_delta_velocity_ode(
+        self,
+        tri_ext: torch.Tensor,
+        *,
+        T_init: Optional[torch.Tensor] = None,
+        T_anchor: Optional[torch.Tensor] = None,
+        n_ticks: int = 40,
+        eta: float = 0.65,
+        elig_decay: float = 0.55,
+        ridge: float = 1.0,
+        edge_weights: Optional[torch.Tensor] = None,
+        pe_gated: bool = False,
+        pe_alpha: float = 6.0,
+        pe_theta: float = 0.55,
+        fast_decay: float = 0.0,
+    ) -> Tuple[torch.Tensor, torch.Tensor, float]:
+        """Purely local presynaptic-homeostatic Eligibility-Trace Delta-Rule ODE on GPU.
+
+        Minimizes local predictive error ||y - x^T (T_anchor + T)||^2 + ridge * ||T||^2
+        WITHOUT any matrix inversion, Cholesky, or backprop!
+
+        For each relation r in parallel:
+          * Local presynaptic covariance C_r = sum_i w_i x_i x_i^T  (pure local Hebbian correlation!)
+          * Local post-synaptic drive    B_r = sum_i w_i x_i y_i^T  (pure local Hebbian association!)
+          * Local presynaptic homeostasis D_{r,j} = 1 / (ridge + sum_i w_i x_{i,j}^2)
+            (strictly local to axon j — Turrigiano 2008!)
+          * Local predictive error gradient:
+                G_r = (B_r - C_r @ T_anchor) - (C_r + ridge * I) @ T_r - fast_decay * T_r
+          * Synaptic eligibility trace (Gerstner et al. 2018):
+                M_r <- elig_decay * M_r + D_r[:, None] * G_r
+                T_r <- T_r + eta * M_r
+
+        Note: When `pe_gated=True`, per-episode gate `g_i = sigmoid(pe_alpha * (eps_i - pe_theta))`
+        modulates Hebbian drive from live prediction error `eps_i = ||y_i - x_i^T (T_anchor + T_init)||_2`!
+        Returns `(T_out [K, d, d], homophily [K], mean_pe)`.
+        """
+        dev = self.device
+        K, d = self.K, self.d
+        T = (
+            T_init.clone().to(torch.float32)
+            if T_init is not None
+            else torch.zeros((K, d, d), dtype=torch.float32, device=dev)
+        )
+        hom = torch.zeros(K, dtype=torch.float32, device=dev)
+        if tri_ext.numel() == 0 or self.Phi_grid is None or self.Phi_sr is None:
+            return T, hom, 0.0
+
+        N_g = int(self.Phi_grid.shape[0])
+        eh = tri_ext[:, 0]
+        er = tri_ext[:, 1]
+        et = tri_ext[:, 2]
+        valid = (eh >= 0) & (eh < N_g) & (et >= 0) & (et < N_g) & (er >= 0) & (er < K)
+        if not bool(valid.any().item()):
+            return T, hom, 0.0
+        eh, er, et = eh[valid], er[valid], et[valid]
+        w_e = edge_weights[valid].to(torch.float32) if edge_weights is not None else torch.ones(len(eh), dtype=torch.float32, device=dev)
+
+        # Compute pre-update local prediction error eps_i = ||y_i - x_i^T T_eff||_2 in chunks
+        T_eff0 = T if T_anchor is None else (T_anchor + T)
+        eps_all = torch.empty(len(eh), dtype=torch.float32, device=dev)
+        chunk_e = 65536
+        for c0 in range(0, len(eh), chunk_e):
+            c1 = min(len(eh), c0 + chunk_e)
+            xc = self.Phi_grid[eh[c0:c1]]
+            yc = self.Phi_grid[et[c0:c1]]
+            rc = er[c0:c1]
+            # Vectorized x_i^T T_{r_i} via bmm
+            yh = torch.bmm(xc.unsqueeze(1), T_eff0[rc]).squeeze(1)
+            eps_all[c0:c1] = (yc - yh).norm(dim=1)
+        mean_pe = float(eps_all.mean().item())
+
+        if pe_gated:
+            # Prediction-error-gated plasticity: g(eps) = sigmoid(alpha * (eps - theta))
+            gate = torch.sigmoid(float(pe_alpha) * (eps_all - float(pe_theta)))
+            w_eff = w_e * gate
+        else:
+            w_eff = w_e
+
+        # Relation homophily on CA1 SR
+        sr_sim = (self.Phi_sr[eh] * self.Phi_sr[et]).sum(dim=1).clamp(min=0.0)
+        hom_sum = torch.zeros(K, dtype=torch.float32, device=dev)
+        hom_cnt = torch.zeros(K, dtype=torch.float32, device=dev)
+        hom_sum.scatter_add_(0, er, sr_sim * w_eff)
+        hom_cnt.scatter_add_(0, er, w_eff)
+        hom = hom_sum / torch.clamp(hom_cnt, min=1e-6)
+
+        # Accumulate local Hebbian correlation statistics C_r = sum w_i x_i x_i^T and B_r = sum w_i x_i y_i^T
+        # in memory-safe GPU batches across relations!
+        ord_r = torch.argsort(er)
+        eh_s, er_s, et_s, w_s = eh[ord_r], er[ord_r], et[ord_r], w_eff[ord_r]
+        counts = torch.bincount(er_s, minlength=K).cpu().numpy()
+        starts = np.zeros(K, dtype=np.int64)
+        if K > 1:
+            np.cumsum(counts[:-1], out=starts[1:])
+
+        C_mat = torch.zeros((K, d, d), dtype=torch.float32, device=dev)
+        B_mat = torch.zeros((K, d, d), dtype=torch.float32, device=dev)
+        active_r: List[int] = []
+        for r_id in range(K):
+            cnt = int(counts[r_id])
+            if cnt == 0:
+                continue
+            active_r.append(r_id)
+            s0 = int(starts[r_id])
+            s1 = s0 + cnt
+            X = self.Phi_grid[eh_s[s0:s1]]      # [cnt, d]
+            Y = self.Phi_grid[et_s[s0:s1]]      # [cnt, d]
+            wr = w_s[s0:s1].unsqueeze(1)        # [cnt, 1]
+            Xw = X * wr
+            C_mat[r_id] = Xw.t() @ X
+            B_mat[r_id] = Xw.t() @ Y
+
+        if not active_r:
+            return T, hom, mean_pe
+
+        # Subtract anchor contribution if learning residual fast synapse T_fast around slow T_slow
+        if T_anchor is not None:
+            B_res = B_mat - torch.bmm(C_mat, T_anchor)
+        else:
+            B_res = B_mat
+
+        # Strictly local per-axon presynaptic homeostatic scaling D_{r,j} = 1 / (ridge + fast_decay + C_{r,jj})
+        # Plus Gershgorin stability floor so the local ODE NEVER diverges even on correlated hubs!
+        act_t = torch.tensor(active_r, dtype=torch.int64, device=dev)
+        C_a = C_mat[act_t]                      # [Ka, d, d]
+        B_a = B_res[act_t]                      # [Ka, d, d]
+        T_a = T[act_t]                          # [Ka, d, d]
+        eye_d = torch.eye(d, dtype=torch.float32, device=dev).unsqueeze(0)
+        eff_lam = float(ridge) + float(fast_decay)
+        A_a = C_a + eff_lam * eye_d
+
+        # Local Gershgorin / spectral step bound per relation (strictly local row-sum bound!)
+        # D_j = 1 / (A_jj + 0.25 * off_diag_l1_j) guarantees strict contraction for local Delta ODE!
+        diag_a = A_a.diagonal(dim1=1, dim2=2).clamp(min=1e-4)  # [Ka, d]
+        row_l1 = A_a.abs().sum(dim=2).clamp(min=1e-4)          # [Ka, d]
+        # Safe local dendritic gain: inverse of max(diag, 0.5 * row_l1) -> spectral radius < 1 ALWAYS!
+        denom_loc = torch.maximum(diag_a, 0.55 * row_l1)
+        D_loc = (1.0 / denom_loc).unsqueeze(2)                 # [Ka, d, 1]
+
+        M_elig = torch.zeros_like(T_a)
+        mu_el = float(elig_decay)
+        step_eta = float(eta)
+        for _tick in range(int(n_ticks)):
+            # Local predictive-error synaptic gradient: B_a - A_a @ T_a
+            grad = B_a - torch.bmm(A_a, T_a)
+            M_elig = mu_el * M_elig + D_loc * grad
+            T_a = T_a + step_eta * M_elig
+
+        T[act_t] = T_a
+        return T, hom, mean_pe
+
+    # ------------------------------------------------------------------
+    # Region 2C: Multi-Scale CA1 Relational Role Dynamics (Local Bellman)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _evolve_ca1_role_fields(
+        self,
+        P_sym: torch.Tensor,
+        *,
+        proto_edges_ext: Optional[torch.Tensor] = None,
+        edge_weights: Optional[torch.Tensor] = None,
+        update_slow_protos: bool = True,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Propagate entity-ID-invariant multi-scale CA1 role vectors & compute role prototypes."""
+        dev = self.device
+        N, K = self.N, self.K
+        cfg = self.cls_cfg
+        tri = self.ca3.d_triples_ext
+        gammas = cfg.ca1_role_gammas
+        S = len(gammas)
+        if tri is None or tri.numel() == 0 or N * K > 120_000_000:
+            self.Psi_role = None
+            z_mu = torch.zeros((K, max(1, S * K)), dtype=torch.float32, device=dev)
+            z_sp = torch.zeros(K, dtype=torch.float32, device=dev)
+            return z_mu, z_mu, z_sp
+
+        eh, er = tri[:, 0].to(torch.int64), tri[:, 1].to(torch.int64)
+        uniq_er, cnt_er = torch.unique(eh * K + er, return_counts=True)
+        ue, ur = uniq_er // K, uniq_er % K
+        S0 = torch.zeros((N, K), dtype=torch.float32, device=dev)
+        S0[ue, ur] = torch.log1p(cnt_er.to(torch.float32))
+        S0 = S0 / torch.clamp(S0.norm(dim=1, keepdim=True), min=1e-12)
+
+        blocks = []
+        for g in gammas:
+            if g <= 0.0:
+                psi_g = S0
+            else:
+                psi_g = S0.clone()
+                for _ in range(int(cfg.ca1_role_iters)):
+                    psi_g = (1.0 - g) * S0 + g * torch.sparse.mm(P_sym, psi_g)
+                psi_g = psi_g / torch.clamp(psi_g.norm(dim=1, keepdim=True), min=1e-12)
+            blocks.append(psi_g)
+
+        Psi = torch.cat(blocks, dim=1) / math.sqrt(float(S))
+        self.Psi_role = Psi.to(torch.float16) if (Psi.numel() * 4 > 128_000_000) else Psi
+
+        # Compute prototypes strictly from proto_edges_ext (or all CA3 edges during t=0 init)
+        pe = tri.to(torch.int64) if proto_edges_ext is None else proto_edges_ext
+        mu_tail = torch.zeros((K, S * K), dtype=torch.float32, device=dev)
+        mu_head = torch.zeros((K, S * K), dtype=torch.float32, device=dev)
+        spec = torch.zeros(K, dtype=torch.float32, device=dev)
+        if pe.numel() > 0:
+            peh, per, pet = pe[:, 0], pe[:, 1], pe[:, 2]
+            ok = (peh >= 0) & (peh < N) & (pet >= 0) & (pet < N) & (per >= 0) & (per < K)
+            peh, per, pet = peh[ok], per[ok], pet[ok]
+            pw = edge_weights[ok].to(torch.float32) if edge_weights is not None else torch.ones(len(peh), dtype=torch.float32, device=dev)
+            chunk = max(1024, min(32768, 32_000_000 // max(1, S * K)))
+            for c0 in range(0, len(peh), chunk):
+                c1 = min(len(peh), c0 + chunk)
+                rc = per[c0:c1]
+                wc = pw[c0:c1].unsqueeze(1)
+                mu_tail.index_add_(0, rc, Psi[pet[c0:c1]] * wc)
+                mu_head.index_add_(0, rc, Psi[peh[c0:c1]] * wc)
+            mu_tail = mu_tail / torch.clamp(mu_tail.norm(dim=1, keepdim=True), min=1e-12)
+            mu_head = mu_head / torch.clamp(mu_head.norm(dim=1, keepdim=True), min=1e-12)
+
+            rng = np.random.default_rng(42)
+            bg_ids = torch.from_numpy(rng.choice(N, size=min(N, 4096), replace=False).astype(np.int64)).to(dev)
+            bg_mean = (Psi[bg_ids] @ mu_tail.t()).clamp(min=0.0).mean(dim=0)
+            sub_idx = torch.from_numpy(rng.choice(len(per), size=min(len(per), 65536), replace=False).astype(np.int64)).to(dev)
+            pos_cos = (Psi[pet[sub_idx]] * mu_tail[per[sub_idx]]).sum(dim=1).clamp(min=0.0)
+            p_sum = torch.zeros(K, dtype=torch.float32, device=dev)
+            p_cnt = torch.zeros(K, dtype=torch.float32, device=dev)
+            p_sum.scatter_add_(0, per[sub_idx], pos_cos)
+            p_cnt.scatter_add_(0, per[sub_idx], torch.ones_like(pos_cos))
+            pos_mean = p_sum / torch.clamp(p_cnt, min=1.0)
+            spec = torch.clamp((pos_mean - bg_mean) / torch.clamp(pos_mean, min=1e-6), 0.0, 1.0)
+
+        if update_slow_protos:
+            self.mu_tail_slow = mu_tail
+            self.mu_head_slow = mu_head
+            self.role_spec_slow = spec
+            if self.mu_tail_fast is None or self.mu_tail_fast.shape != mu_tail.shape:
+                self.mu_tail_fast = mu_tail.clone()
+                self.role_spec_fast = spec.clone()
+        return mu_tail, mu_head, spec
+
+    # ------------------------------------------------------------------
+    # Region 3: Pack Binary Algebra & GPU Sparse-Tensor SWR Waves
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _pack_binary_algebra_tensor(self) -> None:
+        # Reuse exact verified packing logic from HPRFaithfulDynamics
+        HPRFaithfulDynamics._pack_binary_algebra_tensor(self)
+
+    @torch.no_grad()
+    def _swr_tail_wave_batch_gpu(
+        self,
+        h_batch: torch.Tensor,
+        r_batch: torch.Tensor,
+        *,
+        max_hops: int = 3,
+        exclude_direct_t: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self.cls_cfg.lesion_pfc_swr:
+            B = int(h_batch.numel())
+            z = torch.zeros((B, self.ca3.N), dtype=torch.float32, device=self.device)
+            return z, z
+        return HPRFaithfulDynamics._swr_tail_wave_batch_gpu(
+            self, h_batch, r_batch, max_hops=max_hops, exclude_direct_t=exclude_direct_t
+        )
+
+    @torch.no_grad()
+    def run_bidirectional_swr_wave(
+        self,
+        h: int,
+        t: int,
+        *,
+        max_hops: int = 10,
+        exclude_direct_edge: bool = True,
+        allowed_relations: Optional[Set[int]] = None,
+        record_trajectory: bool = False,
+    ) -> Tuple[Dict[int, float], Dict[str, Any]]:
+        if self.cls_cfg.lesion_pfc_swr:
+            return {}, {"lesioned": True}
+        return HPRFaithfulDynamics.run_bidirectional_swr_wave(
+            self,
+            h,
+            t,
+            max_hops=max_hops,
+            exclude_direct_edge=exclude_direct_edge,
+            allowed_relations=allowed_relations,
+            record_trajectory=record_trajectory,
+        )
+
+    # ------------------------------------------------------------------
+    # Region 4A: 7-Channel Dendritic Drives with Dual-Timescale Readout & Lesions
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def compute_dendritic_drives_gpu(
+        self,
+        h_batch: torch.Tensor,
+        r_batch: torch.Tensor,
+        *,
+        t_loo_batch: Optional[torch.Tensor] = None,
+        max_hops: Optional[int] = None,
+    ) -> Tuple[torch.Tensor, ...]:
+        dev = self.device
+        B = int(h_batch.numel())
+        N = self.ca3.N
+        h64, r64 = h_batch.to(torch.int64), r_batch.to(torch.int64)
+        b_idx = torch.arange(B, device=dev)
+        cfg = self.cls_cfg
+
+        # Region 1 (CA3): 1-hop E/I (supports CA3 lesion & Inhibitory interneuron lesion!)
+        if cfg.lesion_ca3:
+            c_wrr = torch.zeros((B, N), dtype=torch.float32, device=dev)
+            c_inh = torch.zeros((B, N), dtype=torch.float32, device=dev)
+        else:
+            c_wrr_raw, c_inh_raw = self.ca3.score_1hop_batch_gpu(h_batch, r_batch, include_direct_self=False)
+            c_wrr = c_wrr_raw / (0.05 + c_wrr_raw.amax(dim=1, keepdim=True))
+            c_inh = torch.zeros((B, N), dtype=torch.float32, device=dev) if cfg.lesion_inhibition else torch.tanh(c_inh_raw)
+
+        # Region 3 (PFC-BG): GPU Sparse-Tensor SWR Wave
+        if cfg.lesion_ca3 or cfg.lesion_pfc_swr:
+            c_rip2 = torch.zeros((B, N), dtype=torch.float32, device=dev)
+            c_rip3 = torch.zeros((B, N), dtype=torch.float32, device=dev)
+        else:
+            eff_hops = int(self.cfg.ripple_max_hops if max_hops is None else max_hops)
+            c_rip2_raw, c_rip3_raw = self._swr_tail_wave_batch_gpu(
+                h_batch, r_batch, max_hops=eff_hops, exclude_direct_t=t_loo_batch
+            )
+            c_rip2 = c_rip2_raw / (0.50 + c_rip2_raw.amax(dim=1, keepdim=True))
+            c_rip3 = c_rip3_raw / (0.50 + c_rip3_raw.amax(dim=1, keepdim=True))
+
+        # Region 2 (CA1-EC): Dual-Timescale Fast+Slow Grid Velocity, SR & Role Fields!
+        if cfg.lesion_ca1_ec or self.Phi_grid is None or self.Phi_sr is None:
+            c_grid = torch.zeros((B, N), dtype=torch.float32, device=dev)
+            c_sr = torch.zeros((B, N), dtype=torch.float32, device=dev)
+            c_role = torch.zeros((B, N), dtype=torch.float32, device=dev)
+        else:
+            # Per-entity novelty tag alpha_h in [floor, 1] gates fast hippocampal synapse recruitment
+            if self.ent_novelty_tag.shape[0] < N:
+                pad_tag = torch.zeros(N, dtype=torch.float32, device=dev)
+                pad_tag[: self.ent_novelty_tag.shape[0]] = self.ent_novelty_tag
+                self.ent_novelty_tag = pad_tag
+
+            if cfg.lesion_wake_fast or self.T_fast is None:
+                gate_h = torch.zeros(B, dtype=torch.float32, device=dev)
+                gate_e = torch.zeros(N, dtype=torch.float32, device=dev)
+            elif cfg.use_synaptic_novelty_tag:
+                nu_h = self.ent_novelty_tag[h64]
+                gate_h = float(cfg.tag_fast_floor) + float(cfg.tag_fast_gain) * nu_h
+                gate_e = float(cfg.tag_fast_floor) + float(cfg.tag_fast_gain) * self.ent_novelty_tag[:N]
+            else:
+                gate_h = torch.ones(B, dtype=torch.float32, device=dev)
+                gate_e = torch.ones(N, dtype=torch.float32, device=dev)
+
+            # 2a. Entorhinal Dual-Timescale Velocity Path Integration:
+            #     y_hat_b = x_h^T (T_slow[r] + gate_h * T_fast[r])
+            if self.T_slow is not None:
+                xh = self.Phi_grid[h64]
+                yh_slow = torch.bmm(xh.unsqueeze(1), self.T_slow[r64]).squeeze(1)
+                if self.T_fast is not None and not cfg.lesion_wake_fast:
+                    yh_fast = torch.bmm(xh.unsqueeze(1), self.T_fast[r64]).squeeze(1)
+                    # Blend fast hippocampal path-integration for novel queries OR novel candidates!
+                    yhat_s = yh_slow
+                    yhat_f = yh_slow + yh_fast
+                    yn_s = yhat_s.norm(dim=1, keepdim=True)
+                    yn_f = yhat_f.norm(dim=1, keepdim=True)
+                    sc_s = torch.clamp(((yhat_s / torch.clamp(yn_s, min=1e-12)) @ self.Phi_grid.t()) * torch.clamp(yn_s, max=1.0), min=0.0)
+                    sc_f = torch.clamp(((yhat_f / torch.clamp(yn_f, min=1e-12)) @ self.Phi_grid.t()) * torch.clamp(yn_f, max=1.0), min=0.0)
+                    # Combine via symmetric endpoint novelty max(gate_h[b], gate_e[t])!
+                    g_pair = torch.maximum(gate_h[:, None], gate_e[None, :])
+                    c_grid = (1.0 - g_pair) * sc_s + g_pair * sc_f
+                else:
+                    yn_s = yh_slow.norm(dim=1, keepdim=True)
+                    c_grid = torch.clamp(((yh_slow / torch.clamp(yn_s, min=1e-12)) @ self.Phi_grid.t()) * torch.clamp(yn_s, max=1.0), min=0.0)
+            else:
+                c_grid = torch.zeros((B, N), dtype=torch.float32, device=dev)
+
+            # 2b. Multi-Scale CA1 Successor Proximity (dual-timescale homophily)
+            sr_raw = torch.clamp(self.Phi_sr[h64] @ self.Phi_sr.t(), min=0.0)
+            hom_s = self.hom_slow[r64][:, None] if self.hom_slow is not None else 1.0
+            if self.hom_fast is not None and not cfg.lesion_wake_fast:
+                hom_f = self.hom_fast[r64][:, None]
+                g_pair = torch.maximum(gate_h[:, None], gate_e[None, :])
+                c_sr = sr_raw * ((1.0 - g_pair) * hom_s + g_pair * hom_f)
+            else:
+                c_sr = sr_raw * hom_s
+
+            # 2c. Multi-Scale CA1 Relational Role Compatibility (dual-timescale slow+fast prototypes!)
+            if self.Psi_role is not None and self.mu_tail_slow is not None:
+                mu_s = self.mu_tail_slow[r64]
+                if self.Psi_role.dtype == torch.float16:
+                    r_slow = torch.clamp((mu_s.to(torch.float16) @ self.Psi_role.t()).to(torch.float32), min=0.0)
+                else:
+                    r_slow = torch.clamp(mu_s @ self.Psi_role.t(), min=0.0)
+                if self.role_spec_slow is not None:
+                    r_slow = r_slow * self.role_spec_slow[r64][:, None]
+
+                if self.mu_tail_fast is not None and not cfg.lesion_wake_fast:
+                    mu_f = self.mu_tail_fast[r64]
+                    if self.Psi_role.dtype == torch.float16:
+                        r_fast = torch.clamp((mu_f.to(torch.float16) @ self.Psi_role.t()).to(torch.float32), min=0.0)
+                    else:
+                        r_fast = torch.clamp(mu_f @ self.Psi_role.t(), min=0.0)
+                    if self.role_spec_fast is not None:
+                        r_fast = r_fast * self.role_spec_fast[r64][:, None]
+                    g_pair = torch.maximum(gate_h[:, None], gate_e[None, :])
+                    blend = float(cfg.fast_role_beta) * g_pair
+                    c_role = (1.0 - blend) * r_slow + blend * r_fast
+                else:
+                    c_role = r_slow
+            else:
+                c_role = torch.zeros((B, N), dtype=torch.float32, device=dev)
+
+            c_grid[b_idx, h64] = 0.0
+            c_sr[b_idx, h64] = 0.0
+            c_role[b_idx, h64] = 0.0
+
+            # Pure local Scale-0 role self-contribution subtraction when auditing a training triple
+            if t_loo_batch is not None and self.Psi_role is not None and self.mu_tail_slow is not None:
+                t64 = t_loo_batch.to(torch.int64)
+                r_inv = torch.where(r64 < self.M, r64 + self.M, r64 - self.M)
+                cnts = torch.tensor(
+                    [max(1, len(self.ca3.neighbors(ti, ri))) for ti, ri in zip(t64.cpu().tolist(), r_inv.cpu().tolist())],
+                    dtype=torch.float32,
+                    device=dev,
+                )
+                drop = (torch.log1p(cnts) - torch.log(cnts)) / torch.clamp(torch.log1p(cnts), min=1e-6)
+                spec_b = self.role_spec_slow[r64] if self.role_spec_slow is not None else 1.0
+                self_c = spec_b * self.Psi_role[t64, r_inv].to(torch.float32) * self.mu_tail_slow[r64, r_inv] * drop
+                c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_c, min=0.0)
+
+        return c_wrr, c_rip2, c_rip3, c_grid, c_sr, c_role, c_inh
+
+    # ------------------------------------------------------------------
+    # Region 4B: Functional Nonlinear Coupled E/I Cortical-CA1 Attractor ODE!
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def relax_cortical_attractor_gpu(
+        self,
+        h_batch: torch.Tensor,
+        r_batch: torch.Tensor,
+        *,
+        noise_std: float = 0.0,
+        noise_seed: Optional[int] = None,
+        n_ode_steps: Optional[int] = None,
+        dt: Optional[float] = None,
+        k_attractor: Optional[int] = None,
+        beta_exc: Optional[float] = None,
+        beta_inh: Optional[float] = None,
+        record_trajectory: bool = False,
+    ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]:
+        """Integrate Functional Coupled E/I Cortical-CA1 Competitive Attractor ODE!
+
+        Over the active Top-K competing candidates per query:
+            S_cons[b, i, j] = 0.5 * S_SR[b, i, j] + 0.5 * S_role[b, i, j]  (symmetric, zero diag)
+            W_lat[b, i, j]  = beta_exc * S_cons_norm - (beta_inh / K) * (1 - delta_ij)
+        Coupled Nonlinear Cohen-Grossberg ODE:
+            r(t)  = ReLU(v(t))
+            dv/dt = -v(t) + I_in + W_lat @ r(t)
+
+        Returns:
+          * `v_settled [B, N]`: settled attractor firing potentials (or static `I_in` if `lesion_attractor=True`)
+          * `I_in [B, N]`: static pre-ODE linear cortical drive (with same noise if `noise_std > 0`)
+          * `info`: dynamical cognitive readouts (`settling_time [B]`, `winner_dominance [B]`,
+            `static_margin [B]`, `cohen_grossberg_energy_trace`, `nonlin_dev`, `top1_flip_pct`).
+        """
+        dev = self.device
+        cfg = self.cls_cfg
+        chans = self.compute_dendritic_drives_gpu(h_batch, r_batch)
+        r64 = r_batch.to(torch.int64)
+        W = self.W_pc[r64]
+        I_tot = torch.zeros_like(chans[0])
+        for i in range(NUM_CHANNELS):
+            I_tot.addcmul_(chans[i], W[:, i : i + 1])
+
+        if noise_std > 0.0:
+            if noise_seed is not None:
+                gn = torch.Generator(device=dev)
+                gn.manual_seed(int(noise_seed))
+                I_in = I_tot + float(noise_std) * torch.randn(I_tot.shape, generator=gn, dtype=I_tot.dtype, device=dev)
+            else:
+                I_in = I_tot + float(noise_std) * torch.randn_like(I_tot)
+            # Keep self-loop masked cleanly
+            I_in[torch.arange(I_in.shape[0], device=dev), h_batch.to(torch.int64)] = -1e4
+        else:
+            I_in = I_tot
+
+        B, N = I_in.shape
+        K_a = min(int(cfg.ode_k_attractor if k_attractor is None else k_attractor), N)
+        top_I, top_ids = torch.topk(I_in, k=K_a, dim=1)
+
+        # Static margin baseline for calibration comparison
+        static_top2 = top_I[:, :2] if K_a >= 2 else torch.cat([top_I, torch.zeros_like(top_I)], dim=1)
+        static_margin = (static_top2[:, 0] - static_top2[:, 1]).cpu().numpy()
+        static_top1 = static_top2[:, 0].cpu().numpy()
+
+        if cfg.lesion_attractor or cfg.lesion_ca1_ec or self.Phi_sr is None:
+            info = {
+                "settling_time": np.ones(B, dtype=np.float32),
+                "winner_dominance": static_margin.copy(),
+                "static_margin": static_margin,
+                "static_top1": static_top1,
+                "energy_drop": np.zeros(B, dtype=np.float32),
+                "cohen_grossberg_energy_trace": [],
+                "nonlinear_non_collinear_deviation": 0.0,
+                "top1_attractor_flip_pct": 0.0,
+            }
+            return I_in, I_in, info
+
+        steps = int(cfg.ode_steps if n_ode_steps is None else n_ode_steps)
+        h_dt = float(cfg.ode_dt if dt is None else dt)
+        b_exc = float(cfg.ode_beta_exc if beta_exc is None else beta_exc)
+        b_inh = 0.0 if cfg.lesion_inhibition else float(cfg.ode_beta_inh if beta_inh is None else beta_inh)
+
+        # Build symmetric CA1 Structural + Role Consensus coupling S_cons [B, K_a, K_a]
+        phi_c = self.Phi_sr[top_ids]                                      # [B, K_a, d]
+        S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2)).clamp(min=0.0)
+        if self.Psi_role is not None:
+            psi_c = self.Psi_role[top_ids].to(torch.float32)              # [B, K_a, S*K]
+            S_rl = torch.bmm(psi_c, psi_c.transpose(1, 2)).clamp(min=0.0)
+            S_raw = 0.5 * S_sr + 0.5 * S_rl
+        else:
+            S_raw = S_sr
+
+        eye_k = torch.eye(K_a, dtype=torch.float32, device=dev).unsqueeze(0)
+        S_raw = S_raw * (1.0 - eye_k)  # strict zero diagonal (pure cross-entity i != j)
+        deg_s = S_raw.sum(dim=2).clamp(min=1e-6)
+        inv_s = torch.rsqrt(deg_s)
+        S_norm = S_raw * inv_s.unsqueeze(2) * inv_s.unsqueeze(1)
+        # Symmetric E/I lateral matrix: re-entrant consensus excitation minus PV/SOM lateral inhibition!
+        W_lat = b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)
+        W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
+
+        v_a = torch.zeros_like(top_I)
+        settle_step = torch.full((B,), float(steps), dtype=torch.float32, device=dev)
+        settled_mask = torch.zeros(B, dtype=torch.bool, device=dev)
+        energy_trace: List[float] = []
+        e0_vec: Optional[torch.Tensor] = None
+
+        tol = float(cfg.ode_settle_tol)
+        for t_idx in range(steps):
+            r_a = torch.relu(v_a)
+            lat_drive = torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)
+            if record_trajectory or t_idx == 0:
+                e_vec = 0.5 * (r_a * r_a).sum(dim=1) - 0.5 * (r_a * lat_drive).sum(dim=1) - (top_I * r_a).sum(dim=1)
+                if t_idx == 0:
+                    e0_vec = e_vec
+                if record_trajectory:
+                    energy_trace.append(round(float(e_vec.mean().item()), 6))
+            dv = -v_a + top_I + lat_drive
+            v_next = v_a + h_dt * dv
+            if t_idx >= 2:
+                rel_chg = (v_next - v_a).norm(dim=1) / torch.clamp(v_next.norm(dim=1), min=1e-6)
+                newly = (~settled_mask) & (rel_chg < tol)
+                settle_step = torch.where(newly, torch.full_like(settle_step, float(t_idx + 1)), settle_step)
+                settled_mask = settled_mask | newly
+            v_a = v_next
+
+        r_end = torch.relu(v_a)
+        lat_end = torch.bmm(W_lat, r_end.unsqueeze(2)).squeeze(2)
+        e_end_vec = 0.5 * (r_end * r_end).sum(dim=1) - 0.5 * (r_end * lat_end).sum(dim=1) - (top_I * r_end).sum(dim=1)
+        if record_trajectory:
+            energy_trace.append(round(float(e_end_vec.mean().item()), 6))
+
+        # Dynamical Winner Dominance confidence c_att = (r_(1) - r_(2)) / (r_(1) + mean(r) + eps)
+        r_sorted, _ = torch.sort(r_end, dim=1, descending=True)
+        r1 = r_sorted[:, 0]
+        r2 = r_sorted[:, 1] if K_a >= 2 else torch.zeros_like(r1)
+        r_mean = r_end.mean(dim=1)
+        winner_dom = (r1 - r2) / (r1 + r_mean + 1e-4)
+
+        v_full = I_in.clone()
+        v_full.scatter_(1, top_ids, v_a)
+
+        # Non-collinear deviation & flip rate
+        num = (v_a * top_I).sum(dim=1, keepdim=True)
+        den = (top_I * top_I).sum(dim=1, keepdim=True).clamp(min=1e-12)
+        nonlin_dev = float(((v_a - (num / den) * top_I).norm(dim=1) / top_I.norm(dim=1).clamp(min=1e-12)).mean().item())
+        top1_flip_pct = float((top_I.argmax(dim=1) != v_a.argmax(dim=1)).to(torch.float32).mean().item() * 100.0)
+
+        info: Dict[str, Any] = {
+            "settling_time": settle_step.cpu().numpy(),
+            "winner_dominance": winner_dom.cpu().numpy(),
+            "static_margin": static_margin,
+            "static_top1": static_top1,
+            "energy_drop": (e0_vec - e_end_vec).cpu().numpy() if e0_vec is not None else np.zeros(B, dtype=np.float32),
+            "cohen_grossberg_energy_trace": energy_trace,
+            "nonlinear_non_collinear_deviation": round(nonlin_dev, 5),
+            "top1_attractor_flip_pct": round(top1_flip_pct, 2),
+        }
+        return v_full, I_in, info
+
+    # ------------------------------------------------------------------
+    # Region 4C: CLS 85/15 Out-of-Fold 3-Factor Local Plasticity (Zero Backprop!)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _consolidate_cls_oof_pc(self, all_triples: Sequence[Triple], *, seed: int = 42) -> None:
+        """Fit per-relation W_pc [K, 7] via CLS 85/15 OOF replay + PV divisive softmax + EB shrinkage."""
+        cfg = self.cls_cfg
+        dev = self.device
+        self.W_pc = self.prior_w.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
+        if cfg.lesion_inhibition:
+            self.W_pc[:, 6] = 0.0
+        if cfg.pc_epochs <= 0 or len(all_triples) < 100:
+            return
+
+        rng = np.random.default_rng(seed)
+        arr = np.asarray(all_triples, dtype=np.int32)
+        n_tot = len(arr)
+        perm = rng.permutation(n_tot)
+        n_core = int(round(0.85 * n_tot))
+        core_tr = [tuple(map(int, row)) for row in arr[perm[:n_core]]]
+        meta_tr = [tuple(map(int, row)) for row in arr[perm[n_core:]]]
+        if len(meta_tr) < 16:
+            return
+
+        # Build temporary OOF sub-model strictly on 85% train_core!
+        sub_cfg = CLSDynamicsConfig(**{k: getattr(cfg, k) for k in cfg.__dataclass_fields__})
+        sub_cfg.pc_epochs = 0
+        sub_cfg.slow_ode_ticks = max(24, cfg.slow_ode_ticks // 2)
+        sub_m = HPRCLSDynamics(self.N, self.M, sub_cfg)
+        sub_m.fit(core_tr, seed=seed, consolidate_pc=False)
+
+        # Build extended meta queries (both fwd + inv) and mask ALL train_core + meta siblings
+        known_all: Dict[Tuple[int, int], Set[int]] = {}
+        for h, r, t in all_triples:
+            known_all.setdefault((int(h), int(r)), set()).add(int(t))
+            known_all.setdefault((int(t), int(r) + self.M), set()).add(int(h))
+
+        meta_ext = [(h, r, t) for h, r, t in meta_tr] + [(t, r + self.M, h) for h, r, t in meta_tr]
+        if len(meta_ext) > int(cfg.pc_max_train_samples):
+            pick = rng.choice(len(meta_ext), size=int(cfg.pc_max_train_samples), replace=False)
+            meta_ext = [meta_ext[int(i)] for i in pick]
+
+        meta_arr = np.asarray(meta_ext, dtype=np.int32)
+        bs = int(cfg.pc_batch_size)
+        N = self.N
+        k_hard = min(8, max(1, N - 2))
+        k_rand = min(48, max(1, N - 2))
+        b_ar = torch.arange(bs, device=dev)
+        fp_l, fn_l, mn_l, r_l = [], [], [], []
+        g_rn = torch.Generator(device=dev)
+        g_rn.manual_seed(seed + 1337)
+
+        for s0 in range(0, len(meta_arr), bs):
+            s1 = min(len(meta_arr), s0 + bs)
+            B = s1 - s0
+            hb = torch.from_numpy(meta_arr[s0:s1, 0]).to(dev)
+            rb = torch.from_numpy(meta_arr[s0:s1, 1]).to(dev)
+            tb = torch.from_numpy(meta_arr[s0:s1, 2]).to(dev, dtype=torch.int64)
+            chans = sub_m.compute_dendritic_drives_gpu(hb, rb, t_loo_batch=None)
+            sc = torch.zeros((B, N), dtype=torch.float32, device=dev)
+            for i in range(NUM_CHANNELS):
+                sc.add_(chans[i], alpha=float(self.prior_w[i].item()))
+            bi = b_ar[:B]
+            sc[bi, tb] = -1e9
+            sc[bi, hb.to(torch.int64)] = -1e9
+            for j in range(B):
+                kn = known_all.get((int(meta_arr[s0 + j, 0]), int(meta_arr[s0 + j, 1])))
+                if kn:
+                    mids = [x for x in kn if x < N]
+                    if mids:
+                        sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+            top_v, hard_ids = torch.topk(sc, k=k_hard, dim=1)
+            rand_ids = torch.randint(0, N, (B, k_rand), generator=g_rn, device=dev, dtype=torch.int64)
+            neg_ids = torch.cat([hard_ids, rand_ids], dim=1)
+            neg_sc = torch.gather(sc, 1, neg_ids)
+            valid_neg = (neg_sc > -1e8).to(torch.float32)
+
+            fp_l.append(torch.stack([c[bi, tb] for c in chans], dim=1))
+            fn_l.append(torch.stack([torch.gather(c, 1, neg_ids) for c in chans], dim=2))
+            mn_l.append(valid_neg)
+            r_l.append(rb.to(torch.int64))
+
+        del sub_m
+        F_pos, F_neg, M_neg, R_all = torch.cat(fp_l, 0), torch.cat(fn_l, 0), torch.cat(mn_l, 0), torch.cat(r_l, 0)
+        has_v = (M_neg.sum(dim=1) > 0).to(torch.float32)
+        n_valid = has_v.sum().clamp(min=1.0)
+        homeo = float(cfg.pc_homeo_reg)
+        tau_eb = float(cfg.pc_tau_eb)
+
+        # Phase 1: Global cortical baseline w_glob (PV lateral divisive softmax, ZERO backprop!)
+        w_glob = self.prior_w.clone()
+        for ep in range(int(cfg.pc_epochs)):
+            eta = float(cfg.pc_lr) / (1.0 + 0.06 * ep)
+            v_pos = (F_pos * w_glob[None, :]).sum(dim=1, keepdim=True)
+            v_neg = (F_neg * w_glob[None, None, :]).sum(dim=2)
+            v_neg_m = torch.where(M_neg > 0.5, v_neg, torch.full_like(v_neg, -1e9))
+            logits = torch.cat([v_pos, v_neg_m], dim=1)
+            probs = torch.softmax(logits, dim=1)
+            p_pos = probs[:, 0:1]
+            p_neg = probs[:, 1:] * M_neg
+            drive = (1.0 - p_pos) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)
+            g_mean = (drive * has_v[:, None]).sum(dim=0) / n_valid
+            w_glob = w_glob + eta * (g_mean - homeo * (w_glob - self.prior_w))
+            if not cfg.lesion_inhibition:
+                # Strict Dale's Law!
+                w_glob[:6].clamp_(0.0, 8.0)
+                w_glob[6].clamp_(-8.0, 0.0)
+            else:
+                w_glob[6] = 0.0
+
+        # Phase 2: Per-relation cortical specialization with Empirical-Bayes shrinkage tau_eb=25
+        # Strictly uses identical homeo_reg = cfg.pc_homeo_reg (0.05)!
+        self.W_pc = w_glob.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
+        rel_counts = torch.zeros(self.K, dtype=torch.float32, device=dev)
+        rel_counts.index_add_(0, R_all, has_v)
+        for ep in range(int(cfg.pc_epochs)):
+            eta = float(cfg.pc_lr) / (1.0 + 0.06 * ep)
+            W_r = self.W_pc[R_all]
+            v_pos = (F_pos * W_r).sum(dim=1, keepdim=True)
+            v_neg = (F_neg * W_r.unsqueeze(1)).sum(dim=2)
+            v_neg_m = torch.where(M_neg > 0.5, v_neg, torch.full_like(v_neg, -1e9))
+            logits = torch.cat([v_pos, v_neg_m], dim=1)
+            probs = torch.softmax(logits, dim=1)
+            p_pos = probs[:, 0:1]
+            p_neg = probs[:, 1:] * M_neg
+            drive = ((1.0 - p_pos) * F_pos - (p_neg.unsqueeze(2) * F_neg).sum(dim=1)) * has_v[:, None]
+            g_sum = torch.zeros_like(self.W_pc)
+            g_sum.index_add_(0, R_all, drive)
+            self.W_pc = self.W_pc + eta * (
+                g_sum / (rel_counts[:, None] + tau_eb) - homeo * (self.W_pc - w_glob[None, :])
+            )
+            if not cfg.lesion_inhibition:
+                self.W_pc[:, :6].clamp_(0.0, 8.0)
+                self.W_pc[:, 6].clamp_(-8.0, 0.0)
+            else:
+                self.W_pc[:, 6] = 0.0
+
+    # ------------------------------------------------------------------
+    # Full t=0 Self-Organization Fit (ZERO qr/eigh/cholesky/inv/backprop!)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def fit(
+        self,
+        triples: Sequence[Triple],
+        *,
+        seed: int = 42,
+        consolidate_pc: bool = True,
+    ) -> "HPRCLSDynamics":
+        self._sync()
+        t0 = time.perf_counter()
+        clean_tr = [(int(h), int(r), int(t)) for h, r, t in triples]
+        self.ca3.encode_triples(clean_tr)
+        self._consolidated_edges = set(clean_tr)
+        self._recent_wake_edges = []
+        self._recent_wake_surprises = []
+        self.ent_novelty_tag = torch.zeros(self.N, dtype=torch.float32, device=self.device)
+
+        P_sym, deg_w = self._build_p_sym_sparse()
+        self.ent_deg_w = deg_w
+
+        # Region 2: Local Oja map + Local Homeostatic Delta-Rule Slow Synapses + CA1 Role
+        self._evolve_oja_cognitive_map(P_sym, warm_start=False, seed=seed)
+        tri_ext = self.ca3.d_triples_ext.to(torch.int64)
+        self.T_slow, self.hom_slow, base_pe = self._local_delta_velocity_ode(
+            tri_ext,
+            T_init=None,
+            T_anchor=None,
+            n_ticks=self.cls_cfg.slow_ode_ticks,
+            eta=self.cls_cfg.slow_eta,
+            elig_decay=self.cls_cfg.slow_elig_decay,
+            ridge=self.cls_cfg.velocity_ridge,
+            pe_gated=False,
+        )
+        # Recompute post-fit baseline prediction error on consolidated graph
+        _, _, post_pe = self._local_delta_velocity_ode(
+            tri_ext, T_init=self.T_slow, n_ticks=0, pe_gated=False
+        )
+        self.baseline_pe = post_pe
+        self.T_fast = torch.zeros_like(self.T_slow)
+        self.hom_fast = self.hom_slow.clone()
+        self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_ext, update_slow_protos=True)
+
+        # Region 1 & 3: Local Hebbian W_RR± & Compact O(K^2) Binary Algebra
+        self.ca3.learn_local_wrr(mu_head=self.mu_head_slow, mu_tail=self.mu_tail_slow)
+        self.pfc_bg.learn_binary_algebra()
+        self._pack_binary_algebra_tensor()
+
+        # Region 4: CLS 85/15 OOF 3-Factor Local Cortical PC
+        if consolidate_pc:
+            self._consolidate_cls_oof_pc(clean_tr, seed=seed)
+
+        self._sync()
+        self.dynamics_log["total_train_sec"] = round(time.perf_counter() - t0, 3)
+        self.dynamics_log["baseline_pe"] = round(self.baseline_pe, 5)
+        return self
+
+    # ------------------------------------------------------------------
+    # WAKE PHASE: Rapid Episodic Encoding + Local Nyström + PE-Gated Fast Synapses
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def wake_ingest(
+        self,
+        new_num_entities: int,
+        new_edges: Sequence[Triple],
+        deleted_edges: Sequence[Triple] = (),
+        *,
+        disjoint_graph: bool = False,
+        remap_local_dynamics: bool = False,
+        seed: int = 42,
+    ) -> Dict[str, Any]:
+        """Biological WAKE stage: fast episodic storage + PE-gated fast synaptic plasticity!
+
+        Does NOT overwrite slow neocortical synapses (T_slow, mu_slow, V_grid) during Wake!
+        Computes endogenous Sleep Pressure S_press = w_pe * max(0, pe - pe_0) + w_div * D_fs.
+        """
+        self._sync()
+        t0 = time.perf_counter()
+        dev = self.device
+        cfg = self.cls_cfg
+        old_N = self.N
+        N_new = int(new_num_entities) if disjoint_graph else max(old_N, int(new_num_entities))
+        self.N = N_new
+
+        # 1. CA3 Rapid Episodic Writes & Live Retractions (100% deletion hygiene!)
+        if disjoint_graph:
+            self.ca3.N = N_new
+            clean_new = [(int(h), int(r), int(t)) for h, r, t in new_edges]
+            self.ca3.encode_triples(clean_new)
+            self._consolidated_edges = set(clean_new)
+            self._recent_wake_edges = []
+            self.ent_novelty_tag = torch.zeros(N_new, dtype=torch.float32, device=dev)
+
+            saved_mu_t = self.mu_tail_slow.clone() if self.mu_tail_slow is not None else None
+            saved_mu_h = self.mu_head_slow.clone() if self.mu_head_slow is not None else None
+            saved_sp = self.role_spec_slow.clone() if self.role_spec_slow is not None else None
+            saved_hom = self.hom_slow.clone() if self.hom_slow is not None else None
+
+            P_sym, deg_w = self._build_p_sym_sparse()
+            self.ent_deg_w = deg_w
+            self._evolve_oja_cognitive_map(P_sym, warm_start=False, seed=seed)
+            self._evolve_ca1_role_fields(P_sym, update_slow_protos=False)
+            if saved_mu_t is not None:
+                self.mu_tail_slow = saved_mu_t
+                self.mu_tail_fast = saved_mu_t.clone()
+            if saved_mu_h is not None:
+                self.mu_head_slow = saved_mu_h
+            if saved_sp is not None:
+                self.role_spec_slow = saved_sp
+                self.role_spec_fast = saved_sp.clone()
+            if saved_hom is not None:
+                self.hom_slow = saved_hom
+                self.hom_fast = saved_hom.clone()
+
+            if remap_local_dynamics:
+                # Pure local homeostatic Delta-Rule ODE on G_2 support edges (ZERO cholesky/qr/eigh!)
+                tri_ext = self.ca3.d_triples_ext.to(torch.int64)
+                self.T_slow, hom2, _ = self._local_delta_velocity_ode(
+                    tri_ext,
+                    T_init=None,
+                    T_anchor=None,
+                    n_ticks=cfg.slow_ode_ticks,
+                    eta=cfg.slow_eta,
+                    elig_decay=cfg.slow_elig_decay,
+                    ridge=cfg.velocity_ridge,
+                    pe_gated=False,
+                )
+                self.T_fast = torch.zeros_like(self.T_slow)
+                if saved_hom is None:
+                    self.hom_slow = hom2
+                    self.hom_fast = hom2.clone()
+            else:
+                self.T_slow = None
+                self.T_fast = None
+
+            self._sync()
+            return {"wake_sec": round(time.perf_counter() - t0, 4), "disjoint": True, "sleep_pressure": 0.0}
+
+        # Streaming Wake on evolving graph
+        self.ca3.N = N_new
+        for h, r, t in deleted_edges:
+            e = (int(h), int(r), int(t))
+            self.ca3.stream_delete(*e)
+            self._consolidated_edges.discard(e)
+        clean_new = [(int(h), int(r), int(t)) for h, r, t in new_edges]
+        for h, r, t in clean_new:
+            self.ca3.stream_insert(h, r, t)
+        self.ca3.sync_gpu()
+
+        # Identify brand-new / previously isolated entities & tag them with early-LTP novelty nu=1.0!
+        old_deg_cpu = self.ent_deg_w.cpu().numpy() if self.ent_deg_w is not None else np.zeros(old_N, dtype=np.float32)
+        unseen_mask = torch.zeros(N_new, dtype=torch.bool, device=dev)
+        if old_N > 0:
+            unseen_mask[:old_N] = torch.from_numpy(old_deg_cpu <= 1e-12).to(dev)
+        if N_new > old_N:
+            unseen_mask[old_N:] = True
+
+        if self.ent_novelty_tag.shape[0] < N_new:
+            nt = torch.zeros(N_new, dtype=torch.float32, device=dev)
+            nt[: self.ent_novelty_tag.shape[0]] = self.ent_novelty_tag
+            self.ent_novelty_tag = nt
+
+        # Mark newly active entities & heavily edited endpoints with novelty tag (label-free!)
+        if clean_new:
+            ep_arr = np.asarray(clean_new, dtype=np.int64)
+            touched_ents = torch.unique(torch.from_numpy(np.concatenate([ep_arr[:, 0], ep_arr[:, 2]])).to(dev))
+            touched_ents = touched_ents[(touched_ents >= 0) & (touched_ents < N_new)]
+            # Unseen entities get full early-LTP tag 1.0; existing entities touched by new edges get gentle bump
+            new_unseen = unseen_mask.clone()
+            self.ent_novelty_tag[new_unseen] = 1.0
+            # Existing entities remain primarily anchored to slow synapses (tag capped <= 0.15)
+            old_touched = touched_ents[~new_unseen[touched_ents]]
+            if old_touched.numel() > 0:
+                self.ent_novelty_tag[old_touched] = torch.clamp(self.ent_novelty_tag[old_touched] + 0.08, max=0.15)
+
+        P_sym, deg_w = self._build_p_sym_sparse()
+        self.ent_deg_w = deg_w
+
+        # 2. Local Dendritic Nyström Projection for unseen entities onto frozen Oja cognitive map
+        if bool(unseen_mask.any().item()) and self.V_grid is not None and self.Phi_grid is not None and self.Phi_sr is not None:
+            d = self.d
+            V_ext = torch.zeros((N_new, d), dtype=torch.float32, device=dev)
+            V_ext[:old_N] = self.V_grid[:old_N]
+            Phi_ext = torch.zeros((N_new, d), dtype=torch.float32, device=dev)
+            Phi_ext[:old_N] = self.Phi_grid[:old_N]
+            SR_ext = torch.zeros((N_new, d), dtype=torch.float32, device=dev)
+            SR_ext[:old_N] = self.Phi_sr[:old_N]
+            V_ext[unseen_mask] = 0.0
+            Phi_ext[unseen_mask] = 0.0
+            SR_ext[unseen_mask] = 0.0
+
+            for _ in range(2):
+                v_prop = torch.sparse.mm(P_sym, V_ext)
+                phi_prop = torch.sparse.mm(P_sym, Phi_ext)
+                sr_prop = torch.sparse.mm(P_sym, SR_ext)
+                vn = v_prop.norm(dim=1, keepdim=True)
+                pn = phi_prop.norm(dim=1, keepdim=True)
+                sn = sr_prop.norm(dim=1, keepdim=True)
+                V_ext = torch.where((unseen_mask & (vn.squeeze(1) > 1e-8))[:, None], v_prop / torch.clamp(vn, min=1e-12), V_ext)
+                Phi_ext = torch.where((unseen_mask & (pn.squeeze(1) > 1e-8))[:, None], phi_prop / torch.clamp(pn, min=1e-12), Phi_ext)
+                SR_ext = torch.where((unseen_mask & (sn.squeeze(1) > 1e-8))[:, None], sr_prop / torch.clamp(sn, min=1e-12), SR_ext)
+
+            self.V_grid = V_ext
+            self.Phi_grid = Phi_ext
+            self.Phi_sr = SR_ext
+
+        # 3. Update local CA1 role vectors Psi_role ONCE (keeping slow cortical prototypes mu_tail_slow FROZEN!)
+        tri_new_ext = self._gather_ext_edges_tensor(clean_new)
+        mu_tf, _, sp_f = self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_new_ext, update_slow_protos=False)
+
+        # 4. WAKE Fast Hippocampal Synaptic Plasticity (BCM Sliding-Threshold PE-Gated, tau_f << tau_s!)
+        wake_pe = self.baseline_pe
+        bcm_theta = float(self.baseline_pe) + float(cfg.pe_gate_theta_offset)
+        if tri_new_ext.numel() > 0:
+            if not cfg.lesion_wake_fast:
+                self.T_fast, hom_w, wake_pe = self._local_delta_velocity_ode(
+                    tri_new_ext,
+                    T_init=self.T_fast,
+                    T_anchor=self.T_slow,
+                    n_ticks=cfg.fast_ode_ticks,
+                    eta=cfg.fast_eta,
+                    elig_decay=0.35,
+                    ridge=cfg.velocity_ridge,
+                    pe_gated=True,
+                    pe_alpha=cfg.pe_gate_alpha,
+                    pe_theta=bcm_theta,
+                    fast_decay=cfg.fast_decay,
+                )
+                has_w = hom_w > 1e-6
+                if self.hom_fast is None:
+                    self.hom_fast = self.hom_slow.clone()
+                self.hom_fast = torch.where(has_w, 0.35 * self.hom_fast + 0.65 * hom_w, self.hom_fast)
+
+                # Fast role prototype trace (updated purely on recent Wake episodes; slow mu_tail_slow untouched!)
+                has_r = mu_tf.norm(dim=1) > 1e-6
+                if self.mu_tail_fast is None:
+                    self.mu_tail_fast = self.mu_tail_slow.clone()
+                    self.role_spec_fast = self.role_spec_slow.clone()
+                blended = 0.25 * self.mu_tail_fast + 0.75 * mu_tf
+                blended = blended / torch.clamp(blended.norm(dim=1, keepdim=True), min=1e-12)
+                self.mu_tail_fast = torch.where(has_r[:, None], blended, self.mu_tail_fast)
+                self.role_spec_fast = torch.where(has_r, 0.25 * self.role_spec_fast + 0.75 * sp_f, self.role_spec_fast)
+            else:
+                _, _, wake_pe = self._local_delta_velocity_ode(
+                    tri_new_ext, T_init=self.T_slow, n_ticks=0, pe_gated=False
+                )
+
+            self._recent_wake_edges.extend(clean_new)
+            self._recent_wake_surprises.extend([wake_pe] * len(clean_new))
+
+        # 5. Compute Endogenous Process-S Sleep Pressure (label-free, zero eigendecomposition!)
+        pe_surplus = max(0.0, wake_pe - self.baseline_pe)
+        if self.T_slow is not None and self.T_fast is not None:
+            div_fs = float(self.T_fast.norm().item() / max(1e-6, float(self.T_slow.norm().item())))
+        else:
+            div_fs = 0.0
+        n_unseen = int(unseen_mask.sum().item())
+        self.wake_waves_since_sleep += 1
+        # Accumulate Process-S Sleep Pressure monotonically across wakes until Sleep discharges it!
+        self.sleep_pressure = float(
+            self.sleep_pressure
+            + float(cfg.sleep_pe_weight) * pe_surplus
+            + float(cfg.sleep_div_weight) * div_fs
+        )
+        should_sleep = (not cfg.lesion_sleep_replay) and (self.sleep_pressure > float(cfg.sleep_threshold))
+
+        self._sync()
+        return {
+            "wake_sec": round(time.perf_counter() - t0, 4),
+            "n_unseen_entities": n_unseen,
+            "wake_pe": round(wake_pe, 5),
+            "pe_surplus": round(pe_surplus, 5),
+            "fast_slow_divergence": round(div_fs, 5),
+            "sleep_pressure": round(self.sleep_pressure, 5),
+            "should_sleep": bool(should_sleep),
+        }
+
+    # ------------------------------------------------------------------
+    # SLEEP PHASE: Spontaneous CA3 SWR Interleaved Replay + Warm Oja Relaxation + SHY!
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def sleep_consolidate(self, *, seed: int = 42) -> Dict[str, Any]:
+        """Biological SLEEP stage: CA3 interleaved old+new SWR replay consolidates slow circuits!
+
+        1. Warm-started local Oja cognitive map relaxation (unifies old & new entities smoothly).
+        2. Interleaved SWR Replay Buffer: mixes consolidated old anchor episodes (protecting
+           long-term memory against catastrophic forgetting!) with recent Wake episodes.
+        3. Slow Neocortical Consolidation (tau_s): updates T_slow, hom_slow, mu_tail_slow.
+        4. Synaptic Homeostasis Downscaling (SHY; Tononi & Cirelli 2014): downscales T_fast
+           and anneals early-LTP entity novelty tags, discharging Process-S sleep pressure.
+        Cortical rules C, W_RR±, and W_pc remain 100% FROZEN (no full retraining!).
+        """
+        self._sync()
+        t0 = time.perf_counter()
+        cfg = self.cls_cfg
+        if cfg.lesion_sleep_replay:
+            return {"sleep_sec": 0.0, "skipped_lesion": True}
+
+        rng = np.random.default_rng(seed + self.sleep_count * 17)
+        live_set = self.ca3._triples_set
+        old_anchors = [e for e in self._consolidated_edges if e in live_set]
+        new_wake = [e for e in self._recent_wake_edges if e in live_set]
+
+        # 1. Warm-started local Oja cognitive map consolidation (ZERO qr/eigh!)
+        P_sym, deg_w = self._build_p_sym_sparse()
+        self.ent_deg_w = deg_w
+        ortho_err = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
+
+        # 2. Construct Interleaved SWR Replay Buffer balancing Old Anchors vs New Wake Episodes!
+        #    Give old anchors balanced replay weight so huge new waves cannot drown out t=0 memories!
+        n_old = len(old_anchors)
+        n_new = len(new_wake)
+        replay_edges: List[Triple] = []
+        replay_w: List[float] = []
+        if n_old > 0 and n_new > 0:
+            # Target balanced replay mass (cfg.sleep_old_anchor_frac on old, remainder on new)
+            w_old_each = float(cfg.sleep_old_anchor_frac) * (n_old + n_new) / float(n_old)
+            w_new_each = (1.0 - float(cfg.sleep_old_anchor_frac)) * (n_old + n_new) / float(n_new)
+            replay_edges = old_anchors + new_wake
+            replay_w = [w_old_each] * n_old + [w_new_each] * n_new
+        else:
+            replay_edges = list(live_set)
+            replay_w = [1.0] * len(replay_edges)
+
+        tri_rep = self._gather_ext_edges_tensor(replay_edges)
+        w_rep = torch.tensor(replay_w + replay_w, dtype=torch.float32, device=self.device)
+
+        # 3. Slow Neocortical Consolidation (warm-started from T_slow, ZERO cholesky/inv!)
+        #    Note: after Oja basis rotation, re-settle T_slow via local homeostatic Delta-Rule ODE
+        #    on the interleaved SWR replay buffer!
+        self.T_slow, self.hom_slow, _ = self._local_delta_velocity_ode(
+            tri_rep,
+            T_init=self.T_slow,
+            T_anchor=None,
+            n_ticks=cfg.sleep_ode_ticks,
+            eta=cfg.slow_eta,
+            elig_decay=cfg.slow_elig_decay,
+            ridge=cfg.velocity_ridge,
+            edge_weights=w_rep,
+            pe_gated=False,
+        )
+        # Update slow role prototypes on interleaved SWR replay!
+        self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_rep, edge_weights=w_rep, update_slow_protos=True)
+
+        # Update baseline PE post-consolidation
+        _, _, post_pe = self._local_delta_velocity_ode(tri_rep, T_init=self.T_slow, n_ticks=0, pe_gated=False)
+        self.baseline_pe = post_pe
+
+        # 4. Synaptic Homeostasis Downscaling (SHY) + Discharge Sleep Pressure!
+        if self.T_fast is not None:
+            self.T_fast.mul_(float(cfg.shy_downscale))
+        if self.hom_slow is not None:
+            self.hom_fast = self.hom_slow.clone()
+        if self.mu_tail_slow is not None:
+            self.mu_tail_fast = self.mu_tail_slow.clone()
+            self.role_spec_fast = self.role_spec_slow.clone()
+
+        # Promote consolidated Wake memories into permanent CA3 anchor set & anneal novelty tags!
+        self._consolidated_edges = set(live_set)
+        self._recent_wake_edges = []
+        self._recent_wake_surprises = []
+        self.ent_novelty_tag.mul_(float(cfg.sleep_tag_decay))
+        self.sleep_pressure = 0.0
+        self.sleep_count += 1
+        self.wake_waves_since_sleep = 0
+
+        self._sync()
+        return {
+            "sleep_sec": round(time.perf_counter() - t0, 4),
+            "n_old_anchors_replayed": n_old,
+            "n_new_wake_replayed": n_new,
+            "oja_ortho_err": round(ortho_err, 8),
+            "post_sleep_pe": round(self.baseline_pe, 5),
+            "total_sleeps": self.sleep_count,
+        }
+
+    # ------------------------------------------------------------------
+    # Filtered Evaluation (Both Attractor ODE & Pre-ODE Static + Calibration!)
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def evaluate_filtered_gpu(
+        self,
+        test_triples: Sequence[Triple] | np.ndarray,
+        all_true: Mapping[Tuple[int, int], Iterable[int]],
+        *,
+        batch_size: int = 128,
+        noise_std: float = 0.0,
+        noise_seed: int = 42,
+        tie_mode: str = "realistic",  # "realistic" (1+gt+0.5*eq) or "pessimistic" (1+gt+eq, ULTRA!)
+        return_details: bool = False,
+    ) -> Dict[str, Any]:
+        """Evaluate both settled coupled E/I Attractor ODE and pre-ODE linear drive on identical queries."""
+        te = np.ascontiguousarray(test_triples, dtype=np.int32)
+        n_test = len(te)
+        if n_test == 0:
+            return {"ode": {"MRR": 0.0, "Hits@1": 0.0, "Hits@10": 0.0}, "static": {"MRR": 0.0, "Hits@1": 0.0, "Hits@10": 0.0}}
+        dev = self.device
+        N = self.ca3.N
+        d_h = torch.from_numpy(np.ascontiguousarray(te[:, 0])).to(dev)
+        d_r = torch.from_numpy(np.ascontiguousarray(te[:, 1])).to(dev)
+        d_t = torch.from_numpy(np.ascontiguousarray(te[:, 2])).to(dev, dtype=torch.int64)
+
+        ranks_ode = np.empty(n_test, dtype=np.float64)
+        ranks_pre = np.empty(n_test, dtype=np.float64)
+        settle_all = np.empty(n_test, dtype=np.float32)
+        wdom_all = np.empty(n_test, dtype=np.float32)
+        smarg_all = np.empty(n_test, dtype=np.float32)
+        stop1_all = np.empty(n_test, dtype=np.float32)
+        sample_traj: Dict[str, Any] = {}
+
+        self._sync()
+        t0 = time.perf_counter()
+        for b_i, s0 in enumerate(range(0, n_test, batch_size)):
+            s1 = min(n_test, s0 + batch_size)
+            B = s1 - s0
+            v_ode, i_pre, info = self.relax_cortical_attractor_gpu(
+                d_h[s0:s1],
+                d_r[s0:s1],
+                noise_std=noise_std,
+                noise_seed=(noise_seed + b_i) if noise_std > 0.0 else None,
+                record_trajectory=(s0 == 0),
+            )
+            if s0 == 0:
+                sample_traj = {
+                    "cohen_grossberg_energy_trace": info["cohen_grossberg_energy_trace"],
+                    "nonlinear_non_collinear_deviation": info["nonlinear_non_collinear_deviation"],
+                    "top1_attractor_flip_pct": info["top1_attractor_flip_pct"],
+                }
+            settle_all[s0:s1] = info["settling_time"]
+            wdom_all[s0:s1] = info["winner_dominance"]
+            smarg_all[s0:s1] = info["static_margin"]
+            stop1_all[s0:s1] = info["static_top1"]
+
+            bi = torch.arange(B, device=dev)
+            tgt = d_t[s0:s1]
+            for sc_mat, out_ranks in ((v_ode, ranks_ode), (i_pre, ranks_pre)):
+                sc = sc_mat.clone()
+                ts = sc[bi, tgt].clone()
+                for j in range(B):
+                    known = all_true.get((int(te[s0 + j, 0]), int(te[s0 + j, 1])))
+                    if known:
+                        t_j = int(te[s0 + j, 2])
+                        mids = [int(x) for x in known if int(x) != t_j and int(x) < N]
+                        if mids:
+                            sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+                sc[bi, tgt] = ts
+                gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
+                eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+                eq_w = 1.0 if tie_mode == "pessimistic" else 0.5
+                out_ranks[s0:s1] = (1.0 + gt + eq_w * eq).cpu().numpy()
+
+        self._sync()
+        eval_sec = round(time.perf_counter() - t0, 4)
+
+        def _pack(r_arr: np.ndarray) -> Dict[str, float]:
+            return {
+                "MRR": round(float((1.0 / r_arr).mean()), 6),
+                "Hits@1": round(float((r_arr <= 1.0).mean() * 100.0), 3),
+                "Hits@3": round(float((r_arr <= 3.0).mean() * 100.0), 3),
+                "Hits@10": round(float((r_arr <= 10.0).mean() * 100.0), 3),
+                "eval_sec": eval_sec,
+            }
+
+        res: Dict[str, Any] = {
+            "ode": _pack(ranks_ode),
+            "static": _pack(ranks_pre),
+            "sample_traj": sample_traj,
+        }
+        if return_details:
+            res["ranks_ode"] = ranks_ode
+            res["ranks_static"] = ranks_pre
+            res["settling_time"] = settle_all
+            res["winner_dominance"] = wdom_all
+            res["static_margin"] = smarg_all
+            res["static_top1"] = stop1_all
+        return res
+
+    # ------------------------------------------------------------------
+    # Native Superficial Prediction-Error Contradiction Audit
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def audit_contradiction_scores_gpu(self, triples: Sequence[Triple], *, batch_size: int = 128) -> np.ndarray:
+        """Compute native cortical contradiction scores (higher = more likely corrupted/contradictory)."""
+        arr = np.ascontiguousarray(triples, dtype=np.int32)
+        n = len(arr)
+        dev = self.device
+        out = np.empty(n, dtype=np.float64)
+        for s0 in range(0, n, batch_size):
+            s1 = min(n, s0 + batch_size)
+            B = s1 - s0
+            hb = torch.from_numpy(arr[s0:s1, 0]).to(dev)
+            rb = torch.from_numpy(arr[s0:s1, 1]).to(dev)
+            tb = torch.from_numpy(arr[s0:s1, 2]).to(dev, dtype=torch.int64)
+            bi = torch.arange(B, device=dev)
+            chans = self.compute_dendritic_drives_gpu(hb, rb, t_loo_batch=tb)
+            W = self.W_pc[rb.to(torch.int64)]
+            # Excitatory support minus inhibitory violation at target t
+            exc = torch.zeros(B, dtype=torch.float32, device=dev)
+            for i in range(6):
+                exc.add_(chans[i][bi, tb] * W[:, i])
+            inh = chans[6][bi, tb] * (-W[:, 6])  # positive when inhibitory interneurons fire!
+            # Contradiction score = inhibition penalty - excitatory support
+            out[s0:s1] = (inh - exc).cpu().numpy()
+        return out
