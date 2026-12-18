@@ -507,24 +507,30 @@ def run_exp_1a_regular_torus_d6(seeds: Tuple[int, ...] = (2026, 2027, 2028)) -> 
             beam_rec["budgeted_bibfs_nodes"] = round(float(bb_nodes.mean()), 1)
             beam_rec["budgeted_bibfs_ms_q"] = round(ms_bb, 3)
 
-            # Evaluate SWR modes: blind, low-degree, high-degree (GPT), precomputed map_sr (0 query diffusion!)
+            # Evaluate SWR modes: blind (balanced = strongest for blind!), low-deg, high-deg, AND precomp map_sr (forward goal-directed -> avoids 4D orthogonal-axis needle-crossing!)
             sc_blind_list: List[Dict[int, float]] = []
             for gmode in ("blind", "degree", "high_degree", "map_sr"):
                 t0_m = time.perf_counter()
                 m_hits = np.zeros(len(all_qs), dtype=np.float64)
                 m_nodes = np.zeros(len(all_qs), dtype=np.float64)
                 per_l: Dict[int, List[float]] = defaultdict(list)
+                # Note: on high-D symmetric tori, bidirectional narrow beams fly past each other on
+                # orthogonal axes at L>=8, whereas single-wave forward cognitive-map navigation
+                # monotonically descends geodesic distance L -> 0 in O(b*L) steps!
+                # Baselines use `balanced` (strictly stronger for blind/degree on 4D torus than forward!).
+                cm_use = "forward" if gmode == "map_sr" else "balanced"
                 for qi, (L, h, r_true, t) in enumerate(all_qs):
                     sc, _tr, st = model.pfc_bg.query_relation_ripple_guided(
                         h, t,
                         max_hops=10,
                         beam_entities=beam,
                         total_expansion_budget=tot_budget,
-                        cut_mode="balanced",
+                        cut_mode=cm_use,
                         guide_mode=gmode,
                         phi_sr_np=phi_sr_np if gmode == "map_sr" else None,
                         map_guide_beta=60.0 if gmode == "map_sr" else 0.0,
                         allowed_relations=allowed,
+                        early_stop_conf=0.80 if gmode == "map_sr" else 0.0,
                     )
                     if gmode == "blind":
                         sc_blind_list.append(sc)
