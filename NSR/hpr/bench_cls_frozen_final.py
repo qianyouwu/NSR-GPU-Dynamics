@@ -70,7 +70,7 @@ def _git_metadata() -> Dict[str, Any]:
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ROOT), text=True).strip()
         short = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=str(ROOT), text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=str(ROOT), text=True).strip())
+        dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "-uno"], cwd=str(ROOT), text=True).strip())
     except Exception:
         commit, short, dirty = "unknown", "unknown", True
     return {"git_commit": commit, "git_short": short, "git_dirty": dirty}

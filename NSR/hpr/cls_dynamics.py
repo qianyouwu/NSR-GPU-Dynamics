@@ -220,6 +220,8 @@ class HPRCLSDynamics:
         self._cons_seen_mask: Optional[torch.Tensor] = None
         self._cons_n_edges: int = 0
         self._cons_Psi_role: Optional[torch.Tensor] = None
+        self._cons_Phi_grid: Optional[torch.Tensor] = None
+        self._cons_Phi_sr: Optional[torch.Tensor] = None
 
         # Region 3: GPU Sparse-Tensor Binary Composition Algebra
         self.d_c_r1: Optional[torch.Tensor] = None
@@ -1211,16 +1213,21 @@ class HPRCLSDynamics:
         n_orig = len(edges)
         tri = self._gather_ext_edges_tensor(edges)
         eh, er, et = tri[:, 0], tri[:, 1], tri[:, 2]
-        N_cur = int(self.Phi_grid.shape[0])
-        in_rng = (eh >= 0) & (eh < N_cur) & (et >= 0) & (et < N_cur)
         if use_consolidated_snapshot and self._cons_seen_mask is not None:
-            N_c = int(self._cons_seen_mask.shape[0])
-            in_rng = in_rng & (eh < N_c) & (et < N_c)
-            old_seen = self._cons_seen_mask
+            phi_g_ref = self._cons_Phi_grid if self._cons_Phi_grid is not None else self.Phi_grid
+            phi_sr_ref = self._cons_Phi_sr if self._cons_Phi_sr is not None else self.Phi_sr
             psi_ref = self._cons_Psi_role if self._cons_Psi_role is not None else self.Psi_role
+            old_seen = self._cons_seen_mask
+            N_cur = int(phi_g_ref.shape[0])
+            N_c = int(old_seen.shape[0])
+            in_rng = (eh >= 0) & (eh < N_cur) & (et >= 0) & (et < N_cur) & (eh < N_c) & (et < N_c)
         else:
-            old_seen = (self.ent_deg_w > 1e-12) if self.ent_deg_w is not None else torch.ones(N_cur, dtype=torch.bool, device=dev)
+            phi_g_ref = self.Phi_grid
+            phi_sr_ref = self.Phi_sr
             psi_ref = self.Psi_role
+            N_cur = int(phi_g_ref.shape[0])
+            old_seen = (self.ent_deg_w > 1e-12) if self.ent_deg_w is not None else torch.ones(N_cur, dtype=torch.bool, device=dev)
+            in_rng = (eh >= 0) & (eh < N_cur) & (et >= 0) & (et < N_cur)
         n_seen_lim = int(old_seen.shape[0])
         eh_c = torch.clamp(eh, 0, min(N_cur, n_seen_lim) - 1)
         et_c = torch.clamp(et, 0, min(N_cur, n_seen_lim) - 1)
@@ -1231,12 +1238,12 @@ class HPRCLSDynamics:
         for c0 in range(0, len(eh), chunk):
             c1 = min(len(eh), c0 + chunk)
             hc, rc, tc = eh_c[c0:c1], er[c0:c1], et_c[c0:c1]
-            xh = self.Phi_grid[hc]
-            xt = self.Phi_grid[tc]
+            xh = phi_g_ref[hc]
+            xt = phi_g_ref[tc]
             yh = torch.bmm(xh.unsqueeze(1), self.T_slow[rc]).squeeze(1)
             yn = yh.norm(dim=1, keepdim=True)
             ec_m = torch.clamp(((yh / yn.clamp(min=1e-12)) * xt).sum(dim=1) * yn.squeeze(1).clamp(max=1.0), 0.0, 1.0)
-            sr_m = torch.clamp((self.Phi_sr[hc] * self.Phi_sr[tc]).sum(dim=1), 0.0, 1.0)
+            sr_m = torch.clamp((phi_sr_ref[hc] * phi_sr_ref[tc]).sum(dim=1), 0.0, 1.0)
             if self.hom_slow is not None:
                 sr_m = sr_m * self.hom_slow[rc]
             if psi_ref is not None and self.mu_tail_slow is not None and psi_ref.shape[0] >= min(N_cur, n_seen_lim):
@@ -1301,6 +1308,8 @@ class HPRCLSDynamics:
         self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
         self._cons_n_edges = max(1, len(self._consolidated_edges))
         self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
+        self._cons_Phi_grid = self.Phi_grid.clone() if self.Phi_grid is not None else None
+        self._cons_Phi_sr = self.Phi_sr.clone() if self.Phi_sr is not None else None
         # Record consolidated 70th-percentile CA1 Comparator noise floor (<1 ms!)
         cons_surp_vec = self._compute_ca1_comparator_surprise(
             clean_tr[: min(4096, len(clean_tr))], use_consolidated_snapshot=True, return_per_edge=True
@@ -1406,6 +1415,8 @@ class HPRCLSDynamics:
             self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
             self._cons_n_edges = max(1, len(self._consolidated_edges))
             self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
+            self._cons_Phi_grid = self.Phi_grid.clone() if self.Phi_grid is not None else None
+            self._cons_Phi_sr = self.Phi_sr.clone() if self.Phi_sr is not None else None
             self._sync()
             return {"wake_sec": round(time.perf_counter() - t0, 4), "disjoint": True, "sleep_pressure": 0.0}
 
@@ -1556,7 +1567,7 @@ class HPRCLSDynamics:
             self.sleep_pressure = float(self.sleep_pressure * math.exp(-float(dt_phys) / float(cfg.sleep_time_decay_tau)))
 
         add_excess_sum = float(np.maximum(0.0, surp_add_vec - float(self.baseline_ca1_surprise)).sum()) if len(surp_add_vec) > 0 else 0.0
-        del_mismatch_sum = float(np.maximum(0.0, 1.0 - surp_del_vec).sum()) if len(surp_del_vec) > 0 else 0.0
+        del_mismatch_sum = float((0.5 + 0.5 * np.maximum(0.0, 1.0 - surp_del_vec)).sum()) if len(surp_del_vec) > 0 else 0.0
         delta_press_add = float(cfg.sleep_add_gain) * add_excess_sum / float(n_cons_fixed)
         delta_press_del = float(cfg.sleep_del_gain) * del_mismatch_sum / float(n_cons_fixed)
         delta_press = delta_press_add + delta_press_del
@@ -1827,6 +1838,8 @@ class HPRCLSDynamics:
         self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
         self._cons_n_edges = max(1, len(live_set))
         self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
+        self._cons_Phi_grid = self.Phi_grid.clone() if self.Phi_grid is not None else None
+        self._cons_Phi_sr = self.Phi_sr.clone() if self.Phi_sr is not None else None
         sample_cons = list(live_set)[: min(4096, len(live_set))]
         cons_surp_vec = self._compute_ca1_comparator_surprise(
             sample_cons, use_consolidated_snapshot=True, return_per_edge=True
