@@ -107,11 +107,17 @@ class CLSDynamicsConfig:
     tag_fast_floor: float = 0.15     # Minimal fast-trace contribution on consolidated entities
     tag_fast_gain: float = 0.85      # Extra fast-trace recruitment on fresh Wake engrams
 
-    # Autonomous Endogenous Sleep Pressure (Process S via Pre-Update CA1 Comparator Surprise!)
-    sleep_base_gain: float = 0.20
-    sleep_frac_gain: float = 1.50
-    sleep_threshold: float = 0.22    # Sleep triggers ONLY when S_press > sleep_threshold
+    # Autonomous Endogenous Sleep Pressure (Strictly Batch-Splitting-Invariant Continuous-Time Integral!)
+    sleep_add_gain: float = 5.00     # Per-fact super-threshold surprise gain normalized by consolidated count M_cons
+    sleep_del_gain: float = 1.50     # Deletion mismatch gain normalized by M_cons
+    sleep_threshold: float = 0.08    # Sleep triggers ONLY when S_press > sleep_threshold
+    sleep_time_decay_tau: float = 0.0  # Optional real-time physiological decay tau (>0 decays S by exp(-dt_phys/tau))
     sleep_old_anchor_frac: float = 0.55  # Fraction of interleaved SWR replay devoted to old anchors
+
+    # Fast-Trace Causal Coupling into Slow Sleep Consolidation (Synaptic Tagging & Capture + Fast-Salience Replay!)
+    use_fast_trace_consolidation: bool = True
+    fast_consolidation_transfer: float = 0.15  # Synaptic-capture coupling fraction toward (T_slow_pre + T_fast)
+    fast_salience_gain: float = 1.25           # Modulates replay weights by live ||phi_h T_fast[r]|| salience
 
     # CLS 85/15 OOF 3-Factor Local Cortical PC (strictly unified homeo_reg = 0.05!)
     pc_epochs: int = 24
@@ -204,13 +210,16 @@ class HPRCLSDynamics:
         self.role_spec_fast: Optional[torch.Tensor] = None
         # Per-entity synaptic novelty / early-LTP tag nu(e) in [0, 1] (label-free!)
         self.ent_novelty_tag: torch.Tensor = torch.zeros(self.N, dtype=torch.float32, device=self.device)
-        # Endogenous Process-S Sleep Pressure & Wang (2002) Decision Threshold state
+        # Endogenous Process-S Sleep Pressure & Consolidated Comparator Snapshot (for exact batch invariance!)
         self.baseline_pe: float = 0.0
         self.baseline_ca1_surprise: float = 0.0
         self.wang_theta_fire: float = 1.5
         self.sleep_pressure: float = 0.0
         self.sleep_count: int = 0
         self.wake_waves_since_sleep: int = 0
+        self._cons_seen_mask: Optional[torch.Tensor] = None
+        self._cons_n_edges: int = 0
+        self._cons_Psi_role: Optional[torch.Tensor] = None
 
         # Region 3: GPU Sparse-Tensor Binary Composition Algebra
         self.d_c_r1: Optional[torch.Tensor] = None
@@ -256,9 +265,9 @@ class HPRCLSDynamics:
 
         key = u * N + v
         ord_k = torch.argsort(key)
-        uk, inv = torch.unique_consecutive(key[ord_k], return_inverse=True)
+        uk, inv_idx = torch.unique_consecutive(key[ord_k], return_inverse=True)
         agg_w = torch.zeros(uk.numel(), dtype=torch.float32, device=dev)
-        agg_w.scatter_add_(0, inv, w[ord_k])
+        agg_w.scatter_add_(0, inv_idx, w[ord_k])
         uu, vv = uk // N, uk % N
 
         deg = torch.zeros(N, dtype=torch.float32, device=dev)
@@ -421,6 +430,8 @@ class HPRCLSDynamics:
         pe_alpha: float = 6.0,
         pe_theta: float = 0.55,
         fast_decay: float = 0.0,
+        T_capture: Optional[torch.Tensor] = None,
+        capture_frac: float = 0.0,
     ) -> Tuple[torch.Tensor, torch.Tensor, float]:
         """Purely local presynaptic-homeostatic Eligibility-Trace Delta-Rule ODE on GPU.
 
@@ -517,6 +528,10 @@ class HPRCLSDynamics:
             Xw = X * wr
             C_mat[r_id] = Xw.t() @ X
             B_mat[r_id] = Xw.t() @ Y
+            if T_capture is not None and float(capture_frac) > 0.0:
+                c_scale = float(capture_frac) * (float(ridge) + float(C_mat[r_id].diagonal().mean().item()))
+                C_mat[r_id].diagonal().add_(c_scale)
+                B_mat[r_id].add_(T_capture[r_id], alpha=c_scale)
 
         if not active_r:
             return T, hom, mean_pe
@@ -1177,29 +1192,42 @@ class HPRCLSDynamics:
         self.wang_theta_fire = float(torch.clamp(0.72 * v_oof_pos.median(), min=0.25).item())
 
     @torch.no_grad()
-    def _compute_ca1_comparator_surprise(self, edges: Sequence[Triple]) -> float:
+    def _compute_ca1_comparator_surprise(
+        self,
+        edges: Sequence[Triple],
+        *,
+        use_consolidated_snapshot: bool = True,
+        return_per_edge: bool = False,
+    ) -> Any:
         """Lisman-Grace / Stachenfeld Pre-Update CA1 Comparator Surprise (<1 ms GPU, ZERO labels!).
 
-        Evaluates incoming episodes STRICTLY AGAINST THE EXISTING CONSOLIDATED COGNITIVE MAP
-        (before projecting unseen entities or updating T_slow / mu_slow):
-          * Unseen entities (deg == 0 before update) have zero prior place field -> surprise = 1.0
-          * Cross-cluster bridges between existing entities have low EC/SR/Role match -> high surprise!
-          * Familiar intra-cluster facts match existing EC/SR/Role predictions -> low surprise!
+        Evaluates incoming episodes STRICTLY AGAINST THE CONSOLIDATED COGNITIVE MAP SNAPSHOT
+        (_cons_seen_mask, _cons_Psi_role, frozen T_slow/Phi_grid/Phi_sr) so splitting the same
+        facts across 1, 4, or N packets produces exact batch-invariant per-edge surprise values!
         """
         if not edges or self.Phi_grid is None or self.Phi_sr is None or self.T_slow is None:
-            return 0.0
+            return (np.zeros(0, dtype=np.float32) if return_per_edge else 0.0)
         dev = self.device
+        n_orig = len(edges)
         tri = self._gather_ext_edges_tensor(edges)
         eh, er, et = tri[:, 0], tri[:, 1], tri[:, 2]
         N_cur = int(self.Phi_grid.shape[0])
         in_rng = (eh >= 0) & (eh < N_cur) & (et >= 0) & (et < N_cur)
-        old_seen = (self.ent_deg_w > 1e-12) if self.ent_deg_w is not None else torch.ones(N_cur, dtype=torch.bool, device=dev)
-        eh_c = torch.clamp(eh, 0, N_cur - 1)
-        et_c = torch.clamp(et, 0, N_cur - 1)
+        if use_consolidated_snapshot and self._cons_seen_mask is not None:
+            N_c = int(self._cons_seen_mask.shape[0])
+            in_rng = in_rng & (eh < N_c) & (et < N_c)
+            old_seen = self._cons_seen_mask
+            psi_ref = self._cons_Psi_role if self._cons_Psi_role is not None else self.Psi_role
+        else:
+            old_seen = (self.ent_deg_w > 1e-12) if self.ent_deg_w is not None else torch.ones(N_cur, dtype=torch.bool, device=dev)
+            psi_ref = self.Psi_role
+        n_seen_lim = int(old_seen.shape[0])
+        eh_c = torch.clamp(eh, 0, min(N_cur, n_seen_lim) - 1)
+        et_c = torch.clamp(et, 0, min(N_cur, n_seen_lim) - 1)
         both_seen = (in_rng & old_seen[eh_c] & old_seen[et_c]).to(torch.float32)
 
         pred_conf = torch.zeros(len(eh), dtype=torch.float32, device=dev)
-        chunk = 65536
+        chunk = 16384
         for c0 in range(0, len(eh), chunk):
             c1 = min(len(eh), c0 + chunk)
             hc, rc, tc = eh_c[c0:c1], er[c0:c1], et_c[c0:c1]
@@ -1211,14 +1239,19 @@ class HPRCLSDynamics:
             sr_m = torch.clamp((self.Phi_sr[hc] * self.Phi_sr[tc]).sum(dim=1), 0.0, 1.0)
             if self.hom_slow is not None:
                 sr_m = sr_m * self.hom_slow[rc]
-            if self.Psi_role is not None and self.mu_tail_slow is not None and self.Psi_role.shape[0] >= N_cur:
-                rl_m = torch.clamp((self.Psi_role[tc].to(torch.float32) * self.mu_tail_slow[rc]).sum(dim=1), 0.0, 1.0)
+            if psi_ref is not None and self.mu_tail_slow is not None and psi_ref.shape[0] >= min(N_cur, n_seen_lim):
+                rl_m = torch.clamp((psi_ref[tc].to(torch.float32) * self.mu_tail_slow[rc]).sum(dim=1), 0.0, 1.0)
                 if self.role_spec_slow is not None:
                     rl_m = rl_m * self.role_spec_slow[rc]
             else:
                 rl_m = 0.0
             pred_conf[c0:c1] = both_seen[c0:c1] * torch.clamp(ec_m + sr_m + 0.5 * rl_m, 0.0, 1.0)
-        return float((1.0 - pred_conf).mean().item())
+        surp_ext = 1.0 - pred_conf
+        if return_per_edge:
+            # Average forward + inverse surprise per undirected/directed input edge -> shape [n_orig]
+            per_e = 0.5 * (surp_ext[:n_orig] + surp_ext[n_orig:])
+            return per_e.cpu().numpy()
+        return float(surp_ext.mean().item())
 
     # ------------------------------------------------------------------
     # Full t=0 Self-Organization Fit (ZERO qr/eigh/cholesky/inv/backprop!)
@@ -1264,8 +1297,15 @@ class HPRCLSDynamics:
         self.T_fast = torch.zeros_like(self.T_slow)
         self.hom_fast = self.hom_slow.clone()
         self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_ext, update_slow_protos=True)
-        # Record consolidated baseline CA1 Comparator Surprise (<1 ms!)
-        self.baseline_ca1_surprise = self._compute_ca1_comparator_surprise(clean_tr[: min(4096, len(clean_tr))])
+        # Freeze consolidated comparator snapshot for strict batch-splitting invariance!
+        self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
+        self._cons_n_edges = max(1, len(self._consolidated_edges))
+        self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
+        # Record consolidated 70th-percentile CA1 Comparator noise floor (<1 ms!)
+        cons_surp_vec = self._compute_ca1_comparator_surprise(
+            clean_tr[: min(4096, len(clean_tr))], use_consolidated_snapshot=True, return_per_edge=True
+        )
+        self.baseline_ca1_surprise = float(np.quantile(cons_surp_vec, 0.70)) if len(cons_surp_vec) > 0 else 0.0
 
         # Region 1 & 3: Local Hebbian W_RR± & Compact O(K^2) Binary Algebra
         self.ca3.learn_local_wrr(mu_head=self.mu_head_slow, mu_tail=self.mu_tail_slow)
@@ -1291,14 +1331,18 @@ class HPRCLSDynamics:
         new_edges: Sequence[Triple],
         deleted_edges: Sequence[Triple] = (),
         *,
+        dt_phys: float = 0.0,
         disjoint_graph: bool = False,
         remap_local_dynamics: bool = False,
         seed: int = 42,
     ) -> Dict[str, Any]:
-        """Biological WAKE stage: fast episodic storage + PE-gated fast synaptic plasticity!
+        """Biologically inspired WAKE stage: fast episodic storage + PE-gated fast synaptic plasticity!
 
-        Does NOT overwrite slow neocortical synapses (T_slow, mu_slow, V_grid) during Wake!
-        Computes endogenous Sleep Pressure S_press = w_pe * max(0, pe - pe_0) + w_div * D_fs.
+        Does NOT overwrite slow neocortical synapses (T_slow, mu_slow, V_grid) during Wake.
+        Accumulates strictly batch-splitting-invariant Process-S Sleep Pressure:
+            S_press <- exp(-dt_phys / tau) * S_press
+                       + (alpha_add / M_cons) * sum_{e in new} max(0, s_cons(e) - s_0)
+                       + (alpha_del / M_cons) * sum_{e in del} (1 - s_cons(e))
         """
         self._sync()
         t0 = time.perf_counter()
@@ -1359,31 +1403,60 @@ class HPRCLSDynamics:
                 self.T_slow = None
                 self.T_fast = None
 
+            self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
+            self._cons_n_edges = max(1, len(self._consolidated_edges))
+            self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
             self._sync()
             return {"wake_sec": round(time.perf_counter() - t0, 4), "disjoint": True, "sleep_pressure": 0.0}
 
         # Streaming Wake on evolving graph
         clean_new = [(int(h), int(r), int(t)) for h, r, t in new_edges]
-        # 0. STRICTLY PRE-UPDATE CA1 Comparator Surprise (evaluated BEFORE updating CA3/Phi/T!)
-        ca1_surprise = self._compute_ca1_comparator_surprise(clean_new)
-        n_cons_before = max(1, len(self._consolidated_edges))
+        clean_del = [(int(h), int(r), int(t)) for h, r, t in deleted_edges]
+        # 0. STRICTLY PRE-UPDATE CA1 Comparator Surprise against IMMUTABLE consolidated snapshot!
+        surp_add_vec = self._compute_ca1_comparator_surprise(
+            clean_new, use_consolidated_snapshot=True, return_per_edge=True
+        )
+        surp_del_vec = self._compute_ca1_comparator_surprise(
+            clean_del, use_consolidated_snapshot=True, return_per_edge=True
+        )
+        ca1_surprise = float(surp_add_vec.mean()) if len(surp_add_vec) > 0 else 0.0
+        n_cons_fixed = max(1, int(self._cons_n_edges if self._cons_n_edges > 0 else len(self._consolidated_edges)))
 
-        self.ca3.N = N_new
-        for h, r, t in deleted_edges:
-            e = (int(h), int(r), int(t))
-            self.ca3.stream_delete(*e)
-            self._consolidated_edges.discard(e)
-        for h, r, t in clean_new:
-            self.ca3.stream_insert(h, r, t)
-        self.ca3.sync_gpu()
-
-        # Identify brand-new / previously isolated entities & tag them with early-LTP novelty nu=1.0!
+        # Capture exact pre-wave seen mask (non-zero pre-wave degree) BEFORE inserting/deleting!
         old_deg_cpu = self.ent_deg_w.cpu().numpy() if self.ent_deg_w is not None else np.zeros(old_N, dtype=np.float32)
         unseen_mask = torch.zeros(N_new, dtype=torch.bool, device=dev)
         if old_N > 0:
             unseen_mask[:old_N] = torch.from_numpy(old_deg_cpu <= 1e-12).to(dev)
         if N_new > old_N:
             unseen_mask[old_N:] = True
+
+        # Count exact newly-seen endpoints touched by THIS wave's clean_new (NOT graph-wide zero-degree IDs!)
+        if clean_new:
+            pre_seen_np = (~unseen_mask).cpu().numpy()
+            unseen_wave_ents: Set[int] = set()
+            n_edges_touch_unseen = 0
+            for h_e, _, t_e in clean_new:
+                hu = (h_e < 0 or h_e >= N_new or not pre_seen_np[h_e])
+                tu = (t_e < 0 or t_e >= N_new or not pre_seen_np[t_e])
+                if hu or tu:
+                    n_edges_touch_unseen += 1
+                if hu and 0 <= h_e < N_new:
+                    unseen_wave_ents.add(h_e)
+                if tu and 0 <= t_e < N_new:
+                    unseen_wave_ents.add(t_e)
+            n_unseen_in_wave = len(unseen_wave_ents)
+            frac_edges_unseen = float(n_edges_touch_unseen) / float(len(clean_new))
+        else:
+            n_unseen_in_wave = 0
+            frac_edges_unseen = 0.0
+
+        self.ca3.N = N_new
+        for h, r, t in clean_del:
+            self.ca3.stream_delete(h, r, t)
+            self._consolidated_edges.discard((h, r, t))
+        for h, r, t in clean_new:
+            self.ca3.stream_insert(h, r, t)
+        self.ca3.sync_gpu()
 
         if self.ent_novelty_tag.shape[0] < N_new:
             nt = torch.zeros(N_new, dtype=torch.float32, device=dev)
@@ -1478,33 +1551,42 @@ class HPRCLSDynamics:
             self._recent_wake_edges.extend(clean_new)
             self._recent_wake_surprises.extend([wake_pe] * len(clean_new))
 
-        # 5. Endogenous Process-S Sleep Pressure driven by Pre-Update CA1 Comparator Surprise!
-        surp_surplus = max(0.0, ca1_surprise - self.baseline_ca1_surprise)
-        edge_frac = float(len(clean_new)) / float(n_cons_before + len(clean_new))
+        # 5. Strictly Batch-Splitting-Invariant Process-S Sleep Pressure Integral!
+        if float(cfg.sleep_time_decay_tau) > 0.0 and float(dt_phys) > 0.0:
+            self.sleep_pressure = float(self.sleep_pressure * math.exp(-float(dt_phys) / float(cfg.sleep_time_decay_tau)))
+
+        add_excess_sum = float(np.maximum(0.0, surp_add_vec - float(self.baseline_ca1_surprise)).sum()) if len(surp_add_vec) > 0 else 0.0
+        del_mismatch_sum = float(np.maximum(0.0, 1.0 - surp_del_vec).sum()) if len(surp_del_vec) > 0 else 0.0
+        delta_press_add = float(cfg.sleep_add_gain) * add_excess_sum / float(n_cons_fixed)
+        delta_press_del = float(cfg.sleep_del_gain) * del_mismatch_sum / float(n_cons_fixed)
+        delta_press = delta_press_add + delta_press_del
+
         if self.T_slow is not None and self.T_fast is not None:
             div_fs = float(self.T_fast.norm().item() / max(1e-6, float(self.T_slow.norm().item())))
         else:
             div_fs = 0.0
-        n_unseen = int(unseen_mask.sum().item())
         self.wake_waves_since_sleep += 1
-        delta_press = (float(cfg.sleep_base_gain) + float(cfg.sleep_frac_gain) * edge_frac) * surp_surplus
         self.sleep_pressure = float(self.sleep_pressure + delta_press)
         should_sleep = (not cfg.lesion_sleep_replay) and (self.sleep_pressure > float(cfg.sleep_threshold))
+        surp_surplus = max(0.0, ca1_surprise - float(self.baseline_ca1_surprise))
 
         self._sync()
         return {
             "wake_sec": round(time.perf_counter() - t0, 4),
-            "n_unseen_entities": n_unseen,
+            "n_unseen_entities": n_unseen_in_wave,
+            "frac_edges_touching_unseen": round(frac_edges_unseen, 5),
             "ca1_surprise": round(ca1_surprise, 5),
             "ca1_surprise_surplus": round(surp_surplus, 5),
+            "delta_press_add": round(delta_press_add, 6),
+            "delta_press_del": round(delta_press_del, 6),
             "wake_pe": round(wake_pe, 5),
             "fast_slow_divergence": round(div_fs, 5),
-            "sleep_pressure": round(self.sleep_pressure, 5),
+            "sleep_pressure": round(self.sleep_pressure, 6),
             "should_sleep": bool(should_sleep),
         }
 
     # ------------------------------------------------------------------
-    # SLEEP PHASE: Spontaneous CA3 SWR Interleaved Replay + Warm Oja Relaxation + SHY!
+    # SLEEP PHASE: Fast-Trace-Guided Interleaved Replay + Warm Oja Relaxation + SHY!
     # ------------------------------------------------------------------
     @torch.no_grad()
     def sleep_consolidate(
@@ -1514,12 +1596,17 @@ class HPRCLSDynamics:
         do_oja: bool = True,
         replay_mode: str = "balanced_cls",
         do_slow_update: bool = True,
+        use_fast_trace: Optional[bool] = None,
+        shuffle_fast_salience: bool = False,
+        max_wake_replay_frac: float = 1.0,
     ) -> Dict[str, Any]:
-        """Offline Sleep Consolidation Stage (supports P0-3 causal decomposition switches):
-          - `do_oja`: run warm-started local Oja cognitive-map relaxation (False = Replay-Only Frozen-Oja)
-          - `replay_mode`: "balanced_cls" (55/45 old-anchor/new-wake), "no_replay_new_only" (Sleep-Without-Replay),
-            "uniform_all", "random_sub", or "surprise_prioritized"
-          - `do_slow_update`: False = Sham Sleep (matched compute without mutating live slow state)
+        """Offline Sleep Consolidation Stage (supports full 2x2 factorial + fast-trace intervention):
+          - `do_oja`: run warm-started local Oja cognitive-map relaxation (False = Frozen-Map)
+          - `replay_mode`: "balanced_cls" (55/45 old-anchor/new-wake), "no_replay_new_only" (new-only; skips
+            supervised update when n_new==0!), "uniform_all", "random_sub", or "surprise_prioritized"
+          - `do_slow_update`: False = Strictly Stateless Sham Sleep (ZERO writes to `self`, isolated clone!)
+          - `use_fast_trace`: if True, live `T_fast`/`mu_tail_fast` causally guide consolidation via
+            synaptic-capture warm-start (`T_init = T_slow + lambda * T_fast`) + fast-salience wake weighting!
         """
         self._sync()
         t0 = time.perf_counter()
@@ -1527,17 +1614,8 @@ class HPRCLSDynamics:
         if cfg.lesion_sleep_replay:
             return {"sleep_sec": 0.0, "skipped_lesion": True}
 
-        rng = np.random.default_rng(seed + self.sleep_count * 17)
-        live_set = self.ca3._triples_set
-        old_anchors = [e for e in self._consolidated_edges if e in live_set]
-        new_wake = [e for e in self._recent_wake_edges if e in live_set]
-
-        P_sym, deg_w = self._build_p_sym_sparse()
-        self.ent_deg_w = deg_w
-
         if not do_slow_update:
-            # Strictly stateless Sham Sleep: execute matched compute on an isolated temporary clone so
-            # ZERO internal state (V_grid, H_rec, Phi_grid, Phi_sr, ent_deg_w, T_slow, dynamics_log) mutates!
+            # Strictly stateless Sham Sleep BEFORE mutating ANY attribute on `self` (not even `ent_deg_w`!)
             sham_clone = copy.deepcopy(self)
             P_sham, _ = sham_clone._build_p_sym_sparse()
             if do_oja:
@@ -1551,27 +1629,68 @@ class HPRCLSDynamics:
             self._sync()
             return {"sleep_sec": round(time.perf_counter() - t0, 4), "sham_sleep": True, "stateless_clone": True, "total_sleeps": self.sleep_count}
 
+        rng = np.random.default_rng(seed + self.sleep_count * 17)
+        live_set = self.ca3._triples_set
+        old_anchors = [e for e in self._consolidated_edges if e in live_set]
+        new_wake_all = [e for e in self._recent_wake_edges if e in live_set]
+        if float(max_wake_replay_frac) < 0.999 and len(new_wake_all) > 1:
+            k_wake = max(1, int(round(len(new_wake_all) * float(max_wake_replay_frac))))
+            idx_wk = rng.choice(len(new_wake_all), size=k_wake, replace=False)
+            new_wake = [new_wake_all[int(i)] for i in idx_wk]
+        else:
+            new_wake = new_wake_all
+        fast_norm_before = float(self.T_fast.norm().item()) if self.T_fast is not None else 0.0
+        fast_active = bool(cfg.use_fast_trace_consolidation if use_fast_trace is None else use_fast_trace)
+
+        # Snapshot pre-sleep basis & fast/slow engrams BEFORE warm-start Oja rotates Phi_grid!
+        Phi_pre_sleep = self.Phi_grid.clone() if self.Phi_grid is not None else None
+        Psi_pre_sleep = self.Psi_role.clone() if self.Psi_role is not None else None
+        T_slow_pre = self.T_slow.clone() if self.T_slow is not None else None
+        T_fast_pre = self.T_fast.clone() if self.T_fast is not None else None
+        mu_fast_pre = self.mu_tail_fast.clone() if self.mu_tail_fast is not None else None
+        mu_slow_pre = self.mu_tail_slow.clone() if self.mu_tail_slow is not None else None
+        sp_fast_pre = self.role_spec_fast.clone() if self.role_spec_fast is not None else None
+        hom_fast_pre = self.hom_fast.clone() if self.hom_fast is not None else None
+
+        P_sym, deg_w = self._build_p_sym_sparse()
+        self.ent_deg_w = deg_w
+
         ortho_err = 0.0
         if do_oja:
             ortho_err = self._evolve_oja_cognitive_map(P_sym, warm_start=True, n_ticks=cfg.sleep_oja_ticks, seed=seed)
 
         n_old = len(old_anchors)
         n_new = len(new_wake)
+        n_map_edges = len(live_set)
         replay_edges: List[Triple] = []
         replay_w: List[float] = []
-        if replay_mode == "no_replay_new_only" and n_new > 0:
-            replay_edges = list(new_wake)
-            replay_w = [1.0] * n_new
+        n_old_used = 0
+        n_new_used = 0
+        skip_supervised = False
+
+        if replay_mode == "no_replay_new_only":
+            if n_new == 0:
+                skip_supervised = True
+            else:
+                replay_edges = list(new_wake)
+                replay_w = [1.0] * n_new
+                n_new_used = n_new
         elif replay_mode == "uniform_all":
             replay_edges = list(live_set)
             replay_w = [1.0] * len(replay_edges)
+            n_old_used = n_old
+            n_new_used = n_new
         elif replay_mode == "random_sub" and n_old > 0 and n_new > 0:
             k_sub = min(n_old, max(n_new, n_old // 2))
             idx_old = rng.choice(n_old, size=k_sub, replace=False)
             replay_edges = [old_anchors[int(i)] for i in idx_old] + new_wake
             replay_w = [1.0] * len(replay_edges)
+            n_old_used = k_sub
+            n_new_used = n_new
         elif replay_mode == "surprise_prioritized" and (n_old + n_new) > 0:
             all_rep = old_anchors + new_wake if (n_old > 0 and n_new > 0) else list(live_set)
+            n_old_used = n_old
+            n_new_used = n_new
             if self.Phi_grid is not None and self.T_slow is not None and len(all_rep) > 0:
                 ea = np.asarray(all_rep, dtype=np.int64)
                 surp_chunks = []
@@ -1582,7 +1701,8 @@ class HPRCLSDynamics:
                     et = torch.from_numpy(ea[s0:s1, 2]).to(self.device)
                     ph = self.Phi_grid[eh]
                     pt = self.Phi_grid[et]
-                    pred = torch.bmm(ph.unsqueeze(1), self.T_slow[er].transpose(1, 2)).squeeze(1)
+                    # Exact forward direction ph @ T_slow[er] (matching training/inference lines 476 & 762!)
+                    pred = torch.bmm(ph.unsqueeze(1), self.T_slow[er]).squeeze(1)
                     cos = (pred * pt).sum(dim=1) / (pred.norm(dim=1).clamp(min=1e-6) * pt.norm(dim=1).clamp(min=1e-6))
                     surp_chunks.append((1.0 - cos.clamp(-1.0, 1.0)).clamp(min=0.05))
                 surp = torch.cat(surp_chunks, dim=0)
@@ -1597,30 +1717,121 @@ class HPRCLSDynamics:
             w_new_each = (1.0 - float(cfg.sleep_old_anchor_frac)) * (n_old + n_new) / float(n_new)
             replay_edges = old_anchors + new_wake
             replay_w = [w_old_each] * n_old + [w_new_each] * n_new
+            n_old_used = n_old
+            n_new_used = n_new
         else:
             replay_edges = list(live_set)
             replay_w = [1.0] * len(replay_edges)
+            n_old_used = n_old
+            n_new_used = n_new
 
-        tri_rep = self._gather_ext_edges_tensor(replay_edges)
-        w_rep = torch.tensor(replay_w + replay_w, dtype=torch.float32, device=self.device)
+        # Fast-Trace Causal Coupling: live pre-sleep T_fast / mu_tail_fast salience (basis-exact in Phi_pre_sleep!)
+        # modulates replay weights AND provides direct synaptic-capture consolidation toward (T_slow_pre + T_fast_pre)!
+        if (
+            (not skip_supervised)
+            and fast_active
+            and (T_fast_pre is not None)
+            and (fast_norm_before > 1e-6)
+            and (Phi_pre_sleep is not None)
+            and (len(replay_edges) > 0)
+        ):
+            ea_f = np.asarray(replay_edges, dtype=np.int64)
+            n_phi_pre = int(Phi_pre_sleep.shape[0])
+            sal_chunks = []
+            for s0 in range(0, len(ea_f), 4096):
+                s1 = min(len(ea_f), s0 + 4096)
+                eh = torch.from_numpy(ea_f[s0:s1, 0]).to(self.device).clamp(0, n_phi_pre - 1)
+                er = torch.from_numpy(ea_f[s0:s1, 1]).to(self.device)
+                et = torch.from_numpy(ea_f[s0:s1, 2]).to(self.device).clamp(0, n_phi_pre - 1)
+                ph = Phi_pre_sleep[eh]
+                fast_proj = torch.bmm(ph.unsqueeze(1), T_fast_pre[er]).squeeze(1).norm(dim=1)
+                if Psi_pre_sleep is not None and mu_fast_pre is not None and mu_slow_pre is not None:
+                    d_mu = mu_fast_pre[er] - mu_slow_pre[er]
+                    role_sal = (Psi_pre_sleep[et].to(torch.float32) * d_mu).sum(dim=1).abs()
+                    sal_chunks.append(fast_proj + 0.5 * role_sal)
+                else:
+                    sal_chunks.append(fast_proj)
+            sal_vec = torch.cat(sal_chunks, dim=0)
+            sal_mean = float(sal_vec.mean().item())
+            if sal_mean > 1e-6:
+                sal_norm = (sal_vec / sal_mean).cpu().numpy()
+                if shuffle_fast_salience:
+                    rng.shuffle(sal_norm)
+                g_sal = float(cfg.fast_salience_gain)
+                rw_arr = np.asarray(replay_w, dtype=np.float64)
+                rw_arr = rw_arr * (1.0 + g_sal * sal_norm)
+                rw_arr = rw_arr * (float(sum(replay_w)) / max(1e-9, float(rw_arr.sum())))
+                replay_w = rw_arr.tolist()
 
-        self.T_slow, self.hom_slow, _ = self._local_delta_velocity_ode(
-            tri_rep,
-            T_init=self.T_slow,
-            T_anchor=None,
-            n_ticks=cfg.sleep_ode_ticks,
-            eta=cfg.slow_eta,
-            elig_decay=cfg.slow_elig_decay,
-            ridge=cfg.velocity_ridge,
-            edge_weights=w_rep,
-            pe_gated=False,
-        )
-        self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_rep, edge_weights=w_rep, update_slow_protos=True)
+        if not skip_supervised and len(replay_edges) > 0:
+            tri_rep = self._gather_ext_edges_tensor(replay_edges)
+            w_rep = torch.tensor(replay_w + replay_w, dtype=torch.float32, device=self.device)
 
-        _, _, post_pe = self._local_delta_velocity_ode(tri_rep, T_init=self.T_slow, n_ticks=0, pe_gated=False)
-        self.baseline_pe = post_pe
+            cap_frac = 0.0
+            T_cap = None
+            T_start = self.T_slow
+            if fast_active and (T_slow_pre is not None):
+                cap_frac = float(cfg.fast_consolidation_transfer)
+                if T_fast_pre is not None:
+                    T_cap = T_slow_pre + T_fast_pre
+                    T_start = T_slow_pre + cap_frac * T_fast_pre
+                else:
+                    T_cap = T_slow_pre
+                    T_start = T_slow_pre
+
+            self.T_slow, self.hom_slow, _ = self._local_delta_velocity_ode(
+                tri_rep,
+                T_init=T_start,
+                T_anchor=None,
+                n_ticks=cfg.sleep_ode_ticks,
+                eta=cfg.slow_eta,
+                elig_decay=cfg.slow_elig_decay,
+                ridge=cfg.velocity_ridge,
+                edge_weights=w_rep,
+                pe_gated=False,
+                T_capture=T_cap,
+                capture_frac=cap_frac,
+            )
+            # For relations that had fast Wake plasticity but 0 replayed edges (finite replay bandwidth),
+            # directly transfer a synaptic-capture fraction of T_fast_pre into T_slow!
+            if cap_frac > 0.0 and T_fast_pre is not None and fast_norm_before > 1e-6:
+                rep_r_counts = torch.bincount(tri_rep[:, 1], minlength=self.K)
+                unrep_fast = (rep_r_counts == 0) & (T_fast_pre.flatten(1).norm(dim=1) > 1e-6)
+                if bool(unrep_fast.any().item()):
+                    self.T_slow[unrep_fast] = T_slow_pre[unrep_fast] + cap_frac * T_fast_pre[unrep_fast]
+                if hom_fast_pre is not None and hom_fast_pre.shape == self.hom_slow.shape:
+                    has_hf = (hom_fast_pre > 1e-6) & ((hom_fast_pre - self.hom_slow).abs() > 1e-6)
+                    self.hom_slow = torch.where(has_hf, (1.0 - cap_frac) * self.hom_slow + cap_frac * hom_fast_pre, self.hom_slow)
+
+            self._evolve_ca1_role_fields(P_sym, proto_edges_ext=tri_rep, edge_weights=w_rep, update_slow_protos=True)
+            # Fast-to-slow synaptic capture on CA1 role prototypes (when live fast role trace differs from slow!)
+            if (
+                cap_frac > 0.0
+                and mu_fast_pre is not None
+                and self.mu_tail_slow is not None
+                and mu_fast_pre.shape == self.mu_tail_slow.shape
+            ):
+                active_mu = mu_fast_pre.norm(dim=1) > 1e-6
+                if bool(active_mu.any().item()):
+                    mu_blend = (1.0 - cap_frac) * self.mu_tail_slow + cap_frac * mu_fast_pre
+                    mu_blend = mu_blend / torch.clamp(mu_blend.norm(dim=1, keepdim=True), min=1e-12)
+                    self.mu_tail_slow = torch.where(active_mu[:, None], mu_blend, self.mu_tail_slow)
+                if sp_fast_pre is not None and self.role_spec_slow is not None and sp_fast_pre.shape == self.role_spec_slow.shape:
+                    self.role_spec_slow = torch.where(
+                        active_mu, (1.0 - cap_frac) * self.role_spec_slow + cap_frac * sp_fast_pre, self.role_spec_slow
+                    )
+            _, _, post_pe = self._local_delta_velocity_ode(tri_rep, T_init=self.T_slow, n_ticks=0, pe_gated=False)
+            self.baseline_pe = post_pe
+
+        # Freeze updated consolidated comparator snapshot for strict batch-splitting invariance!
+        self._cons_seen_mask = (self.ent_deg_w > 1e-12).clone()
+        self._cons_n_edges = max(1, len(live_set))
+        self._cons_Psi_role = self.Psi_role.clone() if self.Psi_role is not None else None
         sample_cons = list(live_set)[: min(4096, len(live_set))]
-        self.baseline_ca1_surprise = self._compute_ca1_comparator_surprise(sample_cons)
+        cons_surp_vec = self._compute_ca1_comparator_surprise(
+            sample_cons, use_consolidated_snapshot=True, return_per_edge=True
+        )
+        self.baseline_ca1_surprise = float(np.quantile(cons_surp_vec, 0.70)) if len(cons_surp_vec) > 0 else 0.0
 
         if self.T_fast is not None:
             self.T_fast.mul_(float(cfg.shy_downscale))
@@ -1643,8 +1854,13 @@ class HPRCLSDynamics:
             "sleep_sec": round(time.perf_counter() - t0, 4),
             "replay_mode": replay_mode,
             "do_oja": bool(do_oja),
-            "n_old_anchors_replayed": n_old if replay_mode != "no_replay_new_only" else 0,
-            "n_new_wake_replayed": n_new,
+            "fast_trace_used": bool(fast_active and fast_norm_before > 1e-6),
+            "fast_trace_norm_before_sleep": round(fast_norm_before, 5),
+            "skipped_supervised_empty_new": bool(skip_supervised),
+            "n_old_anchors_replayed": int(n_old_used),
+            "n_new_wake_replayed": int(n_new_used),
+            "n_total_supervised_edges": 0 if skip_supervised else len(replay_edges),
+            "n_map_edges": int(n_map_edges),
             "oja_ortho_err": round(ortho_err, 8),
             "post_sleep_pe": round(self.baseline_pe, 5),
             "total_sleeps": self.sleep_count,
@@ -1801,3 +2017,190 @@ class HPRCLSDynamics:
             # Contradiction score = inhibition penalty - excitatory support
             out[s0:s1] = (inh - exc).cpu().numpy()
         return out
+
+    # ------------------------------------------------------------------
+    # Static 1-Step/2-Step vs 24-Step & Temporal Transient-Shock Recovery Evaluator
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def evaluate_attractor_static_and_temporal_gpu(
+        self,
+        test_triples: Sequence[Triple] | np.ndarray,
+        all_true: Mapping[Tuple[int, int], Iterable[int]],
+        *,
+        batch_size: int = 128,
+        static_noise_std: float = 1.2,
+        stream_noise_std: float = 1.2,
+        shock_noise_std: float = 3.0,
+        shock_cue_scale: float = 0.25,
+        shock_start: int = 12,
+        shock_end: int = 16,
+        noise_seed: int = 101,
+    ) -> Dict[str, Any]:
+        """Directly compare identical-W static 1-step/2-step/shuffled/24-step ODE AND
+        dynamic mid-trajectory transient-perturbation recovery over T=24 ticks!
+        """
+        te = np.ascontiguousarray(test_triples, dtype=np.int32)
+        n_test = len(te)
+        dev = self.device
+        cfg = self.cls_cfg
+        N = self.ca3.N
+        steps = int(cfg.ode_steps)
+        h_dt = float(cfg.ode_dt)
+        K_a = min(int(cfg.ode_k_attractor), N)
+
+        d_h = torch.from_numpy(np.ascontiguousarray(te[:, 0])).to(dev)
+        d_r = torch.from_numpy(np.ascontiguousarray(te[:, 1])).to(dev)
+        d_t = torch.from_numpy(np.ascontiguousarray(te[:, 2])).to(dev, dtype=torch.int64)
+
+        static_keys = ("uncoupled_static", "one_step_prop", "two_step_prop", "shuffled_24step_ode", "coupled_24step_ode")
+        static_rr = {k: np.empty(n_test, dtype=np.float64) for k in static_keys}
+
+        # Temporal checkpoints: pre-shock (t=11), mid-shock (t=15), post-shock recovery (t=17, 19, 23)
+        eval_ticks = (11, 15, 17, 19, steps - 1)
+        temp_keys = (
+            "one_step_frame",
+            "two_step_frame",
+            "one_step_running_avg",
+            "one_step_ema_avg",
+            "uncoupled_leaky_temporal",
+            "shuffled_coupled_temporal",
+            "coupled_24step_temporal",
+        )
+        temp_rr = {k: {t: np.empty(n_test, dtype=np.float64) for t in eval_ticks} for k in temp_keys}
+
+        def _filtered_rr_from_topk(
+            base_full: torch.Tensor, top_ids: torch.Tensor, vals_k: torch.Tensor, s0: int, s1: int, tgt: torch.Tensor
+        ) -> np.ndarray:
+            B = s1 - s0
+            bi = torch.arange(B, device=dev)
+            sc = base_full.clone()
+            sc.scatter_(1, top_ids, vals_k)
+            ts = sc[bi, tgt].clone()
+            for j in range(B):
+                known = all_true.get((int(te[s0 + j, 0]), int(te[s0 + j, 1])))
+                if known:
+                    t_j = int(te[s0 + j, 2])
+                    mids = [int(x) for x in known if int(x) != t_j and int(x) < N]
+                    if mids:
+                        sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+            sc[bi, tgt] = ts
+            gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
+            eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+            ranks = (1.0 + gt + 0.5 * eq).cpu().numpy()
+            return 1.0 / ranks
+
+        eye_k = torch.eye(K_a, dtype=torch.float32, device=dev).unsqueeze(0)
+
+        for b_i, s0 in enumerate(range(0, n_test, batch_size)):
+            s1 = min(n_test, s0 + batch_size)
+            B = s1 - s0
+            hb, rb, tb = d_h[s0:s1], d_r[s0:s1], d_t[s0:s1]
+            bi_row = torch.arange(B, device=dev)
+            h64 = hb.to(torch.int64)
+
+            chans = self.compute_dendritic_drives_gpu(hb, rb)
+            W_r = self.W_pc[rb.to(torch.int64)]
+            I_clean = torch.zeros_like(chans[0])
+            for i in range(NUM_CHANNELS):
+                I_clean.addcmul_(chans[i], W_r[:, i : i + 1])
+
+            # ---- A. Static single-frame comparison (exact matched input, Top-K, ACh, W_lat!) ----
+            gn_s = torch.Generator(device=dev)
+            gn_s.manual_seed(int(noise_seed) * 100003 + int(b_i) * 997)
+            I_raw = I_clean + float(static_noise_std) * torch.randn(I_clean.shape, generator=gn_s, dtype=I_clean.dtype, device=dev)
+            vmask = torch.ones((B, N), dtype=torch.float32, device=dev)
+            vmask[bi_row, h64] = 0.0
+            sub_n = (torch.relu(-I_raw) * vmask).sum(dim=1) / float(max(1, N - 1))
+            I_in = I_raw.clone()
+            I_in[bi_row, h64] = -1e4
+
+            top_I, top_ids = torch.topk(I_in, k=K_a, dim=1)
+            phi_c = self.Phi_sr[top_ids]
+            S_sr = torch.bmm(phi_c, phi_c.transpose(1, 2))
+            S_sp = torch.relu(S_sr - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
+            gmax = S_sp.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4)
+            S_norm = S_sp / gmax.unsqueeze(2)
+            bg_top = top_I[:, min(24, K_a - 1) : min(64, K_a)].clamp(min=0.0).mean(dim=1)
+            flat = torch.clamp(bg_top / torch.clamp(top_I[:, 0].abs(), min=0.25), 0.0, 1.0)
+            ach = torch.clamp(2.8 * sub_n + torch.relu(flat - 0.78) * 1.5, 0.0, 1.0)
+            b_exc = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach) * ach[:, None, None]
+            b_inh = float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach) * ach[:, None, None]
+            W_lat = 0.5 * ((b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)) + (b_exc * S_norm - (b_inh / max(1, K_a)) * (1.0 - eye_k)).transpose(1, 2))
+
+            # Simultaneous row+col permutation of W_lat (preserves spectrum & norm, breaks semantic alignment!)
+            gp = torch.Generator(device=dev)
+            gp.manual_seed(int(noise_seed) * 7919 + int(b_i) * 31)
+            perm_k = torch.randperm(K_a, generator=gp, device=dev)
+            W_shuf = W_lat[:, perm_k, :][:, :, perm_k]
+
+            # 1-step & 2-step fixed-point propagation
+            v1 = top_I + torch.bmm(W_lat, torch.relu(top_I).unsqueeze(2)).squeeze(2)
+            v2 = top_I + torch.bmm(W_lat, torch.relu(v1).unsqueeze(2)).squeeze(2)
+            # 24-step coupled & shuffled ODE
+            v_c = torch.zeros_like(top_I)
+            v_sh = torch.zeros_like(top_I)
+            for _ in range(steps):
+                v_c = v_c + h_dt * (-v_c + top_I + torch.bmm(W_lat, torch.relu(v_c).unsqueeze(2)).squeeze(2))
+                v_sh = v_sh + h_dt * (-v_sh + top_I + torch.bmm(W_shuf, torch.relu(v_sh).unsqueeze(2)).squeeze(2))
+
+            static_rr["uncoupled_static"][s0:s1] = _filtered_rr_from_topk(I_in, top_ids, top_I, s0, s1, tb)
+            static_rr["one_step_prop"][s0:s1] = _filtered_rr_from_topk(I_in, top_ids, v1, s0, s1, tb)
+            static_rr["two_step_prop"][s0:s1] = _filtered_rr_from_topk(I_in, top_ids, v2, s0, s1, tb)
+            static_rr["shuffled_24step_ode"][s0:s1] = _filtered_rr_from_topk(I_in, top_ids, v_sh, s0, s1, tb)
+            static_rr["coupled_24step_ode"][s0:s1] = _filtered_rr_from_topk(I_in, top_ids, v_c, s0, s1, tb)
+
+            # ---- B. Dynamic Temporal Stream + Mid-Trajectory Transient Perturbation Recovery ----
+            # Select clean Top-K active pool + run T=24 ticks with per-tick independent sensor noise
+            # and a transient distractor/blackout shock during ticks [shock_start, shock_end)!
+            I_cln_m = I_clean.clone()
+            I_cln_m[bi_row, h64] = -1e4
+            top_cln, tids_t = torch.topk(I_cln_m, k=K_a, dim=1)
+            phi_t = self.Phi_sr[tids_t]
+            S_t = torch.relu(torch.bmm(phi_t, phi_t.transpose(1, 2)) - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
+            S_tn = S_t / S_t.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4).unsqueeze(2)
+            # Use calibrated full denoising gain matching high-noise stream (b_exc=0.31, b_inh=0.23)
+            b_et = float(cfg.ode_beta_exc_base) + float(cfg.ode_beta_exc_ach)
+            b_it = float(cfg.ode_beta_inh_base) + float(cfg.ode_beta_inh_ach)
+            W_t = 0.5 * ((b_et * S_tn - (b_it / max(1, K_a)) * (1.0 - eye_k)) + (b_et * S_tn - (b_it / max(1, K_a)) * (1.0 - eye_k)).transpose(1, 2))
+            W_t_shuf = W_t[:, perm_k, :][:, :, perm_k]
+
+            gn_t = torch.Generator(device=dev)
+            gn_t.manual_seed(int(noise_seed) * 200003 + int(b_i) * 1009)
+
+            v_lky = torch.zeros_like(top_cln)
+            v_sh_t = torch.zeros_like(top_cln)
+            v_cp_t = torch.zeros_like(top_cln)
+            i_sum = torch.zeros_like(top_cln)
+            i_ema = torch.zeros_like(top_cln)
+            # Base tensor for non-Top-K entities (very low so ranking focuses cleanly on the active K_a pool!)
+            base_bg = torch.full((B, N), -1e3, dtype=torch.float32, device=dev)
+            base_bg[bi_row, h64] = -1e4
+
+            for t_idx in range(steps):
+                in_shock = (shock_start <= t_idx < shock_end)
+                sig_t = float(shock_noise_std) if in_shock else float(stream_noise_std)
+                sc_t = float(shock_cue_scale) if in_shock else 1.0
+                I_tick = sc_t * top_cln + sig_t * torch.randn(top_cln.shape, generator=gn_t, dtype=top_cln.dtype, device=dev)
+
+                i_sum = i_sum + I_tick
+                i_avg = i_sum / float(t_idx + 1)
+                i_ema = (1.0 - h_dt) * i_ema + h_dt * I_tick
+
+                v_lky = v_lky + h_dt * (-v_lky + I_tick)
+                v_sh_t = v_sh_t + h_dt * (-v_sh_t + I_tick + torch.bmm(W_t_shuf, torch.relu(v_sh_t).unsqueeze(2)).squeeze(2))
+                v_cp_t = v_cp_t + h_dt * (-v_cp_t + I_tick + torch.bmm(W_t, torch.relu(v_cp_t).unsqueeze(2)).squeeze(2))
+
+                if t_idx in eval_ticks:
+                    f1 = I_tick + torch.bmm(W_t, torch.relu(I_tick).unsqueeze(2)).squeeze(2)
+                    f2 = I_tick + torch.bmm(W_t, torch.relu(f1).unsqueeze(2)).squeeze(2)
+                    ra1 = i_avg + torch.bmm(W_t, torch.relu(i_avg).unsqueeze(2)).squeeze(2)
+                    em1 = i_ema + torch.bmm(W_t, torch.relu(i_ema).unsqueeze(2)).squeeze(2)
+                    temp_rr["one_step_frame"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, f1, s0, s1, tb)
+                    temp_rr["two_step_frame"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, f2, s0, s1, tb)
+                    temp_rr["one_step_running_avg"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, ra1, s0, s1, tb)
+                    temp_rr["one_step_ema_avg"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, em1, s0, s1, tb)
+                    temp_rr["uncoupled_leaky_temporal"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, v_lky, s0, s1, tb)
+                    temp_rr["shuffled_coupled_temporal"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, v_sh_t, s0, s1, tb)
+                    temp_rr["coupled_24step_temporal"][t_idx][s0:s1] = _filtered_rr_from_topk(base_bg, tids_t, v_cp_t, s0, s1, tb)
+
+        return {"static_rr": static_rr, "temporal_rr": temp_rr, "eval_ticks": list(eval_ticks)}
