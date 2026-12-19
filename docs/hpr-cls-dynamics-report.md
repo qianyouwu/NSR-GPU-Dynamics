@@ -68,8 +68,12 @@ $$v^{(t+1)} = F(v^{(t)}) \triangleq (1 - \eta) v^{(t)} + \eta \!\left(I_{\text{i
 2. **Global Banach Contraction & Unique Fixed Point**: Because $\mathrm{ReLU}$ is $1$-Lipschitz in $\ell_\infty$, for any $u, v \in \mathbb{R}^{K_a}$,
    $$\|F(u) - F(v)\|_\infty \;\le\; \big((1-\eta) + \eta \|W_{\text{lat}}\|_\infty\big)\|u - v\|_\infty \;\le\; 0.898536\,\|u - v\|_\infty.$$
    Hence $F$ is a strict global contraction with a **unique fixed point** $v^\star(I_{\text{in}})$, globally attractive from any initialization at geometric rate $L^t \le 0.8986^t$.
-3. **Exact Discrete Lyapunov Non-Increase**: Define $r^{(t)} = \mathrm{ReLU}(v^{(t)})$ and quadratic energy $E(r) = \frac{1}{2} r^\top (I - W_{\text{lat}}) r - I_{\text{in}}^\top r$. Since $I - W_{\text{lat}} \succeq (1 - 0.538802) I \succ 0$ is symmetric positive definite with largest eigenvalue $\lambda_{\max}(I - W_{\text{lat}}) \le 1 + \|W_{\text{lat}}\|_2 \le 1.538802$, the projected Euler step satisfies $r^{(t+1)} = \mathrm{ReLU}(v^{(t+1)})$ and on the positive orthant (exact descent margin $\frac{1}{\eta} - \frac{1}{2}\lambda_{\max}(I - W_{\text{lat}}) \ge 4.5455 - 0.7694 = 3.7761 > 0$),
-   $$E(r^{(t+1)}) - E(r^{(t)}) \;\le\; -\!\left(\frac{1}{\eta} - \frac{1 + \|W_{\text{lat}}\|_2}{2}\right)\|r^{(t+1)} - r^{(t)}\|_2^2 \;\le\; 0. \qquad \square$$
+3. **Exact Discrete Lyapunov Non-Increase (Complete Projection Proof)**: Define $r^{(t)} = \mathrm{ReLU}(v^{(t)}) = P_+(v^{(t)})$, quadratic energy $E(r) = \frac{1}{2} r^\top (I - W_{\text{lat}}) r - I_{\text{in}}^\top r$ with gradient $g = \nabla E(r) = (I - W_{\text{lat}})r - I_{\text{in}}$, and displacement $d = r^{(t+1)} - r^{(t)}$. Rewriting the membrane-potential Euler step identically as
+   $$v^{(t+1)} = r^{(t)} - \eta g + (1 - \eta)(v^{(t)} - r^{(t)}),$$
+   note that $v_i^{(t)} - r_i^{(t)} \le 0$ and equals $0$ whenever $r_i^{(t)} > 0$. Since $r^{(t+1)} = P_+(v^{(t+1)}) \ge 0$, every coordinate with $v_i^{(t)} < 0$ satisfies $r_i^{(t)} = 0 \implies d_i = r_i^{(t+1)} \ge 0 \implies (v_i^{(t)} - r_i^{(t)}) d_i \le 0$, so $(v^{(t)} - r^{(t)})^\top d \le 0$. By the variational characterization of Euclidean projection onto the non-negative orthant $\mathbb{R}_+^{K_a}$, $(r^{(t+1)} - v^{(t+1)})^\top (r^{(t)} - r^{(t+1)}) \ge 0$, i.e., $(v^{(t+1)} - r^{(t+1)})^\top d \ge 0$. Substituting $v^{(t+1)} = r^{(t)} - \eta g + (1-\eta)(v^{(t)} - r^{(t)})$ yields:
+   $$0 \;\le\; \big(-d - \eta g + (1-\eta)(v^{(t)} - r^{(t)})\big)^\top d \;\le\; -\|d\|_2^2 - \eta g^\top d \;\implies\; g^\top d \;\le\; -\frac{1}{\eta}\|d\|_2^2.$$
+   Since $I - W_{\text{lat}} \succeq (1 - 0.538802) I \succ 0$ has $\lambda_{\max}(I - W_{\text{lat}}) \le 1 + \|W_{\text{lat}}\|_2 \le 1.538802$ (descent margin $\frac{1}{\eta} - \frac{1}{2}\lambda_{\max}(I - W_{\text{lat}}) \ge 4.5455 - 0.7694 = 3.7761 > 0$), exact second-order quadratic expansion of $E$ gives:
+   $$E(r^{(t+1)}) - E(r^{(t)}) = g^\top d + \frac{1}{2} d^\top (I - W_{\text{lat}}) d \;\le\; -\!\left(\frac{1}{\eta} - \frac{1 + \|W_{\text{lat}}\|_2}{2}\right)\|d\|_2^2 \;\le\; 0. \qquad \square$$
 
 *Theoretical Scope Boundary*: Theorem 2 provides a rigorous convergence and Lyapunov guarantee, **and simultaneously delimits the biological claim**: under current parameters ($\|W_{\text{lat}}\|_\infty < 0.54$), the attractor implements **unique convergent denoising & temporal filtering**, NOT multi-stable associative memory basins for the same static input.
 
@@ -98,9 +102,9 @@ Measured on clean frozen commit `f334a60` (NVIDIA A100, bidirectional filtered r
 
 This suite directly resolves **Audit Issue #1** (zero-degree entities leaking into "0-unseen" structural tests) and **Audit Issue #4** (Process-S sleep pressure flipping under 1-batch vs 4-batch ingestion).
 
-### 4.1 Exact Bit-Identical Batch-Splitting Invariance & Pure-Deletion Trigger (`f334a60`)
+### 4.1 Batch-Splitting Invariance (6-Decimal Recorded Precision) & Pure-Deletion Trigger (`f334a60`)
 
-Ingesting the **exact same mixed additions + deletions** in `1 batch`, `4 sequential batches`, or `16 sequential batches` (even when early batches delete degree-1 leaves!) against the immutable consolidated snapshot $(\Phi_{\text{grid}}^{\text{cons}}, \Phi_{\text{sr}}^{\text{cons}}, \Psi_{\text{role}}^{\text{cons}}, \mathcal{V}_{\text{seen}}^{\text{cons}})$:
+Ingesting the **exact same mixed additions + deletions** in `1 batch`, `4 sequential batches`, or `16 sequential batches` (even when early batches delete degree-1 leaves!) against the immutable consolidated snapshot $(\Phi_{\text{grid}}^{\text{cons}}, \Phi_{\text{sr}}^{\text{cons}}, \Psi_{\text{role}}^{\text{cons}}, \mathcal{V}_{\text{seen}}^{\text{cons}})$ yields zero discrepancy at 6-decimal recorded precision (`round(..., 6)`):
 
 | Dataset | 1-Batch $S_{\text{press}}$ | 4-Batch $S_{\text{press}}$ | 16-Batch $S_{\text{press}}$ | **$\max|\Delta S|$** | Same Decision? | Real-Time Decay ($\tau=10, \Delta t=5$) | Pure Deletion `0.5%` (0 new) | Pure Deletion `10%` (0 new) |
 |---|---:|---:|---:|---:|:---:|---:|---:|---:|
@@ -165,7 +169,12 @@ At every wave $t$, we fork identical post-wake states into Twin A (**Sleep Now a
 | **FB15K-237** | $H=1$ Matched-Budget Delay (`25`) | `0.228` (`0.2737`) | `0.5385` | `0.5513` | `0.4359` | `0.6763` | `0.600 / 0.750` / `0.00337` |
 | **FB15K-237** | $H=2$ 3-Wave Cum (`20`) | `-0.083` (`0.7289`) | `0.5476` | `0.5595` | `0.3214` | `0.4405` | `0.500 / 0.833` / `0.00543` |
 
-*Honest Boundary*: On `KINSHIP` and `WN18RR`, endogenous Process-S strongly predicts both immediate and **matched-budget delayed** consolidation gain ($H=1$ AUROC **`0.8819`** and **`0.9603`**, beating all 3 event heuristics). On `FB15K-237`, `cls_endogenous_process_s` wins the #1 active-query MRR (`0.3951`) and predicts $H=0$ well (`AUROC = 0.7464`, beating unseen/deletion), while multi-wave timing differences ($H=1,2$) flatten toward `0.54–0.55` across both $S_t$ and `edge_count` (and drop to `0.32` for `unseen_ratio`).
+*Trajectory-Level Independent Inference ($n = 5$ Independent Seeds, Mean ± 95% $t$-CI, Avoiding Pooled Within-Stream Independence Assumptions)*:
+- **WN18RR**: Per-trajectory Spearman $\rho(S_t, G)$ = **`+0.6686 ± 0.1365`** ($H=0$, `5/5` seeds positive) and **`+0.6800 ± 0.2221`** ($H=1$ matched sleep-count delay, `5/5` seeds positive; 95% CI strictly $> 0$).
+- **KINSHIP**: Per-trajectory $\rho$ = `+0.3029 ± 0.6625` ($H=0$) and **`+0.5400 ± 0.4776`** ($H=1$, 95% CI strictly $> 0$).
+- **FB15K-237**: Per-trajectory $\rho$ = **`+0.5429 ± 0.2838`** ($H=0$, `5/5` seeds positive; 95% CI strictly $> 0$) vs `+0.2400 ± 0.5524` ($H=1$, spans zero).
+
+*Honest Cross-Graph & Budget Boundary*: While $H=1$ matches sleep count ($1$ sleep in both twins, noting that graph size/replay count at $t+1$ may differ slightly from $t$) and $H=2$ compares sleeping at $t$ against staying awake for 3 waves (not matched-budget delay), the data clearly exhibit **cross-graph heterogeneity**: endogenous Process-S strongly predicts consolidation timing on `WN18RR` and `KINSHIP`, while on dense `FB15K-237` it predicts immediate gain ($H=0$) and wins #1 active MRR (`0.3951`) but does not significantly separate delayed timing ($H=1, 2$), where raw `edge_count` remains a strong competitor.
 
 ---
 
@@ -175,9 +184,14 @@ At every wave $t$, we fork identical post-wake states into Twin A (**Sleep Now a
 - **Stateless Sham Sleep (`do_slow_update = False`)**: **`12 / 12` exact `torch.equal` / scalar equality checks passed** on `KINSHIP`, `WN18RR`, and `FB15K-237` (`V_grid, H_rec, Phi_grid, Phi_sr, ent_deg_w, T_slow, T_fast, mu_tail_slow, mu_tail_fast, sleep_count, sleep_pressure, wake_waves_since_sleep`).
 - **Empty-New-Edge `no_replay_new_only`**: **`3 / 3` passed** (`skipped_supervised_empty_new = True`, `n_total_supervised_edges = 0`).
 
-### 6.2 Complete 2×2 Sleep Factorial & Matched-Budget Replay (5 Seeds `42..46`)
+### 6.2 Complete 2×2 Sleep Factorial, Paired Main Effects & Interaction CIs (5 Seeds `42..46`)
 
-Confirms across 5 independent seeds that **Oja Cognitive-Map Reorganization** (`do_oja`) and **Interleaved Historical Replay** (`balanced_cls`) each deliver **independent, additive retention benefits**, with Full CLS (`11`) dominating all other cells on every dataset:
+Across 5 independent seeds, **paired factorial analysis** proves that both **Oja Cognitive-Map Reorganization** (`do_oja`) and **Interleaved Historical Replay** (`balanced_cls`) yield **statistically positive main effects on every dataset** (all `6/6` main-effect 95% paired $t$-CIs strictly $> 0$), with near-zero interaction on `WN18RR` and modest sub-additive diminishing returns when combined on `FB15K-237` and `KINSHIP` (Full CLS `11` remaining highest across all datasets):
+
+- **Paired 5-Seed Factorial Decomposition on `OldW2` (`Mean ± 95% t-CI`, $df=4$)**:
+  - **WN18RR**: Map Main = **`+0.0188 ± 0.0047`**, Replay Main = **`+0.0041 ± 0.0029`**, Interaction $\Delta_{\text{int}}$ = `-0.0002 ± 0.0032` *(near-additive)*.
+  - **FB15K-237**: Map Main = **`+0.0381 ± 0.0066`**, Replay Main = **`+0.0115 ± 0.0024`**, Interaction $\Delta_{\text{int}}$ = `-0.0059 ± 0.0029` *(modest sub-additive overlap; `11` still best at `0.3454`)*.
+  - **KINSHIP**: Map Main = **`+0.0658 ± 0.0166`**, Replay Main = **`+0.0041 ± 0.0037`**, Interaction $\Delta_{\text{int}}$ = `-0.0082 ± 0.0076`.
 
 | Sleep Condition (5 Seeds, Mean ± 95% CI) | **WN18RR** `OldS1` / `W1Surv` / **`OldW2`** / **`TriHM`** | **FB15K-237** `OldS1` / `W1Surv` / **`OldW2`** / **`TriHM`** | **KINSHIP** `OldS1` / `W1Surv` / **`OldW2`** / **`TriHM`** |
 |---|---|---|---|
@@ -231,8 +245,8 @@ Evaluating **identical** Top-$K_a$ active pools, ACh gates, and lateral matrices
 - **Post-Shock Final Tick ($t=23$) on `FB15K-237`**: `Coupled 24-Step (0.3144)` continues to statistically outperform `1-Step EMA (0.3132, +0.0012, p = 0.001)` and `Shuffled (0.3082, +0.0062, p = 0.002)`.
 - **Honest Scientific Synthesis of Issue #3**:
   1. **Static single-frame**: We **fully corroborate** GPT's finding—on a static noisy frame, semantic CA1-SR coupling $W_{\text{lat}}$ strongly outperforms both uncoupled (`+0.0098 / +0.0112`, $p=0.001$) and permuted $W_{\text{shuf}}$ (`+0.0165 / +0.0165`, $p=0.001$), **and 1-step propagation already captures the full static ranking gain** (`24-step` adds zero static MRR over `1-step`).
-  2. **Dynamic temporal perturbation**: Under a mid-trajectory transient noise/attenuation shock ($t \in [12, 15]$), **recurrent lateral coupling extends the effective memory time constant $\tau_{\text{eff}} = (1 - \lambda_k)^{-1}$ selectively along semantically coherent SR neighborhoods**, producing a statistically significant separation (`+0.0037` on `WN18RR`, `+0.0015` on `FB15K-237`, $p = 0.001$) over **equal-decay feedforward `1-Step EMA`** as well as `Uncoupled Leaky` (`+0.0119 / +0.0067`) and `Shuffled Coupled` (`+0.0137 / +0.0097`).
-  3. **Infinite-memory comparator boundary**: An unbounded cumulative running average (`1-Step RunAvg`) scores higher (`0.4211 / 0.3015` at $t=15$) because it retains all 12 pre-shock ticks without exponential forgetting—trading adaptability to target switches for static-cue inertia.
+  2. **Dynamic temporal perturbation (fixed clean-selected Top-$K_a$ cohort)**: Within a fixed active working-memory cohort of $K_a$ clean-selected candidates receiving noisy time-varying evidence plus a mid-trajectory transient noise/attenuation shock ($t \in [12, 15]$, with non-pool entities suppressed to background `-1e3`), **recurrent lateral coupling extends the effective memory time constant $\tau_{\text{eff}} = (1 - \lambda_k)^{-1}$ selectively along semantically coherent SR neighborhoods**, producing a statistically significant incremental gain (`+0.0037` on `WN18RR`, `+0.0015` on `FB15K-237`, $p = 0.001$) over **equal-decay feedforward `1-Step EMA`** as well as `Uncoupled Leaky` (`+0.0119 / +0.0067`) and `Shuffled Coupled` (`+0.0137 / +0.0097`). Because the candidate cohort is selected pre-noise, this isolates **in-cohort temporal evidence filtering** rather than end-to-end recovery when noise ejects targets from the candidate pool.
+  3. **Infinite-memory comparator boundary**: An unbounded cumulative running average (`1-Step RunAvg`) scores substantially higher (`0.4211 / 0.3015` at $t=15$) because it retains all 12 pre-shock ticks without exponential forgetting; verifying faster adaptability of finite-memory recurrent dynamics under explicit mid-stream target switching remains an explicit P1 experiment.
 
 ### 7.2 Mask-Free ACh Adaptive Gating, Per-Query Lyapunov & Leaky-Integrator RT (`f334a60`)
 - **Clean Protection (`σ=0.0`)**: Mask-free ACh (`mean = 0.043, sat = 0.0%` on `FB15K-237`) eliminates fixed-gain over-smoothing (`0.3880` vs Fixed-Gain `0.3767`, **`+0.01126, p = 0.001`**; and under `chan_drop 0.5`: `0.2951` vs `0.2824`, **`+0.01267, p = 0.001`**), while ramping cleanly under Gaussian noise (`σ=1.2`: `ACh = 0.854` on `WN18RR`, `0.619` on `FB15K-237`).
