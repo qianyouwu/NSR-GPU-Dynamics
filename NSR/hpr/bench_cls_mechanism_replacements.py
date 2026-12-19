@@ -1418,8 +1418,18 @@ def main() -> None:
         run_section_B1()
     if args.section in ("A1", "stage1", "all"):
         run_section_A1()
-    if args.section in ("A2", "B2B3", "C", "stage2", "all"):
-        print(f"Section {args.section} Stage 2 modules will be added after Stage 1 gate verification.", flush=True)
+    if args.section in ("A2", "stage2", "all"):
+        from NSR.hpr.mech_section_A2 import run_section_A2
+
+        run_section_A2(_base_metadata)
+    if args.section in ("B2B3", "stage2", "all"):
+        from NSR.hpr.mech_section_B2B3 import run_section_B2B3
+
+        run_section_B2B3(_base_metadata)
+    if args.section in ("C", "stage2", "all"):
+        from NSR.hpr.mech_section_C import run_section_C
+
+        run_section_C(_base_metadata)
 
 
 if __name__ == "__main__":
