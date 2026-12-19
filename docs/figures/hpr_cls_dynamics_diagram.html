@@ -94,7 +94,7 @@
   <header>
     <div>
       <h1>HPR-CLS-Dynamics：无反向传播的生物启发耦合神经动力学系统</h1>
-      <div class="subtitle">冻结核心引擎 <code>cls_dynamics.py</code> (<code>sha256=b6b52454bf3d3c1a</code>, AST 零禁用算子) · 数据直取两份未改动冻结 JSON：A100 主 5 套件 (<code>f334a60</code>) + L4 三项机制/真实 TKG 终验 (<code>08b17eb</code>)</div>
+      <div class="subtitle">冻结核心引擎 <code>cls_dynamics.py</code> (<code>sha256=b6b52454bf3d3c1a</code>, AST 零禁用算子) · 数据直取两份未改动冻结 JSON：A100 主 5 套件 (<code>f334a60</code>) + L4 严格因果 3 实验 (<code>6cdb7c7</code>)</div>
     </div>
     <div class="badge-row">
       <span class="badge green">纯局部动力学对齐 98.5%–101.5%</span>
@@ -107,17 +107,17 @@
     <div class="kpi">
       <div class="k-label">记忆擦除巩固 (Exp A · 零 CA3 边/零 T_fast)</div>
       <div class="k-val">0.2016 vs 0.0001</div>
-      <div class="k-sub">FB15K-237 留存 80.4% (H@10 31.1%) · WN18RR 0.0978 vs 0.0000 (p=0.001)</div>
+      <div class="k-sub">FB15K-237 留存 80.4% (H@10 31.1%) · WN18RR 0.0979 vs 0.0000 (查询加权 +0.0653, p=0.001)</div>
     </div>
     <div class="kpi">
-      <div class="k-label">真实时间图谱 (Exp C · ICEWS14/WIKI/YAGO)</div>
-      <div class="k-val">3/3 Full CLS 夺冠</div>
-      <div class="k-sub">WIKI H1 ρ=+0.786 (p=0.036) · ICEWS14 AUROC 0.800 (边数仅 0.267)</div>
+      <div class="k-label">真实时间图谱 (Exp C · 严格因果 192/192 断言)</div>
+      <div class="k-val">3/3 巩固提外推 · 2/3 CLS 夺冠</div>
+      <div class="k-sub">ICEWS14/YAGO 2×2 满配最高 (0.1225/0.1683) · 诚实报告固定阈值 S_t 负相关边界</div>
     </div>
     <div class="kpi">
-      <div class="k-label">非平稳冲击→切换 Pareto (Exp B · 非先知池)</div>
-      <div class="k-val">胜 RunAvg +0.132 / +0.047</div>
-      <div class="k-sub">RunAvg 切换后陈旧闯入 46%–80% · 耦合吸引子全面领跑 ParetoHM</div>
+      <div class="k-label">严格因果在线切换 (Exp B · 实体 ID 重映射)</div>
+      <div class="k-val">6/6 双口径胜 RunAvg (p=0.001)</div>
+      <div class="k-sub">HM +0.234 / +0.091 / +0.030 · RunAvg 陈旧闯入 47%–80% · 匹配调和平均 Bootstrap</div>
     </div>
     <div class="kpi">
       <div class="k-label">批切分不变性 &amp; 2×2 睡眠主效应 (5 种子)</div>
@@ -307,83 +307,83 @@
           </tr>
           <tr>
             <td><strong>记忆擦除巩固 Intact vs Zeroed (Exp A)</strong></td>
-            <td><strong>0.0978 vs 0.0000 (p=0.001)</strong></td>
+            <td><strong>0.0979 vs 0.0000 (p=0.001)</strong></td>
             <td><strong>0.2016 vs 0.0001 (p=0.001)</strong></td>
             <td>0.0243 vs 0.0209 (n.s.)</td>
           </tr>
         </tbody>
       </table>
       <div class="note">
-        <strong>互补因果与记忆擦除功能突破</strong>：5 种子配对分解证实地图与回放主效应全部严格 &gt; 0；在<strong>完全擦除 CA3 新关系原始边且睡后清零 <code>T_fast</code></strong> 后，快突触捕获在 <code>FB15K-237 / WN18RR</code> 慢突触中永久留存 <code>80.4% / 64.6%</code> 唤醒 MRR（同范数打乱关系仅 <code>0.0067 / 0.0035</code>），且真实时间图谱 <code>ICEWS14 / WIKI / YAGO</code> 2×2 分解 <code>11: Full CLS</code> 全获 3/3 最高 TriHM。
+        <strong>互补因果与记忆擦除功能验证</strong>：5 种子配对分解证实地图与回放主效应全部严格 &gt; 0；在<strong>完全擦除 CA3 新关系原始边且睡后清零 <code>T_fast</code></strong> 后，快突触捕获在 <code>FB15K-237 / WN18RR</code> 慢突触中于睡后即时留存 <code>80.4% / 64.7%</code> 唤醒 MRR（同范数打乱关系仅 <code>0.0067 / 0.0035</code>）；真实时间图谱严格因果复测（含未过滤 Raw MRR）证实 <code>ICEWS14 / YAGO</code> 2×2 满配最高（<code>0.1225 / 0.1683</code>）且 <code>WIKI</code> 平衡回放将旧事实留存从 <code>0.3920</code> 拉升至 <code>0.6234</code>（同时诚实披露高换手图谱上固定阈值 <code>S_t</code> 负相关边界）。
       </div>
     </div>
 
     <div class="card">
-      <h2>Exp B：非平稳瞬时冲击→不可逆事实切换 (非先知噪声池 σ=0.5, 3 种子)</h2>
+      <h2>Exp B：严格因果在线冲击→事实切换 (零未来泄露池 σ=0.5, 匹配 HM Bootstrap)</h2>
       <table>
         <thead>
           <tr>
             <th>数据集 / 方法</th>
             <th>Shock13 (保旧 A)</th>
             <th>Switch21 (切新 B)</th>
-            <th>ParetoHM</th>
+            <th>HM / Arith</th>
             <th>陈旧闯入 Intr21</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>WN18RR · 1-Step Frame / Win4</td>
-            <td>0.0435 / 0.0870</td>
-            <td>0.3763 / 0.3996</td>
-            <td>0.0780 / 0.1429</td>
-            <td>27.4% / 26.8%</td>
+            <td>0.0466 / 0.0872</td>
+            <td>0.3800 / 0.4018</td>
+            <td>0.0830 / 0.1433</td>
+            <td>27.0% / 26.4%</td>
           </tr>
           <tr>
             <td>WN18RR · 1-Step RunAvg (无限记忆)</td>
-            <td>0.4097</td>
-            <td style="color:var(--rose);"><strong>0.2157 (锁死)</strong></td>
-            <td>0.2827</td>
-            <td style="color:var(--rose);"><strong>47.4%</strong></td>
+            <td>0.4160</td>
+            <td style="color:var(--rose);"><strong>0.1938 (锁死)</strong></td>
+            <td>0.2645 / 0.3049</td>
+            <td style="color:var(--rose);"><strong>47.3%</strong></td>
           </tr>
           <tr>
             <td>WN18RR · 1-Step EMA / UncLeaky / Shuf</td>
-            <td>0.3189 / 0.3116 / 0.3106</td>
-            <td>0.4008 / 0.3997 / 0.3999</td>
-            <td>0.3552 / 0.3502 / 0.3496</td>
-            <td>27.7%–27.9%</td>
+            <td>0.3148 / 0.3033 / 0.3023</td>
+            <td>0.4031 / 0.4014 / 0.4005</td>
+            <td>0.3535 / 0.3456 / 0.3446</td>
+            <td>27.5%–27.7%</td>
           </tr>
           <tr style="background:rgba(56,189,248,0.09);">
             <td><strong>WN18RR · Coupled Attractor ODE</strong></td>
-            <td><strong>0.3201</strong></td>
-            <td><strong>0.3996 (+0.184 vs RunAvg)</strong></td>
-            <td><strong style="color:var(--emerald)">0.3554 (p=0.001)</strong></td>
-            <td>28.0%</td>
+            <td><strong>0.3182</strong></td>
+            <td><strong>0.4013 (+0.208 vs RunAvg)</strong></td>
+            <td><strong style="color:var(--emerald)">0.3550 / 0.3598 (p=0.001)</strong></td>
+            <td>27.8%</td>
           </tr>
           <tr>
             <td>FB15K-237 · 1-Step RunAvg vs Frame</td>
-            <td>0.2392 / 0.0389</td>
-            <td style="color:var(--rose);">0.1302 / 0.2013</td>
-            <td>0.1686 / 0.0653</td>
-            <td style="color:var(--rose);">45.9% / 27.4%</td>
+            <td>0.2387 / 0.0387</td>
+            <td style="color:var(--rose);">0.0921 / 0.2077</td>
+            <td>0.1330 / 0.0652</td>
+            <td style="color:var(--rose);">50.0% / 27.0%</td>
           </tr>
           <tr style="background:rgba(56,189,248,0.09);">
             <td><strong>FB15K-237 · Coupled ODE (vs EMA)</strong></td>
-            <td><strong>0.1184 (vs 0.1175)</strong></td>
-            <td><strong>0.2778 (+0.148 vs RunAvg)</strong></td>
-            <td><strong style="color:var(--emerald)">0.1660 (Joint p=0.002)</strong></td>
-            <td>27.4%</td>
+            <td><strong>0.1142 (vs 0.1133)</strong></td>
+            <td><strong>0.2816 (+0.190 vs RunAvg)</strong></td>
+            <td><strong style="color:var(--emerald)">0.1625 / 0.1979 (HM p=0.001)</strong></td>
+            <td>28.2%</td>
           </tr>
           <tr>
             <td>KINSHIP · Coupled ODE vs RunAvg</td>
-            <td>0.5152 vs 0.8182</td>
-            <td><strong>0.8331 vs 0.2654</strong></td>
-            <td><strong style="color:var(--emerald)">0.6367 vs 0.4007</strong></td>
-            <td><strong>14.7% vs 80.1%</strong></td>
+            <td>0.5107 vs 0.8150</td>
+            <td><strong>0.8306 vs 0.2638</strong></td>
+            <td><strong style="color:var(--emerald)">0.6325 vs 0.3986 (p=0.001)</strong></td>
+            <td><strong>14.8% vs 80.4%</strong></td>
           </tr>
         </tbody>
       </table>
       <div class="note">
-        <strong>记忆保持 × 主动遗忘 Pareto 界定</strong>：无限记忆 <code>1-Step RunAvg</code> 在真实事实切换后严重滞留旧答案（闯入率 45.9%–80.1%）；耦合吸引子在全部三数据集上显著胜出 <code>RunAvg / Frame / Win4 / UncLeaky / Shuf</code>，相对等衰 <code>1-Step EMA</code> 在冲击谷 <code>Shock13</code> 三图均占优，在联合均分上与之持平（坦诚披露 τ_eff 权衡）。
+        <strong>严格因果记忆×遗忘平衡</strong>：<code>t=0..15</code> 候选池完全隔离未来线索 B，<code>t=16</code> 在线按实体 ID 重映射全部实时状态；在调和平均与算术平均双口径匹配 Bootstrap 下，耦合吸引子在全部 3 图 × 2 设定（6/6）上显著胜出 <code>RunAvg / Frame / Win4</code>（全 <code>p=0.001</code>）并显著胜出 <code>UncLeaky / Shuf</code>；相对等衰 <code>1-Step EMA</code> 在冲击谷 <code>Shock13</code> 占优、在切换步存在轻微滞后（不宣称严格 Pareto 支配）。
       </div>
     </div>
   </div>
