@@ -158,10 +158,11 @@ class CA1ECPredictiveMap:
             evecs_g = evecs_all[:, d : d + g_cnt].contiguous() if g_cnt > 0 else None
         else:
             # Fast GPU Randomized Subspace Power Iteration (biologically: local Oja orthogonalization!)
-            gen = torch.Generator(device=dev)
+            # Use CPU generator for cross-device (CPU/T4/L4/A100/H100) bit-identical initial subspace Q!
+            gen = torch.Generator(device="cpu")
             gen.manual_seed(int(seed))
             k_sub = min(N, d + max(g_max, int(cfg.grid_oversample)))
-            Q = torch.randn((N, k_sub), generator=gen, dtype=torch.float32, device=dev)
+            Q = torch.randn((N, k_sub), generator=gen, dtype=torch.float32, device="cpu").to(dev)
             Q, _ = torch.linalg.qr(Q, mode="reduced")
             for _ in range(int(cfg.grid_power_iters)):
                 Q = _apply_p_lazy(Q)
@@ -790,19 +791,20 @@ class CA1ECPredictiveMap:
         self,
         *,
         residual_threshold: float = 0.025,
-        check_guard_swap: bool = True,
+        check_guard_swap: bool = False,
         ritz_gap_min: Optional[float] = None,
         fast_update_roles: bool = True,
-        fast_update_velocity: bool = True,
+        fast_update_velocity: bool = False,
         seed: int = 42,
     ) -> Dict[str, Any]:
-        """Dual-Timescale Stability-Plasticity Controller:
-          - If Theorem 1 dual probe detects spectral instability (Delta R_DK > tau OR Ritz guard crossing):
+        """Dual-Timescale Stability-Plasticity Controller (Default: Roles-Only Tier-1 + Residual-Only Monitor):
+          - If Theorem 1 probe detects spectral instability (Delta R_DK > tau, or optional Ritz guard crossing
+            when ``check_guard_swap=True``):
               Execute Tier 2 (Slow Structural Consolidation): re-orthogonalize full spectral basis + SR +
               roles + velocity operators to protect old-knowledge stability (cortical C / W_RR / W_pc frozen!).
           - Otherwise (spectral geometry remains stable):
-              Execute Tier 1 (Fast Relational & Role Plasticity) strictly on the frozen spectral basis
-              for rapid new-entity adaptation without paying eigendecomposition overhead!
+              Execute Tier 1 (Fast Relational & Role Plasticity; default Roles-Only, ``fast_update_velocity=False``)
+              strictly on the frozen spectral basis for rapid new-entity adaptation without eigendecomposition noise!
         """
         probe = self.compute_spectral_drift_residual()
         trig_resid = probe["delta_subspace_residual_fro"] > float(residual_threshold)

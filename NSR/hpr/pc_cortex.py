@@ -367,7 +367,8 @@ class PredictiveCodingCortex:
         k_rand = min(48, max(1, self.ca3.N - 2))
         N = self.ca3.N
         pw = self.prior_w if hard_prior_w is None else hard_prior_w
-        gen = torch.Generator(device=dev)
+        # Use CPU generator for cross-device (CPU/T4/L4/A100/H100) bit-identical OOF negative sampling
+        gen = torch.Generator(device="cpu")
         gen.manual_seed(seed + 1337)
 
         feat_pos_list = []
@@ -408,7 +409,7 @@ class PredictiveCodingCortex:
             top_vals, hard_ids = torch.topk(sc_masked, k=k_hard, dim=1)
             hard_valid = (top_vals > -1e8).to(torch.float32)
 
-            rand_ids = torch.randint(0, N, (B, k_rand), generator=gen, device=dev, dtype=torch.int64)
+            rand_ids = torch.randint(0, N, (B, k_rand), generator=gen, device="cpu", dtype=torch.int64).to(dev)
             rand_valid = valid_ent.gather(1, rand_ids).to(torch.float32)
 
             neg_ids = torch.cat([hard_ids, rand_ids], dim=1)
