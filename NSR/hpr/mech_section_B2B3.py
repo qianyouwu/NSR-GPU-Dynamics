@@ -488,8 +488,16 @@ def _eval_b2_blind_stream_gpu(
             }
 
             is_b_np = (t_idx >= sw_np)
-            in_dist_np = (t_idx >= sh_st_np) & (t_idx < sh_en_np) if regime in ("transient_shock_recover", "shock_then_switch") else (t_idx >= 7) & (t_idx < 12)
-            in_post_np = (t_idx >= sw_np + 1) & (t_idx <= sw_np + 5) if regime in ("clean_switch", "shock_then_switch") else (t_idx >= 18) & (t_idx <= 23)
+            in_dist_np = (
+                ((t_idx >= sh_st_np) & (t_idx < sh_en_np))
+                if regime in ("transient_shock_recover", "shock_then_switch")
+                else np.full(B, (7 <= t_idx < 12), dtype=bool)
+            )
+            in_post_np = (
+                ((t_idx >= sw_np + 1) & (t_idx <= sw_np + 5))
+                if regime in ("clean_switch", "shock_then_switch")
+                else np.full(B, (18 <= t_idx <= 23), dtype=bool)
+            )
 
             for mk in methods:
                 mv = all_preds[mk]
