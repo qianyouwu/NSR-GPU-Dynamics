@@ -670,7 +670,10 @@ def sleep_consolidate_configurable(
             B_a = B_mat[act_t]
             if solver_mode == "exact_static_solve":
                 # Offline exact linear solve ONLY in reference solver module!
-                T_sol = torch.linalg.solve(A_a.to(torch.float64), B_a.to(torch.float64)).to(torch.float32)
+                # Solve small [K_act, d, d] (d=64) in IEEE-754 FP64 on CPU LAPACK for universal GPU arch compatibility (e.g. T4 sm_75 under CUDA 13).
+                T_sol = torch.linalg.solve(
+                    A_a.detach().cpu().to(torch.float64), B_a.detach().cpu().to(torch.float64)
+                ).to(device=dev, dtype=torch.float32)
                 T_out[act_t] = T_sol
             elif solver_mode == "gd_no_momentum":
                 # Exact matched-matmul momentum-free gradient descent (elig_decay == 0.0)
