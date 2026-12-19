@@ -99,7 +99,7 @@ def _eval_both_channels(
         s1 = min(Q, s0 + batch_size)
         hb = torch.from_numpy(q_arr[s0:s1, 0]).to(dev)
         rb = torch.from_numpy(q_arr[s0:s1, 1]).to(dev)
-        vf, _, _ = m.solve_attractor_ode_gpu(hb, rb, noise_std=0.0)
+        vf, _, _ = m.relax_cortical_attractor_gpu(hb, rb, noise_std=0.0)
         rr_full[s0:s1] = _rr(vf, s0, s1)
         ch = m.compute_dendritic_drives_gpu(hb, rb)
         W = m.W_pc[rb.to(torch.int64)]

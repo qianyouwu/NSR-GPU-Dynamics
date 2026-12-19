@@ -873,7 +873,7 @@ def _eval_full_and_cont_per_query(
         s1 = min(Q, s0 + batch_size)
         hb = torch.from_numpy(q_arr[s0:s1, 0]).to(dev)
         rb = torch.from_numpy(q_arr[s0:s1, 1]).to(dev)
-        v_full, _, _ = m.solve_attractor_ode_gpu(hb, rb, noise_std=0.0)
+        v_full, _, _ = m.relax_cortical_attractor_gpu(hb, rb, noise_std=0.0)
         rr_full[s0:s1] = _scores_to_rr(v_full, s0, s1)
 
         chans = m.compute_dendritic_drives_gpu(hb, rb)
