@@ -1511,16 +1511,17 @@ def _run_anyburl_streaming_wave(
             encoding="utf-8",
         )
         t0 = time.perf_counter()
-        subprocess.run(
-            ["java", "-Xmx12G", "-cp", str(jar_path), "de.unima.ki.anyburl.Learn", str(cfg_l)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=sec_use + 120,
+        # Official AnyBURL-23-1x exits with code 1 after writing snapshots ("Bye, bye.")
+        proc_l = subprocess.run(
+            ["java", "-Xmx10G", "-cp", str(jar_path), "de.unima.ki.anyburl.Learn", str(cfg_l)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=sec_use + 180,
         )
         learn_sec = time.perf_counter() - t0
         cand_rule = Path(f"{prefix}-{sec_use}")
         if not cand_rule.exists():
             cands = sorted(work_dir.glob("rules_out-*"))
             if not cands:
-                raise FileNotFoundError(f"AnyBURL failed to emit rules in {work_dir}")
+                raise FileNotFoundError(f"AnyBURL Learn produced no rules (rc={proc_l.returncode}): {proc_l.stdout[-400:]}")
             cand_rule = cands[-1]
         rules_path.write_bytes(cand_rule.read_bytes())
 
@@ -1537,11 +1538,13 @@ def _run_anyburl_streaming_wave(
         encoding="utf-8",
     )
     t1 = time.perf_counter()
-    subprocess.run(
-        ["java", "-Xmx12G", "-cp", str(jar_path), "de.unima.ki.anyburl.Apply", str(cfg_a)],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
+    proc_a = subprocess.run(
+        ["java", "-Xmx10G", "-cp", str(jar_path), "de.unima.ki.anyburl.Apply", str(cfg_a)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
     )
     apply_sec = time.perf_counter() - t1
+    if not pred_file.exists() or pred_file.stat().st_size == 0:
+        raise FileNotFoundError(f"AnyBURL Apply produced no predictions (rc={proc_a.returncode}): {proc_a.stdout[-400:]}")
 
     ev = _parse_and_eval_anyburl_tail_strict_online(pred_file, query_triples, known_tail, active_ents)
     return {
@@ -1973,9 +1976,95 @@ def run_part_d_deterministic_replay() -> Dict[str, Any]:
     }
 
 
+def run_part_c_anyburl_only() -> Dict[str, Any]:
+    """Run ONLY the external AnyBURL-23-1x streaming baselines on identical ICEWS14 waves & queries."""
+    print("\n=== PART C (External AnyBURL-23-1x Patch): Identical ICEWS14 Chronological Waves ===", flush=True)
+    ice = _load_pinned_icews14()
+    N = ice["N"]
+    first_seen = ice["first_seen"]
+    t0_full_edges = [k for k, d in first_seen.items() if d < 181]
+    t0_full_ents = set(h for h, _r, t in t0_full_edges) | set(t for h, _r, t in t0_full_edges)
+    test_items = [(k, d) for k, d in first_seen.items() if d >= 181]
+
+    rng_ice = np.random.default_rng(42 + 2014)
+    live_edges = set(t0_full_edges)
+    active_ents = set(t0_full_ents)
+    prev_tail_edges: List[Tuple[int, int, int]] = []
+    waves_ice: List[Dict[str, Any]] = []
+    for wi in range(1, 9):
+        d0 = 181 + (wi - 1) * 23
+        d1 = 181 + wi * 23 if wi < 8 else 365
+        d_cut = d0 + int(0.8 * (d1 - d0))
+        sup_cur = prev_tail_edges + [k for k, d in test_items if d0 <= d < d_cut]
+        fut_cur = [k for k, d in test_items if d_cut <= d < d1]
+        prev_tail_edges = list(fut_cur)
+        new_ents_w = (set(h for h, _r, t in sup_cur) | set(t for h, _r, t in sup_cur)) - active_ents
+        active_ents = active_ents | new_ents_w
+        live_edges = live_edges | set(sup_cur)
+        q_new = [k for k in fut_cur if (k[0] in active_ents and k[2] in active_ents) and (k[0] not in t0_full_ents or k[2] not in t0_full_ents)]
+        q_old_all = [k for k in fut_cur if (k[0] in t0_full_ents and k[2] in t0_full_ents)]
+        q_old = [q_old_all[int(i)] for i in rng_ice.choice(len(q_old_all), size=800, replace=False)] if len(q_old_all) > 800 else q_old_all
+        known_causal = build_filter_known(list(live_edges), fut_cur, [])
+        waves_ice.append({
+            "wave": wi, "active_ents": set(active_ents), "live_snapshot": list(live_edges),
+            "q_new": q_new, "q_old": q_old, "n_new_q": len(q_new), "n_old_q": len(q_old),
+            "q_new_sha256": _hash_edge_pool(q_new), "q_old_sha256": _hash_edge_pool(q_old),
+            "known_causal": known_causal,
+        })
+
+    jar_path = ensure_anyburl_jar()
+    ab_root = Path(tempfile.mkdtemp(prefix="icews14_anyburl_"))
+    base_rules = ab_root / "rules_t0.txt"
+    t0_mine = _run_anyburl_streaming_wave(
+        jar_path, ab_root / "mine_t0", t0_full_edges, waves_ice[0]["q_new"][:5],
+        waves_ice[0]["known_causal"], waves_ice[0]["active_ents"], rules_path=base_rules, remine_sec=30, workers=8,
+    )
+    ext_results: Dict[str, Any] = {"q_new_sha256_per_wave": [w["q_new_sha256"] for w in waves_ice], "q_old_sha256_per_wave": [w["q_old_sha256"] for w in waves_ice]}
+    for ab_mode in ("anyburl_frozen_t0", "anyburl_periodic_remine_258"):
+        cur_rules = ab_root / f"rules_{ab_mode}.txt"
+        cur_rules.write_bytes(base_rules.read_bytes())
+        w_new, w_old, w_nq, w_oq = [], [], [], []
+        tot_learn, tot_apply = 0.0, 0.0
+        for wi_d in waves_ice:
+            wi = wi_d["wave"]
+            rem_s = 15 if (ab_mode == "anyburl_periodic_remine_258" and wi in (2, 5, 8)) else 0
+            wd = ab_root / f"{ab_mode}_w{wi}"
+            rn = _run_anyburl_streaming_wave(
+                jar_path, wd / "new", wi_d["live_snapshot"], wi_d["q_new"],
+                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=rem_s, workers=8,
+            )
+            ro = _run_anyburl_streaming_wave(
+                jar_path, wd / "old", wi_d["live_snapshot"], wi_d["q_old"],
+                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=0, workers=8,
+            )
+            tot_learn += rn["learn_sec"]
+            tot_apply += rn["apply_sec"] + ro["apply_sec"]
+            w_new.append(round(rn["tail_mrr"], 5))
+            w_old.append(round(ro["tail_mrr"], 5))
+            w_nq.append(wi_d["n_new_q"])
+            w_oq.append(wi_d["n_old_q"])
+        nm, om = float(np.mean(w_new)), float(np.mean(w_old))
+        nmic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
+        omic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
+        ext_results[ab_mode] = {
+            "new_macro": round(nm, 4), "old_macro": round(om, 4), "h_macro": round(_hmean(nm, om), 4),
+            "new_micro": round(nmic, 4), "old_micro": round(omic, 4), "h_micro": round(_hmean(nmic, omic), 4),
+            "stream_remine_sec": round(tot_learn, 2), "stream_apply_sec": round(tot_apply, 2),
+            "total_stream_sec": round(tot_learn + tot_apply, 2),
+            "t0_mine_sec": round(t0_mine["learn_sec"], 2),
+            "wave_new_mrr": w_new, "wave_old_mrr": w_old,
+        }
+        print(
+            f"    [ICEWS14 EXT {ab_mode:28s}] Mac(N={nm:.4f}, O={om:.4f}, H={_hmean(nm,om):.4f}) | "
+            f"Mic(N={nmic:.4f}, O={omic:.4f}, H={_hmean(nmic,omic):.4f}) | Remine={tot_learn:.1f}s Apply={tot_apply:.1f}s",
+            flush=True,
+        )
+    return ext_results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="NeurIPS Mechanism, Template-Free Permutation & ICEWS14 Suite")
-    parser.add_argument("--parts", nargs="+", default=["A", "B", "C", "D"], choices=["A", "B", "C", "D"])
+    parser.add_argument("--parts", nargs="+", default=["A", "B", "C", "D"], choices=["A", "B", "C", "D", "C_AB"])
     args = parser.parse_args()
 
     manifest = _enforce_fp32_determinism()
@@ -1999,6 +2088,16 @@ def main() -> None:
         _save()
     if "C" in args.parts:
         out["part_c_icews14_chronological"] = run_part_c_icews14_chronological()
+        _save()
+    if "C_AB" in args.parts:
+        if "part_c_icews14_chronological" not in out:
+            raise RuntimeError("C_AB requires existing part_c_icews14_chronological in JSON!")
+        ext = run_part_c_anyburl_only()
+        # Verify 100% identical query hashes to HPR's ICEWS14 evaluation!
+        wm = out["part_c_icews14_chronological"]["wave_metadata"]
+        if ext["q_new_sha256_per_wave"] != [w["q_new_sha256"] for w in wm] or ext["q_old_sha256_per_wave"] != [w["q_old_sha256"] for w in wm]:
+            raise RuntimeError("ICEWS14 AnyBURL query hash mismatch vs HPR!")
+        out["part_c_icews14_chronological"]["external_baselines"] = ext
         _save()
     if "D" in args.parts:
         out["part_d_deterministic_replay"] = run_part_d_deterministic_replay()
