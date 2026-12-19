@@ -374,6 +374,59 @@ def _calibrate_thresholds_on_val(
     }
 
 
+@torch.no_grad()
+def _eval_ode_causal_and_raw_fast(
+    m: HPRCLSDynamics,
+    queries: Sequence[Triple],
+    known_map: Mapping[Tuple[int, int], Set[int]],
+    *,
+    batch_size: int = 256,
+    need_raw: bool = True,
+) -> Tuple[float, float]:
+    """Bit-exact equivalent of calling m.evaluate_filtered_gpu(..., known_map)['ode']['MRR']
+    AND (if need_raw) m.evaluate_filtered_gpu(..., {})['ode']['MRR'] in a SINGLE GPU ODE pass!
+    """
+    if not queries:
+        return 0.0, 0.0
+    te = np.ascontiguousarray(queries, dtype=np.int32)
+    n_test = len(te)
+    dev = m.device
+    N = m.ca3.N
+    d_h = torch.from_numpy(np.ascontiguousarray(te[:, 0])).to(dev)
+    d_r = torch.from_numpy(np.ascontiguousarray(te[:, 1])).to(dev)
+    d_t = torch.from_numpy(np.ascontiguousarray(te[:, 2])).to(dev, dtype=torch.int64)
+    rr_causal = 0.0
+    rr_raw = 0.0
+    for s0 in range(0, n_test, batch_size):
+        s1 = min(n_test, s0 + batch_size)
+        B = s1 - s0
+        bi = torch.arange(B, device=dev)
+        tgt = d_t[s0:s1]
+        v_ode, _, _ = m.relax_cortical_attractor_gpu(d_h[s0:s1], d_r[s0:s1])
+        ts = v_ode[bi, tgt].clone()
+        if need_raw:
+            gt_r = (v_ode > ts[:, None]).sum(dim=1).to(torch.float64)
+            eq_r = ((v_ode == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+            rr_raw += float((1.0 / (1.0 + gt_r + 0.5 * eq_r)).sum().item())
+        rows, cols = [], []
+        for j in range(B):
+            kn = known_map.get((int(te[s0 + j, 0]), int(te[s0 + j, 1])))
+            if kn:
+                t_j = int(te[s0 + j, 2])
+                for x in kn:
+                    ix = int(x)
+                    if ix != t_j and 0 <= ix < N:
+                        rows.append(j)
+                        cols.append(ix)
+        if rows:
+            v_ode[torch.tensor(rows, dtype=torch.int64, device=dev), torch.tensor(cols, dtype=torch.int64, device=dev)] = -1e9
+        v_ode[bi, tgt] = ts
+        gt_c = (v_ode > ts[:, None]).sum(dim=1).to(torch.float64)
+        eq_c = ((v_ode == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
+        rr_causal += float((1.0 / (1.0 + gt_c + 0.5 * eq_c)).sum().item())
+    return rr_causal / float(n_test), (rr_raw / float(n_test) if need_raw else 0.0)
+
+
 def _run_fixed_budget_controller_on_blind_test(
     m_start: HPRCLSDynamics,
     test_windows: Sequence[Dict[str, Any]],
@@ -484,9 +537,8 @@ def _run_fixed_budget_controller_on_blind_test(
                 ent_perm = _build_degree_stratified_entity_derangement(m.ent_deg_w, seed=777 + wi)
 
         # Evaluate strictly future window w+1 (NOT YET SEEN!) + valid historical retained queries
-        fc = m.evaluate_filtered_gpu(w["fut_q"], w["known_fut"], batch_size=batch_size)["ode"]["MRR"] if w["fut_q"] else 0.0
-        fr = m.evaluate_filtered_gpu(w["fut_q"], empty_known, batch_size=batch_size)["ode"]["MRR"] if w["fut_q"] else 0.0
-        rc = m.evaluate_filtered_gpu(w["ret_q"], w["known_ret"], batch_size=batch_size)["ode"]["MRR"] if w["ret_q"] else 0.0
+        fc, fr = _eval_ode_causal_and_raw_fast(m, w["fut_q"], w["known_fut"], batch_size=batch_size, need_raw=True)
+        rc, _ = _eval_ode_causal_and_raw_fast(m, w["ret_q"], w["known_ret"], batch_size=batch_size, need_raw=False)
         fut_causal_l.append(float(fc))
         fut_raw_l.append(float(fr))
         ret_causal_l.append(float(rc))
@@ -501,6 +553,8 @@ def _run_fixed_budget_controller_on_blind_test(
     m_ret_c = float(np.mean(valid_ret)) if valid_ret else 0.0
     intervals = np.diff(sleep_windows).tolist() if len(sleep_windows) >= 2 else []
     del m
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return {
         "mean_future_causal_mrr": round(m_fut_c, 5),
         "mean_future_raw_mrr": round(m_fut_r, 5),
@@ -557,18 +611,20 @@ def _run_c2_paired_counterfactual_dual_trajectories(
                 # Arm A: sleep NOW at wi, wake at wi+1
                 m_a = copy.deepcopy(m)
                 _capped_sleep_consolidate(m_a, seed=3100 + wi, max_replay_cap=PREREG_C["max_replay_edges_cap"])
-                fa0 = m_a.evaluate_filtered_gpu(w["fut_q"], w["known_fut"], batch_size=batch_size)["ode"]["MRR"] if w["fut_q"] else 0.0
+                fa0, _ = _eval_ode_causal_and_raw_fast(m_a, w["fut_q"], w["known_fut"], batch_size=batch_size, need_raw=False)
                 m_a.wake_ingest(N, w1["add"], w1["del"], seed=3100 + wi + 1)
-                fa1 = m_a.evaluate_filtered_gpu(w1["fut_q"], w1["known_fut"], batch_size=batch_size)["ode"]["MRR"] if w1["fut_q"] else 0.0
+                fa1, _ = _eval_ode_causal_and_raw_fast(m_a, w1["fut_q"], w1["known_fut"], batch_size=batch_size, need_raw=False)
                 del m_a
 
                 # Arm B: NO sleep at wi, wake + sleep at wi+1 (strictly matched 1 sleep across 2-window pair!)
                 m_b = copy.deepcopy(m)
-                fb0 = m_b.evaluate_filtered_gpu(w["fut_q"], w["known_fut"], batch_size=batch_size)["ode"]["MRR"] if w["fut_q"] else 0.0
+                fb0, _ = _eval_ode_causal_and_raw_fast(m_b, w["fut_q"], w["known_fut"], batch_size=batch_size, need_raw=False)
                 m_b.wake_ingest(N, w1["add"], w1["del"], seed=3100 + wi + 1)
                 _capped_sleep_consolidate(m_b, seed=3100 + wi + 1, max_replay_cap=PREREG_C["max_replay_edges_cap"])
-                fb1 = m_b.evaluate_filtered_gpu(w1["fut_q"], w1["known_fut"], batch_size=batch_size)["ode"]["MRR"] if w1["fut_q"] else 0.0
+                fb1, _ = _eval_ode_causal_and_raw_fast(m_b, w1["fut_q"], w1["known_fut"], batch_size=batch_size, need_raw=False)
                 del m_b
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
 
                 g0 = float(fa0 - fb0)
                 g1 = float((fa0 + fa1) - (fb0 + fb1))
