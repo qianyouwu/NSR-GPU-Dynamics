@@ -70,6 +70,53 @@ from NSR.hpr.cls_dynamics import CLSDynamicsConfig, HPRCLSDynamics  # noqa: E402
 Triple = Tuple[int, int, int]
 
 
+def _clustered_paired_hmean_bootstrap(
+    a1: np.ndarray,
+    a2: np.ndarray,
+    b1: np.ndarray,
+    b2: np.ndarray,
+    clusters: np.ndarray,
+    *,
+    n_boot: int = 2000,
+    seed: int = 2026,
+) -> Dict[str, Any]:
+    """Head-clustered paired bootstrap DIRECTLY on Harmonic Mean(mean(x1), mean(x2))!"""
+    cl = np.asarray(clusters, dtype=np.int64)
+    uniq_c, inv_c = np.unique(cl, return_inverse=True)
+    n_c = len(uniq_c)
+    c_cnt = np.bincount(inv_c, minlength=n_c).astype(np.float64)
+    sa1 = np.bincount(inv_c, weights=np.asarray(a1, dtype=np.float64), minlength=n_c)
+    sa2 = np.bincount(inv_c, weights=np.asarray(a2, dtype=np.float64), minlength=n_c)
+    sb1 = np.bincount(inv_c, weights=np.asarray(b1, dtype=np.float64), minlength=n_c)
+    sb2 = np.bincount(inv_c, weights=np.asarray(b2, dtype=np.float64), minlength=n_c)
+
+    def _hm(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return (2.0 * x * y) / np.maximum(1e-12, x + y)
+
+    obs_a = float(_hm(np.array([np.mean(a1)]), np.array([np.mean(a2)]))[0])
+    obs_b = float(_hm(np.array([np.mean(b1)]), np.array([np.mean(b2)]))[0])
+    obs_diff = obs_a - obs_b
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n_c, size=(n_boot, n_c))
+    denom = np.maximum(1.0, c_cnt[idx].sum(axis=1))
+    ma1, ma2 = sa1[idx].sum(axis=1) / denom, sa2[idx].sum(axis=1) / denom
+    mb1, mb2 = sb1[idx].sum(axis=1) / denom, sb2[idx].sum(axis=1) / denom
+    boot_diffs = _hm(ma1, ma2) - _hm(mb1, mb2)
+    ci_lo, ci_hi = np.percentile(boot_diffs, [2.5, 97.5])
+    p_le = float((1 + int(np.sum(boot_diffs <= 0.0))) / float(n_boot + 1))
+    p_ge = float((1 + int(np.sum(boot_diffs >= 0.0))) / float(n_boot + 1))
+    p_two = min(1.0, 2.0 * min(p_le, p_ge))
+    return {
+        "mean_diff": round(obs_diff, 5),
+        "ci95_lo": round(float(ci_lo), 5),
+        "ci95_hi": round(float(ci_hi), 5),
+        "p_value": round(p_two, 5),
+        "n_boot": int(n_boot),
+        "n_clusters": int(n_c),
+    }
+
+
 def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
@@ -461,35 +508,58 @@ def _eval_shock_to_switch_gpu(
             I_b.addcmul_(ch_b[i], wb[:, i : i + 1])
         I_b[bi, hb.to(torch.int64)] = -1e4
 
-        # Candidate pool selection: strictly NON-ORACLE noisy cues when noisy_pool_sigma > 0!
+        # STRICTLY CAUSAL ONLINE CANDIDATE COHORT (ZERO access to Cue B before t=16!):
+        #   t = 0..15: tids_A selected EXCLUSIVELY from noisy Cue A (I_sel_a)!
+        #   t = 16:    Cue B arrives online -> tids_B updates causally as union of Top-(K_a//2) retained
+        #              entities from tids_A + Top-(K_a//2) newly observed entities from noisy Cue B,
+        #              remapping live neural states across tids_A -> tids_B strictly by entity ID
+        #              (newly entering entities initialize at 0.0; exact same update rule for ALL 7 methods!).
         gn_p = torch.Generator(device=dev).manual_seed(int(noise_seed) * 300007 + int(b_i) * 1013)
         if noisy_pool_sigma > 0.0:
             I_sel_a = I_a + float(noisy_pool_sigma) * torch.randn(I_a.shape, generator=gn_p, device=dev)
             I_sel_b = I_b + float(noisy_pool_sigma) * torch.randn(I_b.shape, generator=gn_p, device=dev)
         else:
-            I_sel_a, I_sel_b = I_a, I_b
+            I_sel_a, I_sel_b = I_a.clone(), I_b.clone()
         I_sel_a[bi, ha.to(torch.int64)] = -1e4
         I_sel_b[bi, hb.to(torch.int64)] = -1e4
 
-        # Build union active cohort of size K_a from Top-(K_a//2) of A and Top-(K_a//2) of B (deduped via max score!)
-        # Ranking by elementwise max(I_sel_a, I_sel_b) guarantees exact unique K_a entities covering both regimes!
-        _, tids = torch.topk(torch.maximum(I_sel_a, I_sel_b), k=K_a, dim=1)
-        in_pool_a[s0:s1] = (tids == ta[:, None]).any(dim=1).to(torch.float64).cpu().numpy()
-        in_pool_b[s0:s1] = (tids == tb[:, None]).any(dim=1).to(torch.float64).cpu().numpy()
+        _, tids_a = torch.topk(I_sel_a, k=K_a, dim=1)
+        in_pool_a[s0:s1] = (tids_a == ta[:, None]).any(dim=1).to(torch.float64).cpu().numpy()
 
-        cue_a = torch.gather(I_a, 1, tids).clamp(min=-20.0)
-        cue_b = torch.gather(I_b, 1, tids).clamp(min=-20.0)
+        # Construct strictly causal updated cohort tids_b at t=16: keep top half of tids_a + top unseen from I_sel_b!
+        half_k = max(1, K_a // 2)
+        keep_a = tids_a[:, :half_k]  # [B, half_k]
+        I_b_rem = I_sel_b.clone()
+        I_b_rem.scatter_(1, keep_a, -1e9)
+        _, new_b = torch.topk(I_b_rem, k=K_a - half_k, dim=1)
+        tids_b = torch.cat([keep_a, new_b], dim=1)  # [B, K_a], guaranteed unique!
+        in_pool_b[s0:s1] = (tids_b == tb[:, None]).any(dim=1).to(torch.float64).cpu().numpy()
 
-        # Exact cls_dynamics.py lateral coupling W_lat on active cohort
-        phi_t = m.Phi_sr[tids]
-        S_t = torch.relu(torch.bmm(phi_t, phi_t.transpose(1, 2)) - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
-        S_tn = S_t / S_t.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4).unsqueeze(2)
-        W_raw = b_et * S_tn - (b_it / max(1, K_a)) * (1.0 - eye_k)
-        W_t = 0.5 * (W_raw + W_raw.transpose(1, 2))
+        cue_a = torch.gather(I_a, 1, tids_a).clamp(min=-20.0)
+        cue_b = torch.gather(I_b, 1, tids_b).clamp(min=-20.0)
 
-        gp = torch.Generator(device=dev).manual_seed(int(noise_seed) * 7919 + int(b_i) * 31)
-        perm_k = torch.randperm(K_a, generator=gp, device=dev)
-        W_shuf = W_t[:, perm_k, :][:, :, perm_k]
+        def _build_w_and_shuf(tids_cur: torch.Tensor, perm_seed: int) -> Tuple[torch.Tensor, torch.Tensor]:
+            phi_t = m.Phi_sr[tids_cur]
+            S_t = torch.relu(torch.bmm(phi_t, phi_t.transpose(1, 2)) - float(cfg.ode_sr_threshold)) * (1.0 - eye_k)
+            S_tn = S_t / S_t.sum(dim=2).amax(dim=1, keepdim=True).clamp(min=1e-4).unsqueeze(2)
+            W_raw = b_et * S_tn - (b_it / max(1, K_a)) * (1.0 - eye_k)
+            W_sym = 0.5 * (W_raw + W_raw.transpose(1, 2))
+            gp = torch.Generator(device=dev).manual_seed(perm_seed)
+            perm_k = torch.randperm(K_a, generator=gp, device=dev)
+            return W_sym, W_sym[:, perm_k, :][:, :, perm_k]
+
+        W_a, W_shuf_a = _build_w_and_shuf(tids_a, int(noise_seed) * 7919 + int(b_i) * 31)
+        W_b, W_shuf_b = _build_w_and_shuf(tids_b, int(noise_seed) * 7927 + int(b_i) * 37)
+
+        # Precompute exact entity-ID overlap mapping from tids_a -> tids_b at t=16!
+        # Match matrix: eq_ab[b, j, i] = (tids_b[b, j] == tids_a[b, i])
+        eq_ab = (tids_b.unsqueeze(2) == tids_a.unsqueeze(1))  # [B, K_a, K_a]
+        has_prev = eq_ab.any(dim=2)  # [B, K_a]
+        src_idx = eq_ab.to(torch.int64).argmax(dim=2)  # [B, K_a]
+
+        def _remap_state(state_a: torch.Tensor) -> torch.Tensor:
+            gathered = torch.gather(state_a, 1, src_idx)
+            return torch.where(has_prev, gathered, torch.zeros_like(gathered))
 
         gn_t = torch.Generator(device=dev).manual_seed(int(noise_seed) * 400009 + int(b_i) * 1021)
 
@@ -502,8 +572,21 @@ def _eval_shock_to_switch_gpu(
 
         base_bg = torch.full((B, N), -1e3, dtype=torch.float32, device=dev)
         eval_dict = dict(eval_spec)
+        tids_cur = tids_a
+        W_cur, W_shuf_cur = W_a, W_shuf_a
 
         for t_idx in range(steps):
+            if t_idx == 16:
+                # Strictly causal online cohort switch at t=16: remap ALL live states by exact entity ID!
+                v_lky = _remap_state(v_lky)
+                v_sh = _remap_state(v_sh)
+                v_cp = _remap_state(v_cp)
+                i_sum = _remap_state(i_sum)
+                i_ema = _remap_state(i_ema)
+                win_buf = [_remap_state(wb_t) for wb_t in win_buf]
+                tids_cur = tids_b
+                W_cur, W_shuf_cur = W_b, W_shuf_b
+
             if t_idx < 10:
                 I_tick = cue_a + float(stream_noise_std) * torch.randn(cue_a.shape, generator=gn_t, device=dev)
             elif t_idx < 14:
@@ -522,17 +605,17 @@ def _eval_shock_to_switch_gpu(
             i_win4 = sum(win_buf) / float(len(win_buf))
 
             v_lky = v_lky + h_dt * (-v_lky + I_tick)
-            v_sh = v_sh + h_dt * (-v_sh + I_tick + torch.bmm(W_shuf, torch.relu(v_sh).unsqueeze(2)).squeeze(2))
-            v_cp = v_cp + h_dt * (-v_cp + I_tick + torch.bmm(W_t, torch.relu(v_cp).unsqueeze(2)).squeeze(2))
+            v_sh = v_sh + h_dt * (-v_sh + I_tick + torch.bmm(W_shuf_cur, torch.relu(v_sh).unsqueeze(2)).squeeze(2))
+            v_cp = v_cp + h_dt * (-v_cp + I_tick + torch.bmm(W_cur, torch.relu(v_cp).unsqueeze(2)).squeeze(2))
 
             if t_idx in eval_dict:
                 is_b = eval_dict[t_idx]
                 q_eval = pairs_b if is_b else pairs_a
                 stale_arg = ta if is_b else None
-                f1 = I_tick + torch.bmm(W_t, torch.relu(I_tick).unsqueeze(2)).squeeze(2)
-                ra1 = i_avg + torch.bmm(W_t, torch.relu(i_avg).unsqueeze(2)).squeeze(2)
-                w41 = i_win4 + torch.bmm(W_t, torch.relu(i_win4).unsqueeze(2)).squeeze(2)
-                em1 = i_ema + torch.bmm(W_t, torch.relu(i_ema).unsqueeze(2)).squeeze(2)
+                f1 = I_tick + torch.bmm(W_cur, torch.relu(I_tick).unsqueeze(2)).squeeze(2)
+                ra1 = i_avg + torch.bmm(W_cur, torch.relu(i_avg).unsqueeze(2)).squeeze(2)
+                w41 = i_win4 + torch.bmm(W_cur, torch.relu(i_win4).unsqueeze(2)).squeeze(2)
+                em1 = i_ema + torch.bmm(W_cur, torch.relu(i_ema).unsqueeze(2)).squeeze(2)
                 preds = {
                     "one_step_frame": f1,
                     "one_step_running_avg": ra1,
@@ -543,7 +626,7 @@ def _eval_shock_to_switch_gpu(
                     "coupled_attractor": v_cp,
                 }
                 for mk, mv in preds.items():
-                    rr_v, intr_v = _filtered_rr_and_intrusion(base_bg, tids, mv, s0, s1, q_eval, stale_t=stale_arg)
+                    rr_v, intr_v = _filtered_rr_and_intrusion(base_bg, tids_cur, mv, s0, s1, q_eval, stale_t=stale_arg)
                     rr_out[mk][t_idx][s0:s1] = rr_v
                     if is_b and intr_v is not None:
                         intrusion_out[mk][t_idx][s0:s1] = intr_v
@@ -668,7 +751,11 @@ def run_exp2_nonstationary_shock_and_switch() -> Dict[str, Any]:
                 sig_vs[cmp_k] = {
                     "t13_shock_A": _clustered_paired_bootstrap(rr_m["coupled_attractor"][13], rr_m[cmp_k][13], head_cl),
                     "t21_switch_B": _clustered_paired_bootstrap(rr_m["coupled_attractor"][21], rr_m[cmp_k][21], head_cl),
-                    "joint_mean_t13_t21": _clustered_paired_bootstrap(pareto_vec["coupled_attractor"], pareto_vec[cmp_k], head_cl),
+                    "joint_arith_t13_t21": _clustered_paired_bootstrap(pareto_vec["coupled_attractor"], pareto_vec[cmp_k], head_cl),
+                    "pareto_hmean_t13_t21": _clustered_paired_hmean_bootstrap(
+                        rr_m["coupled_attractor"][13], rr_m["coupled_attractor"][21],
+                        rr_m[cmp_k][13], rr_m[cmp_k][21], head_cl,
+                    ),
                 }
 
             ds_out["regimes"][rtag] = {
@@ -679,15 +766,15 @@ def run_exp2_nonstationary_shock_and_switch() -> Dict[str, Any]:
             }
             bm = by_method
             print(
-                f"  [Exp2 {name:9s} {rtag:25s} recA={100*np.mean(rec_a_l):.1f}% recB={100*np.mean(rec_b_l):.1f}%]\n"
-                f"    1StepFrame : Shock13={bm['one_step_frame']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_frame']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['one_step_frame']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['one_step_frame']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    1StepRunAvg: Shock13={bm['one_step_running_avg']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_running_avg']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['one_step_running_avg']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['one_step_running_avg']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    1StepWin4  : Shock13={bm['one_step_window_avg_w4']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_window_avg_w4']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['one_step_window_avg_w4']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['one_step_window_avg_w4']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    1StepEMA   : Shock13={bm['one_step_ema_avg']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_ema_avg']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['one_step_ema_avg']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['one_step_ema_avg']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    UncLeaky   : Shock13={bm['uncoupled_leaky']['t13_shock_trough_A']:.4f} | Sw21={bm['uncoupled_leaky']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['uncoupled_leaky']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['uncoupled_leaky']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    ShufCoupled: Shock13={bm['shuffled_coupled']['t13_shock_trough_A']:.4f} | Sw21={bm['shuffled_coupled']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['shuffled_coupled']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['shuffled_coupled']['stale_A_intrusion_t21_pct']:.1f}%\n"
-                f"    CoupledODE : Shock13={bm['coupled_attractor']['t13_shock_trough_A']:.4f} | Sw21={bm['coupled_attractor']['t21_switch_plus5_B']:.4f} | ParetoHM={bm['coupled_attractor']['pareto_hmean_t13_t21']:.4f} | Intr21={bm['coupled_attractor']['stale_A_intrusion_t21_pct']:.1f}% "
-                f"(Joint vs RunAvg={sig_vs['one_step_running_avg']['joint_mean_t13_t21']['mean_diff']:+.4f} p={sig_vs['one_step_running_avg']['joint_mean_t13_t21']['p_value']:.4f} | vs EMA={sig_vs['one_step_ema_avg']['joint_mean_t13_t21']['mean_diff']:+.4f} p={sig_vs['one_step_ema_avg']['joint_mean_t13_t21']['p_value']:.4f})",
+                f"  [Exp2-Causal {name:9s} {rtag:25s} recA={100*np.mean(rec_a_l):.1f}% recB={100*np.mean(rec_b_l):.1f}%]\n"
+                f"    1StepFrame : Shock13={bm['one_step_frame']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_frame']['t21_switch_plus5_B']:.4f} | HM={bm['one_step_frame']['pareto_hmean_t13_t21']:.4f} | Arith={bm['one_step_frame']['joint_mean_t13_t21']:.4f} | Intr21={bm['one_step_frame']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    1StepRunAvg: Shock13={bm['one_step_running_avg']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_running_avg']['t21_switch_plus5_B']:.4f} | HM={bm['one_step_running_avg']['pareto_hmean_t13_t21']:.4f} | Arith={bm['one_step_running_avg']['joint_mean_t13_t21']:.4f} | Intr21={bm['one_step_running_avg']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    1StepWin4  : Shock13={bm['one_step_window_avg_w4']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_window_avg_w4']['t21_switch_plus5_B']:.4f} | HM={bm['one_step_window_avg_w4']['pareto_hmean_t13_t21']:.4f} | Arith={bm['one_step_window_avg_w4']['joint_mean_t13_t21']:.4f} | Intr21={bm['one_step_window_avg_w4']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    1StepEMA   : Shock13={bm['one_step_ema_avg']['t13_shock_trough_A']:.4f} | Sw21={bm['one_step_ema_avg']['t21_switch_plus5_B']:.4f} | HM={bm['one_step_ema_avg']['pareto_hmean_t13_t21']:.4f} | Arith={bm['one_step_ema_avg']['joint_mean_t13_t21']:.4f} | Intr21={bm['one_step_ema_avg']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    UncLeaky   : Shock13={bm['uncoupled_leaky']['t13_shock_trough_A']:.4f} | Sw21={bm['uncoupled_leaky']['t21_switch_plus5_B']:.4f} | HM={bm['uncoupled_leaky']['pareto_hmean_t13_t21']:.4f} | Arith={bm['uncoupled_leaky']['joint_mean_t13_t21']:.4f} | Intr21={bm['uncoupled_leaky']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    ShufCoupled: Shock13={bm['shuffled_coupled']['t13_shock_trough_A']:.4f} | Sw21={bm['shuffled_coupled']['t21_switch_plus5_B']:.4f} | HM={bm['shuffled_coupled']['pareto_hmean_t13_t21']:.4f} | Arith={bm['shuffled_coupled']['joint_mean_t13_t21']:.4f} | Intr21={bm['shuffled_coupled']['stale_A_intrusion_t21_pct']:.1f}%\n"
+                f"    CoupledODE : Shock13={bm['coupled_attractor']['t13_shock_trough_A']:.4f} | Sw21={bm['coupled_attractor']['t21_switch_plus5_B']:.4f} | HM={bm['coupled_attractor']['pareto_hmean_t13_t21']:.4f} | Arith={bm['coupled_attractor']['joint_mean_t13_t21']:.4f} | Intr21={bm['coupled_attractor']['stale_A_intrusion_t21_pct']:.1f}% "
+                f"(HM vs RunAvg={sig_vs['one_step_running_avg']['pareto_hmean_t13_t21']['mean_diff']:+.4f} p={sig_vs['one_step_running_avg']['pareto_hmean_t13_t21']['p_value']:.4f} | Arith vs RunAvg={sig_vs['one_step_running_avg']['joint_arith_t13_t21']['mean_diff']:+.4f} p={sig_vs['one_step_running_avg']['joint_arith_t13_t21']['p_value']:.4f} | HM vs EMA={sig_vs['one_step_ema_avg']['pareto_hmean_t13_t21']['mean_diff']:+.4f} p={sig_vs['one_step_ema_avg']['pareto_hmean_t13_t21']['p_value']:.4f})",
                 flush=True,
             )
 
@@ -732,7 +819,20 @@ def _load_real_tkg(name: str, cache_dir: Path) -> Dict[str, Any]:
         fp = ds_dir / fn
         if not fp.exists() or fp.stat().st_size == 0:
             url = f"{spec['base_url']}/{fn}"
-            urllib.request.urlretrieve(url, str(fp))
+            tmp_fp = ds_dir / f".{fn}.tmp"
+            last_err: Optional[Exception] = None
+            for _attempt in range(5):
+                try:
+                    urllib.request.urlretrieve(url, str(tmp_fp))
+                    if tmp_fp.exists() and tmp_fp.stat().st_size > 0:
+                        tmp_fp.replace(fp)
+                        last_err = None
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    time.sleep(1.5)
+            if last_err is not None or not fp.exists() or fp.stat().st_size == 0:
+                raise RuntimeError(f"Failed downloading {url}: {last_err}")
         raw = fp.read_bytes()
         h_sha.update(fn.encode("utf-8"))
         h_sha.update(raw)
@@ -792,26 +892,16 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
         uniq_ts = tkg["uniq_ts"]
         bs = 256 if N <= 20000 else 128
 
-        # Build complete filter-known set over all real triples across the timeline
-        all_triples_flat = [(h, r, t) for h, r, t, _ in quads]
-        known_all = build_filter_known(all_triples_flat, [], [])
-
-        # Track first_ts and last_ts for every unique triple (h, r, t)
+        # Strictly CAUSAL per-timestamp mapping (ZERO future-timeline known_all leakage, ZERO future last_ts lookahead!)
         first_ts: Dict[Triple, int] = {}
-        last_ts: Dict[Triple, int] = {}
         by_ts: Dict[int, List[Triple]] = defaultdict(list)
         for h, r, t, ts in quads:
             e = (h, r, t)
             if e not in first_ts:
                 first_ts[e] = ts
-            last_ts[e] = ts
             by_ts[ts].append(e)
 
         # Split real chronological timeline cleanly along exact timestamp boundaries (NEVER splitting a timestamp!):
-        #   Base Era t0 = earliest timestamps accumulating >= 45% of unique triples (handles exponential modern density!)
-        #   Stream Era  = subsequent timestamps up to 90% cumulative unique triples, divided into 8 equal CALENDAR-TIME
-        #                 intervals (preserving genuine real-world irregular burstiness across eras!)
-        #   Tail Future = final ~10% chronological timestamps (strictly future queries for Wave 8!)
         n_total_u = len(first_ts)
         cum_seen: Set[Triple] = set()
         i_t0_end = 1
@@ -834,49 +924,59 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
 
         stream_ts = uniq_ts[i_t0_end:i_w_end]
         tail_fut_ts = set(uniq_ts[i_w_end:])
-        t0_last_ts = uniq_ts[i_t0_end - 1]
+        ts_chunks = np.array_split(np.arange(len(stream_ts)), 8)
+        wave_w = max(1, len(ts_chunks[0]))
+        snap_win = 2 * wave_w
 
-        t0_uniq = list(dict.fromkeys([e for ts in uniq_ts[:i_t0_end] for e in by_ts[ts]]))
+        def _active_snapshot_at(end_idx_excl: int) -> Set[Triple]:
+            lo = max(0, end_idx_excl - snap_win)
+            return set(e for ts in uniq_ts[lo:end_idx_excl] for e in by_ts[ts])
+
+        # Strictly uniform causal Base-Era snapshot G_0:
+        #   - On snapshot-interval KGs (WIKI/YAGO): G_0 = exact rolling 2-wave active snapshot Active(i_t0_end),
+        #     identical in width & semantics to every subsequent wave G_w = Active(w_end) (ZERO w1->w2 cliff,
+        #     genuine expirations start immediately at w1, ZERO future lookahead!).
+        #   - On event-stream KG (ICEWS14): G_0 = all chronological events in Base Era!
+        if tkg["snapshot_expiration"]:
+            t0_uniq = sorted(_active_snapshot_at(i_t0_end))
+        else:
+            t0_uniq = list(dict.fromkeys([e for ts in uniq_ts[:i_t0_end] for e in by_ts[ts]]))
+
         rng_split = np.random.default_rng(42)
         t0_shuf = list(t0_uniq)
         rng_split.shuffle(t0_shuf)
         n_ret_hold = min(1000, max(150, int(round(0.08 * len(t0_shuf)))))
-        # Hold out historical queries strictly among entities remaining active in t0_train!
         t0_train_cand = t0_shuf[n_ret_hold:]
         seen_t0 = _active_non_selfloop_entities(t0_train_cand)
-        ret_q = [e for e in t0_shuf[:n_ret_hold] if e[0] in seen_t0 and e[2] in seen_t0]
+        ret_q_base = [e for e in t0_shuf[:n_ret_hold] if e[0] in seen_t0 and e[2] in seen_t0]
         t0_edges = t0_train_cand
+        ret_set = set(ret_q_base)
 
-        # Partition stream_ts into 8 consecutive equal-calendar-span chronological waves!
-        ts_chunks = np.array_split(np.arange(len(stream_ts)), 8)
+        # Build exact per-wave causal reference snapshot G_w and exact set-difference (add_w, del_w)!
+        # ZERO future lookahead: on snapshot KGs (WIKI/YAGO), G_w = Active(w_end) - ret_set, identical
+        # sliding-window rule from G_0 through G_8! Every wave applies exact set difference
+        # add_w = G_w - G_{w-1}, del_w = G_{w-1} - G_w and asserts model.ca3._triples_set == G_w!
         waves: List[Dict[str, Any]] = []
         live_sim: Set[Triple] = set(t0_edges)
-        ret_set = set(ret_q)
+        empty_known: Dict[Tuple[int, int], Set[int]] = {}
+        t0_all_filter = build_filter_known(t0_uniq, [], [])
 
-        prev_ts_end = t0_last_ts
         for wi in range(8):
             w_ts_list = [stream_ts[int(j)] for j in ts_chunks[wi]]
             w_ts_start = w_ts_list[0]
             w_ts_end = w_ts_list[-1]
-            # Next chronological window timestamps (strictly future!)
-            if wi < 7:
-                nxt_ts_list = [stream_ts[int(j)] for j in ts_chunks[wi + 1]]
-            else:
-                nxt_ts_list = sorted(tail_fut_ts)
+            w_end_idx_excl = i_t0_end + int(ts_chunks[wi][-1]) + 1
+            nxt_ts_list = [stream_ts[int(j)] for j in ts_chunks[wi + 1]] if wi < 7 else sorted(tail_fut_ts)
 
-            # Real new triples arriving in chronological window wi (deduped against live_sim and ret_set!)
-            raw_w = list(dict.fromkeys([e for ts in w_ts_list for e in by_ts[ts]]))
-            add_w = [e for e in raw_w if e not in live_sim and e not in ret_set]
-            # Organic in-era expirations on snapshot-interval KGs (WIKI/YAGO):
-            # retract facts that were STILL active at the end of the previous era and genuinely expire in [prev_ts_end, w_ts_start)!
-            del_w: List[Triple] = []
-            if tkg["snapshot_expiration"] and wi > 0:
-                del_w = [
-                    e for e in live_sim
-                    if prev_ts_end <= last_ts.get(e, w_ts_end) < w_ts_start
-                ]
-            prev_ts_end = w_ts_start
-            live_sim = (live_sim - set(del_w)) | set(add_w)
+            raw_w_set: Set[Triple] = set(e for ts in w_ts_list for e in by_ts[ts])
+            if tkg["snapshot_expiration"]:
+                target_live = _active_snapshot_at(w_end_idx_excl) - ret_set
+            else:
+                target_live = live_sim | (raw_w_set - ret_set)
+
+            add_w = sorted(target_live - live_sim)
+            del_w = sorted(live_sim - target_live)
+            live_sim = set(target_live)
             active_now = _active_non_selfloop_entities(list(live_sim))
 
             # Strictly future chronological extrapolation queries in next window (t > w_ts_end)!
@@ -884,10 +984,23 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
             fut_q = [e for e in fut_raw if e[0] in active_now and e[2] in active_now and e not in live_sim]
             if len(fut_q) > 800:
                 fut_q = [fut_q[int(i)] for i in sorted(rng_split.choice(len(fut_q), 800, replace=False))]
-            # Historical retained queries that are still valid (not expired!)
-            ret_valid = [e for e in ret_q if (not tkg["snapshot_expiration"]) or (last_ts.get(e, w_ts_end) >= w_ts_start)]
-            if len(ret_valid) < 50:
-                ret_valid = ret_q
+
+            # Strictly valid historical retained queries (ONLY facts genuinely active in window w; NEVER fall back to expired!)
+            if tkg["snapshot_expiration"]:
+                ret_valid = [e for e in ret_q_base if e in raw_w_set and e[0] in active_now and e[2] in active_now]
+            else:
+                ret_valid = [e for e in ret_q_base if e[0] in active_now and e[2] in active_now]
+
+            # STRICTLY CAUSAL TIME-AWARE FILTER SETS (ZERO future-window facts & ZERO expired snapshot facts!):
+            #   - Snapshot KGs (WIKI/YAGO): filter ret_valid ONLY by facts valid in window w (raw_w_set);
+            #     filter fut_q ONLY by facts valid in window w+1 (fut_raw)!
+            #   - Event-stream KG (ICEWS14): filter ret_valid by Base-Era facts (t0_uniq);
+            #     filter fut_q ONLY by events occurring in that same evaluation window (fut_raw)!
+            if tkg["snapshot_expiration"]:
+                known_causal_ret = build_filter_known(list(raw_w_set), [], [])
+            else:
+                known_causal_ret = t0_all_filter
+            known_causal_fut = build_filter_known(fut_raw, [], [])
 
             waves.append({
                 "wave": wi + 1,
@@ -895,8 +1008,11 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
                 "n_timestamps": len(w_ts_list),
                 "add": add_w,
                 "del": del_w,
+                "ref_live_set": set(live_sim),
                 "fut_q": fut_q,
                 "ret_q": ret_valid,
+                "known_causal_ret": known_causal_ret,
+                "known_causal_fut": known_causal_fut,
             })
 
         out["datasets_manifest"][name] = {
@@ -906,20 +1022,22 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
             "ts_range": [tkg["ts_min"], tkg["ts_max"]],
             "sha256": tkg["sha256"],
             "snapshot_expiration": tkg["snapshot_expiration"],
+            "causal_protocol": "exact_set_diff_and_causal_time_filter_plus_raw",
             "n_t0_edges": len(t0_edges),
-            "n_ret_q": len(ret_q),
-            "wave_edge_counts": [(len(w["add"]), len(w["del"]), len(w["fut_q"])) for w in waves],
+            "n_ret_q_base": len(ret_q_base),
+            "wave_counts_add_del_retQ_futQ": [(len(w["add"]), len(w["del"]), len(w["ret_q"]), len(w["fut_q"])) for w in waves],
         }
         print(
-            f"\n  === Real TKG [{name}] N={N}, M={M}, ts={tkg['n_timestamps']} [{tkg['ts_min']}..{tkg['ts_max']}], "
-            f"t0={len(t0_edges)}, waves(add,del,futQ)={out['datasets_manifest'][name]['wave_edge_counts']} ===",
+            f"\n  === Real TKG (Strictly Causal) [{name}] N={N}, M={M}, ts={tkg['n_timestamps']} [{tkg['ts_min']}..{tkg['ts_max']}], "
+            f"t0={len(t0_edges)}, waves(add,del,retQ,futQ)={out['datasets_manifest'][name]['wave_counts_add_del_retQ_futQ']} ===",
             flush=True,
         )
 
         # Fit base model on real Base Era t0 with EXACT DEFAULT CLSDynamicsConfig (zero retuning!)
         m_t0 = HPRCLSDynamics(N, M, CLSDynamicsConfig()).fit(t0_edges, seed=42, consolidate_pc=True)
+        assert m_t0.ca3._triples_set == set(t0_edges), "t0 snapshot state mismatch!"
 
-        # ---- 3A. 8 Real Chronological Waves across All 8 Controllers ----
+        # ---- 3A. 8 Real Chronological Waves across All 8 Controllers (Causal Filtered + Raw MRR + Exact State Assert!) ----
         models = {c: copy.deepcopy(m_t0) for c in ctrl_names}
         models["wake_fast_only"].cls_cfg.lesion_sleep_replay = True
 
@@ -931,9 +1049,11 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
 
         ret_scores: Dict[str, List[float]] = {c: [] for c in ctrl_names}
         fut_scores: Dict[str, List[float]] = {c: [] for c in ctrl_names}
+        fut_raw_scores: Dict[str, List[float]] = {c: [] for c in ctrl_names}
         adapt_s: Dict[str, float] = {c: 0.0 for c in ctrl_names}
         slp_waves: Dict[str, List[int]] = {c: [] for c in ctrl_names}
         cls_wave_trace: List[Dict[str, Any]] = []
+        exact_state_assertions = 0
 
         for w in waves:
             wi = w["wave"]
@@ -946,6 +1066,8 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
             for cname in ctrl_names:
                 mc = models[cname]
                 winfo = mc.wake_ingest(N, w["add"], w["del"], seed=42 + wi)
+                assert mc.ca3._triples_set == w["ref_live_set"], f"Exact causal snapshot assertion FAILED on {name} {cname} w={wi}!"
+                exact_state_assertions += 1
                 adapt_s[cname] += winfo["wake_sec"]
                 do_slp = False
                 if cname == "deletion_trigger":
@@ -979,61 +1101,78 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
                     adapt_s[cname] += sinfo["sleep_sec"]
                     slp_waves[cname].append(wi)
 
-                r_mrr = mc.evaluate_filtered_gpu(w["ret_q"], known_all, batch_size=bs)["ode"]["MRR"]
-                f_mrr = mc.evaluate_filtered_gpu(w["fut_q"], known_all, batch_size=bs)["ode"]["MRR"] if w["fut_q"] else 0.0
+                r_mrr = mc.evaluate_filtered_gpu(w["ret_q"], w["known_causal_ret"], batch_size=bs)["ode"]["MRR"] if w["ret_q"] else 0.0
+                f_mrr = mc.evaluate_filtered_gpu(w["fut_q"], w["known_causal_fut"], batch_size=bs)["ode"]["MRR"] if w["fut_q"] else 0.0
+                f_raw = mc.evaluate_filtered_gpu(w["fut_q"], empty_known, batch_size=bs)["ode"]["MRR"] if w["fut_q"] else 0.0
                 ret_scores[cname].append(r_mrr)
                 fut_scores[cname].append(f_mrr)
+                fut_raw_scores[cname].append(f_raw)
 
-        ctrl_res: Dict[str, Any] = {"cls_wave_trace": cls_wave_trace, "controllers": {}}
+        ctrl_res: Dict[str, Any] = {
+            "exact_causal_snapshot_assertions_passed": exact_state_assertions,
+            "cls_wave_trace": cls_wave_trace,
+            "controllers": {},
+        }
         for cname in ctrl_names:
-            mr = float(np.mean(ret_scores[cname]))
+            valid_ret = [x for x, w in zip(ret_scores[cname], waves) if len(w["ret_q"]) > 0]
+            mr = float(np.mean(valid_ret)) if valid_ret else 0.0
             mf = float(np.mean(fut_scores[cname]))
-            hm = (2.0 * mr * mf) / max(1e-9, mr + mf)
+            mfr = float(np.mean(fut_raw_scores[cname]))
+            hm = (2.0 * mr * mf) / max(1e-9, mr + mf) if mr > 0 else mf
             ctrl_res["controllers"][cname] = {
-                "mean_8wave_hist_ret_MRR": round(mr, 4),
-                "mean_8wave_future_extrap_MRR": round(mf, 4),
+                "mean_8wave_hist_ret_causal_MRR": round(mr, 4),
+                "mean_8wave_future_extrap_causal_MRR": round(mf, 4),
+                "mean_8wave_future_extrap_raw_MRR": round(mfr, 4),
                 "mean_8wave_hmean": round(hm, 4),
                 "sleep_triggers": len(slp_waves[cname]),
                 "sleep_waves": slp_waves[cname],
                 "cum_adapt_sec": round(adapt_s[cname], 3),
                 "per_wave_ret": [round(x, 4) for x in ret_scores[cname]],
-                "per_wave_fut": [round(x, 4) for x in fut_scores[cname]],
+                "per_wave_fut_causal": [round(x, 4) for x in fut_scores[cname]],
+                "per_wave_fut_raw": [round(x, 4) for x in fut_raw_scores[cname]],
             }
             c = ctrl_res["controllers"][cname]
             print(
-                f"    {cname:32s}: HistRet={c['mean_8wave_hist_ret_MRR']:.4f} | FutExtrap={c['mean_8wave_future_extrap_MRR']:.4f} | "
+                f"    {cname:32s}: HistRet={c['mean_8wave_hist_ret_causal_MRR']:.4f} | FutCausal={c['mean_8wave_future_extrap_causal_MRR']:.4f} (Raw={c['mean_8wave_future_extrap_raw_MRR']:.4f}) | "
                 f"HMean={c['mean_8wave_hmean']:.4f} | Slp={c['sleep_triggers']}/8 {c['sleep_waves']} | {c['cum_adapt_sec']:.2f}s",
                 flush=True,
             )
         out["chronological_8wave_streams"][name] = ctrl_res
         models.clear()
 
-        # ---- 3B. Real Chronological Counterfactual Consolidation Gain G_t^(0) & G_t^(1) ----
+        # ---- 3B. Real Chronological Counterfactual Consolidation Gain G_t^(0) & G_t^(1) (Strictly Causal Filter!) ----
         m_cf = copy.deepcopy(m_t0)
         gt_recs: List[Dict[str, Any]] = []
         for idx_w in range(len(waves)):
             w = waves[idx_w]
             wi_cf = m_cf.wake_ingest(N, w["add"], w["del"], seed=142 + w["wave"])
-            eval_q0 = w["ret_q"][:400] + w["fut_q"][:400]
+            assert m_cf.ca3._triples_set == w["ref_live_set"]
+
+            def _eval_causal_combo(model: HPRCLSDynamics, w_cur: Dict[str, Any]) -> float:
+                parts = []
+                if w_cur["ret_q"]:
+                    parts.append(model.evaluate_filtered_gpu(w_cur["ret_q"][:400], w_cur["known_causal_ret"], batch_size=bs)["ode"]["MRR"])
+                if w_cur["fut_q"]:
+                    parts.append(model.evaluate_filtered_gpu(w_cur["fut_q"][:400], w_cur["known_causal_fut"], batch_size=bs)["ode"]["MRR"])
+                return float(np.mean(parts)) if parts else 0.0
 
             m_slp = copy.deepcopy(m_cf)
             m_slp.sleep_consolidate(seed=142 + w["wave"])
-            mrr_s0 = m_slp.evaluate_filtered_gpu(eval_q0, known_all, batch_size=bs)["ode"]["MRR"]
-            mrr_a0 = m_cf.evaluate_filtered_gpu(eval_q0, known_all, batch_size=bs)["ode"]["MRR"]
+            mrr_s0 = _eval_causal_combo(m_slp, w)
+            mrr_a0 = _eval_causal_combo(m_cf, w)
             g0 = mrr_s0 - mrr_a0
 
             g1 = None
             if idx_w + 1 < len(waves):
                 w1 = waves[idx_w + 1]
-                eval_q1 = w1["ret_q"][:400] + w1["fut_q"][:400]
                 m_a1 = copy.deepcopy(m_slp)
                 m_a1.wake_ingest(N, w1["add"], w1["del"], seed=142 + w1["wave"])
-                mrr_a1 = m_a1.evaluate_filtered_gpu(eval_q1, known_all, batch_size=bs)["ode"]["MRR"]
+                mrr_a1 = _eval_causal_combo(m_a1, w1)
 
                 m_b1 = copy.deepcopy(m_cf)
                 m_b1.wake_ingest(N, w1["add"], w1["del"], seed=142 + w1["wave"])
                 m_b1.sleep_consolidate(seed=142 + w1["wave"])
-                mrr_b1 = m_b1.evaluate_filtered_gpu(eval_q1, known_all, batch_size=bs)["ode"]["MRR"]
+                mrr_b1 = _eval_causal_combo(m_b1, w1)
                 g1 = (mrr_s0 + mrr_a1) - (mrr_a0 + mrr_b1)
                 del m_a1, m_b1
 
@@ -1081,20 +1220,14 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
         }
         out["chronological_counterfactual_Gt"][name] = gt_sum
         print(
-            f"  [RealTKG G_t {name:7s}] H0: rho(S)={gt_sum['H0_immediate']['spearman_S']['rho']:+.3f} AUROC={gt_sum['H0_immediate']['auroc_gt_001']['S_t']:.3f} (vs Cnt={gt_sum['H0_immediate']['auroc_gt_001']['edge_cnt']:.3f}) | "
+            f"  [RealTKG-Causal G_t {name:7s}] H0: rho(S)={gt_sum['H0_immediate']['spearman_S']['rho']:+.3f} AUROC={gt_sum['H0_immediate']['auroc_gt_001']['S_t']:.3f} (vs Cnt={gt_sum['H0_immediate']['auroc_gt_001']['edge_cnt']:.3f}) | "
             f"H1: rho(S)={gt_sum['H1_matched_sleep_delay']['spearman_S']['rho']:+.3f} AUROC={gt_sum['H1_matched_sleep_delay']['auroc_gt_001']['S_t']:.3f} (vs Cnt={gt_sum['H1_matched_sleep_delay']['auroc_gt_001']['edge_cnt']:.3f})",
             flush=True,
         )
 
-        # ---- 3C. Real Chronological 2x2 Sleep Factorial (Era 0 -> Era 1 [W1..W4] -> Era 2 [W5..W8]) ----
-        era1_add = [e for w in waves[:4] for e in w["add"]]
-        era1_del = [e for w in waves[:4] for e in w["del"]]
-        era2_add = [e for w in waves[4:] for e in w["add"]]
-        era2_del = [e for w in waves[4:] for e in w["del"]]
-        era1_q = waves[3]["fut_q"][:600]
-        era2_q = waves[7]["fut_q"][:600]
-        ret_fin_q = waves[7]["ret_q"][:600]
-
+        # ---- 3C. Real Chronological 2x2 Sleep Factorial (Wave-by-Wave Exact Set-Diff, ZERO Out-of-Order Concat!) ----
+        w4 = waves[3]
+        w8 = waves[7]
         fac_res: Dict[str, Any] = {}
         for cname, kw in (
             ("cell_00_frozen_map_new_only", {"do_oja": False, "replay_mode": "no_replay_new_only", "do_slow_update": True}),
@@ -1104,30 +1237,40 @@ def run_exp3_real_temporal_kgs() -> Dict[str, Any]:
             ("sham_sleep_stateless", {"do_oja": True, "replay_mode": "balanced_cls", "do_slow_update": False}),
         ):
             mc = copy.deepcopy(m_t0)
-            mc.wake_ingest(N, era1_add, era1_del, seed=242)
+            # Ingest Era 1 strictly wave-by-wave (exact graph state G_4 asserted!)
+            for w_e1 in waves[:4]:
+                mc.wake_ingest(N, w_e1["add"], w_e1["del"], seed=240 + w_e1["wave"])
+            assert mc.ca3._triples_set == w4["ref_live_set"], "Era-1 exact state mismatch!"
             mc.sleep_consolidate(seed=242, **kw)
-            old_s1 = mc.evaluate_filtered_gpu(ret_fin_q, known_all, batch_size=bs)["ode"]["MRR"]
-            mc.wake_ingest(N, era2_add, era2_del, seed=243)
-            e1_surv = mc.evaluate_filtered_gpu(era1_q, known_all, batch_size=bs)["ode"]["MRR"] if era1_q else 0.0
+            old_s1 = mc.evaluate_filtered_gpu(w4["ret_q"][:600], w4["known_causal_ret"], batch_size=bs)["ode"]["MRR"] if w4["ret_q"] else 0.0
+            # Strictly leak-free Era-1 future extrapolation evaluated BEFORE ingesting Era 2 (Wave 5..8)!
+            e1_fut = mc.evaluate_filtered_gpu(w4["fut_q"][:600], w4["known_causal_fut"], batch_size=bs)["ode"]["MRR"] if w4["fut_q"] else 0.0
+            # Ingest Era 2 strictly wave-by-wave (exact graph state G_8 asserted!)
+            for w_e2 in waves[4:]:
+                mc.wake_ingest(N, w_e2["add"], w_e2["del"], seed=240 + w_e2["wave"])
+            assert mc.ca3._triples_set == w8["ref_live_set"], "Era-2 exact state mismatch!"
             mc.sleep_consolidate(seed=243, **kw)
-            old_s2 = mc.evaluate_filtered_gpu(ret_fin_q, known_all, batch_size=bs)["ode"]["MRR"]
-            e2_fut = mc.evaluate_filtered_gpu(era2_q, known_all, batch_size=bs)["ode"]["MRR"] if era2_q else 0.0
-            tri_hm = 3.0 / (1.0 / max(1e-6, old_s2) + 1.0 / max(1e-6, e1_surv) + 1.0 / max(1e-6, e2_fut))
+            old_s2 = mc.evaluate_filtered_gpu(w8["ret_q"][:600], w8["known_causal_ret"], batch_size=bs)["ode"]["MRR"] if w8["ret_q"] else 0.0
+            e2_fut = mc.evaluate_filtered_gpu(w8["fut_q"][:600], w8["known_causal_fut"], batch_size=bs)["ode"]["MRR"] if w8["fut_q"] else 0.0
+            e2_raw = mc.evaluate_filtered_gpu(w8["fut_q"][:600], empty_known, batch_size=bs)["ode"]["MRR"] if w8["fut_q"] else 0.0
+            terms = [x for x in (old_s2, e1_fut, e2_fut) if x > 1e-6]
+            tri_hm = len(terms) / sum(1.0 / x for x in terms) if terms else 0.0
             fac_res[cname] = {
-                "old_after_era1": round(old_s1, 4),
-                "era1_survival_after_era2": round(e1_surv, 4),
-                "old_retained_era2": round(old_s2, 4),
-                "era2_future_MRR": round(e2_fut, 4),
+                "old_after_era1_causal": round(old_s1, 4),
+                "era1_future_causal_MRR": round(e1_fut, 4),
+                "old_retained_era2_causal": round(old_s2, 4),
+                "era2_future_causal_MRR": round(e2_fut, 4),
+                "era2_future_raw_MRR": round(e2_raw, 4),
                 "tri_harmonic_mean": round(tri_hm, 4),
             }
             del mc
         out["chronological_2x2_factorial"][name] = fac_res
         print(
-            f"  [RealTKG 2x2 {name:7s}] OldEra2: 00={fac_res['cell_00_frozen_map_new_only']['old_retained_era2']:.4f} | "
-            f"01={fac_res['cell_01_frozen_map_balanced_replay']['old_retained_era2']:.4f} | "
-            f"10={fac_res['cell_10_update_map_new_only']['old_retained_era2']:.4f} | "
-            f"11={fac_res['cell_11_update_map_balanced_replay']['old_retained_era2']:.4f} | "
-            f"Sham={fac_res['sham_sleep_stateless']['old_retained_era2']:.4f} (TriHM 11={fac_res['cell_11_update_map_balanced_replay']['tri_harmonic_mean']:.4f} vs Sham={fac_res['sham_sleep_stateless']['tri_harmonic_mean']:.4f})",
+            f"  [RealTKG-Causal 2x2 {name:7s}] OldE2/TriHM: 00={fac_res['cell_00_frozen_map_new_only']['old_retained_era2_causal']:.4f}/{fac_res['cell_00_frozen_map_new_only']['tri_harmonic_mean']:.4f} | "
+            f"01={fac_res['cell_01_frozen_map_balanced_replay']['old_retained_era2_causal']:.4f}/{fac_res['cell_01_frozen_map_balanced_replay']['tri_harmonic_mean']:.4f} | "
+            f"10={fac_res['cell_10_update_map_new_only']['old_retained_era2_causal']:.4f}/{fac_res['cell_10_update_map_new_only']['tri_harmonic_mean']:.4f} | "
+            f"11={fac_res['cell_11_update_map_balanced_replay']['old_retained_era2_causal']:.4f}/{fac_res['cell_11_update_map_balanced_replay']['tri_harmonic_mean']:.4f} | "
+            f"Sham={fac_res['sham_sleep_stateless']['old_retained_era2_causal']:.4f}/{fac_res['sham_sleep_stateless']['tri_harmonic_mean']:.4f}",
             flush=True,
         )
 
