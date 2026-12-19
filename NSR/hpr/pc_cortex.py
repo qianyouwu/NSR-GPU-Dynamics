@@ -25,6 +25,7 @@ from typing import Dict, Optional, Sequence, Set, Tuple
 import numpy as np
 import torch
 
+from ._ops import apply_hat_and_role_loo, div_norm_row, row_l2_normalize, stratified_subsample_triples
 from .ca1_ec_map import CA1ECPredictiveMap
 from .ca3_memory import CA3AssociativeMemory
 from .config import HPRConfig
@@ -60,8 +61,7 @@ class PredictiveCodingCortex:
     @staticmethod
     def _div_norm_row(mat: torch.Tensor, sigma: float) -> torch.Tensor:
         """Carandini-Heeger per-query divisive normalization: x / (sigma + max_t x)."""
-        row_max = mat.amax(dim=1, keepdim=True)
-        return mat / (float(sigma) + row_max)
+        return div_norm_row(mat, sigma)
 
     @torch.no_grad()
     def compute_channel_tensors_gpu(
@@ -95,62 +95,18 @@ class PredictiveCodingCortex:
         # 2. CA1-EC Multi-Scale Predictive Map FIRST (enables closed-loop guidance of discrete SWR!)
         c_grid, c_sr, c_role = self.ca1_ec.score_batch_gpu(h_batch, r_batch)
 
-        # Exact Target-Column Hat-Matrix Leave-One-Out adjustment for c_grid strictly in float64!
-        if (
-            t_loo_batch is not None
-            and self.ca1_ec.T_rel is not None
-            and self.ca1_ec.A_inv is not None
-            and self.ca1_ec.Phi_grid is not None
-        ):
-            h64 = h_batch.to(torch.int64)
-            r64 = r_batch.to(torch.int64)
-            t64 = t_loo_batch.to(torch.int64)
-            Phi = self.ca1_ec.Phi_grid
-            xh64 = Phi[h64].to(torch.float64)  # [B, d]
-            yt64 = Phi[t64].to(torch.float64)  # [B, d]
-            Ai64 = self.ca1_ec.A_inv[r64].to(torch.float64)  # [B, d, d]
-            Tr64 = (
-                self.ca1_ec._T_rel64[r64]
-                if getattr(self.ca1_ec, "_T_rel64", None) is not None
-                else self.ca1_ec.T_rel[r64].to(torch.float64)
+        if t_loo_batch is not None:
+            apply_hat_and_role_loo(
+                c_grid, c_role, h_batch, r_batch, t_loo_batch,
+                ca3=self.ca3,
+                Phi_grid=self.ca1_ec.Phi_grid,
+                T_rel=self.ca1_ec.T_rel,
+                T_rel64=getattr(self.ca1_ec, "_T_rel64", None),
+                inv_cov=self.ca1_ec.A_inv,
+                Psi_role=self.ca1_ec.Psi_role,
+                mu_tail_role=self.ca1_ec.mu_tail_role,
+                role_spec=self.ca1_ec.role_spec,
             )
-            # Leverage h_ii = x_h^T A_r^-1 x_h in float64
-            u64 = torch.bmm(Ai64, xh64.unsqueeze(2)).squeeze(2)  # [B, d]
-            lev = (xh64 * u64).sum(dim=1).clamp(0.0, 0.99)       # [B]
-            yhat64 = torch.bmm(xh64.unsqueeze(1), Tr64).squeeze(1)
-            # Exact LOO prediction: (yhat - lev * yt) / (1 - lev)
-            yhat_loo = (yhat64 - lev[:, None] * yt64) / (1.0 - lev[:, None])
-            yn_loo = yhat_loo.norm(dim=1, keepdim=True)
-            yhat_loo_n = yhat_loo / torch.clamp(yn_loo, min=1e-12)
-            conf_loo = torch.clamp(yn_loo.squeeze(1), max=1.0)
-            loo_score = torch.clamp((yhat_loo_n * yt64).sum(dim=1) * conf_loo, min=0.0).to(torch.float32)
-            b_idx = torch.arange(B, device=dev)
-            c_grid[b_idx, t64] = loo_score
-
-        # Exact Scale-0 Leave-One-Out adjustment for c_role on (h_b, r_b, t_loo_b)
-        if (
-            t_loo_batch is not None
-            and self.ca1_ec.Psi_role is not None
-            and self.ca1_ec.mu_tail_role is not None
-            and self.ca1_ec.role_spec is not None
-        ):
-            r64 = r_batch.to(torch.int64)
-            t64 = t_loo_batch.to(torch.int64)
-            M = self.ca3.M
-            r_inv = torch.where(r64 < M, r64 + M, r64 - M)
-            t_cpu = t64.cpu().tolist()
-            ri_cpu = r_inv.cpu().tolist()
-            cnts = torch.tensor(
-                [max(1, len(self.ca3.neighbors(t_i, ri_i))) for t_i, ri_i in zip(t_cpu, ri_cpu)],
-                dtype=torch.float32,
-                device=dev,
-            )
-            drop_frac = (torch.log1p(cnts) - torch.log(cnts)) / torch.clamp(torch.log1p(cnts), min=1e-6)
-            psi_val = self.ca1_ec.Psi_role[t64, r_inv].to(torch.float32)
-            mu_val = self.ca1_ec.mu_tail_role[r64, r_inv].to(torch.float32)
-            self_contrib = self.ca1_ec.role_spec[r64] * psi_val * mu_val * drop_frac
-            b_idx = torch.arange(B, device=dev)
-            c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_contrib, min=0.0)
 
         # Build continuous-map expected goal embeddings in CA1 SR & EC Grid space (ZERO test leakage!)
         goal_sr_vec = None
@@ -158,17 +114,15 @@ class PredictiveCodingCortex:
         if beam_step1 > 0 and guide_mode == "map_guided" and B > 0:
             if self.ca1_ec.Phi_sr is not None:
                 cont_prior = c_grid + 0.5 * c_sr + 0.5 * c_role
-                k_g = min(16, N)
-                top_v, top_u = torch.topk(cont_prior, k=k_g, dim=1)
-                probs = torch.softmax(5.0 * top_v, dim=1)  # [B, k_g]
-                phi_top = self.ca1_ec.Phi_sr[top_u]        # [B, k_g, d]
-                g_sr = (probs.unsqueeze(2) * phi_top).sum(dim=1)
-                goal_sr_vec = g_sr / torch.clamp(g_sr.norm(dim=1, keepdim=True), min=1e-12)
+                top_v, top_u = torch.topk(cont_prior, k=min(16, N), dim=1)
+                probs = torch.softmax(5.0 * top_v, dim=1)
+                goal_sr_vec = row_l2_normalize((probs.unsqueeze(2) * self.ca1_ec.Phi_sr[top_u]).sum(dim=1))
             if self.ca1_ec.Phi_grid is not None and self.ca1_ec.T_rel is not None:
-                h64_g = h_batch.to(torch.int64)
-                r64_g = r_batch.to(torch.int64)
-                yh_g = torch.bmm(self.ca1_ec.Phi_grid[h64_g].unsqueeze(1), self.ca1_ec.T_rel[r64_g]).squeeze(1)
-                goal_grid_vec = yh_g / torch.clamp(yh_g.norm(dim=1, keepdim=True), min=1e-12)
+                yh_g = torch.bmm(
+                    self.ca1_ec.Phi_grid[h_batch.to(torch.int64)].unsqueeze(1),
+                    self.ca1_ec.T_rel[r_batch.to(torch.int64)],
+                ).squeeze(1)
+                goal_grid_vec = row_l2_normalize(yh_g)
 
         # 3. PFC-BG Striatal-Gated Recursive Ripple (optionally Map-Guided under strict beam_step1 budget!)
         c_rip2_raw, c_rip3_raw = self.pfc_bg.score_tail_ripple_batch_gpu(
@@ -339,27 +293,7 @@ class PredictiveCodingCortex:
         else:
             tri = self.ca3.d_triples_ext
 
-        n_tot = int(tri.shape[0])
-        rng = np.random.default_rng(seed)
-        max_s = int(cfg.pc_max_train_samples)
-        if n_tot > max_s:
-            er_cpu = tri[:, 1].cpu().numpy()
-            per_r = max(4, max_s // max(1, self.K))
-            picks = []
-            for r in range(self.K):
-                idx = np.flatnonzero(er_cpu == r)
-                if len(idx) == 0:
-                    continue
-                if len(idx) <= per_r:
-                    picks.append(idx)
-                else:
-                    picks.append(rng.choice(idx, size=per_r, replace=False))
-            sel = np.concatenate(picks)
-            if len(sel) > max_s:
-                sel = rng.choice(sel, size=max_s, replace=False)
-            sub_tri = tri[torch.from_numpy(sel).to(dev, dtype=torch.int64)]
-        else:
-            sub_tri = tri
+        sub_tri = stratified_subsample_triples(tri, self.K, int(cfg.pc_max_train_samples), np.random.default_rng(seed))
 
         n_s = int(sub_tri.shape[0])
         bs = int(cfg.pc_batch_size)

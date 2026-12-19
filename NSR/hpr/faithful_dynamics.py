@@ -54,6 +54,19 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 import numpy as np
 import torch
 
+from ._ops import (
+    apply_hat_and_role_loo,
+    build_p_sym_sparse,
+    cuda_sync,
+    dedup_top_indices,
+    div_norm_row,
+    expand_csr_ranges,
+    filtered_ranks_batch,
+    row_l2_normalize,
+    select_top_per_query,
+    stratified_subsample_triples,
+    symmetrize,
+)
 from .ca3_memory import CA3AssociativeMemory, Triple
 from .config import HPRConfig
 from .pc_cortex import NUM_CHANNELS
@@ -106,46 +119,12 @@ class HPRFaithfulDynamics:
         self.dynamics_log: Dict[str, Any] = {}
 
     def _sync(self) -> None:
-        if self.device.type == "cuda":
-            torch.cuda.synchronize(self.device)
+        cuda_sync(self.device)
 
-    # ------------------------------------------------------------------
-    # Helper: Sparse Symmetric Normalized Diffusion Operator P_sym
-    # ------------------------------------------------------------------
     @torch.no_grad()
     def _build_p_sym_sparse(self) -> Tuple[torch.Tensor, torch.Tensor]:
-        self.ca3.sync_gpu()
-        dev = self.device
-        N = self.ca3.N
-        self.N = N
-        tri = self.ca3.d_triples_ext
-        if tri is None or tri.numel() == 0:
-            idx = torch.arange(N, dtype=torch.int64, device=dev)
-            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
-            return eye, torch.ones(N, dtype=torch.float32, device=dev)
-
-        u, r, v = tri[:, 0].to(torch.int64), tri[:, 1].to(torch.int64), tri[:, 2].to(torch.int64)
-        w = self.ca3.d_rel_idf[r]
-        not_self = u != v
-        u, v, w = u[not_self], v[not_self], w[not_self]
-        if u.numel() == 0:
-            idx = torch.arange(N, dtype=torch.int64, device=dev)
-            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
-            return eye, torch.ones(N, dtype=torch.float32, device=dev)
-
-        key = u * N + v
-        ord_k = torch.argsort(key)
-        uk, inv = torch.unique_consecutive(key[ord_k], return_inverse=True)
-        agg_w = torch.zeros(uk.numel(), dtype=torch.float32, device=dev)
-        agg_w.scatter_add_(0, inv, w[ord_k])
-        uu, vv = uk // N, uk % N
-
-        deg = torch.zeros(N, dtype=torch.float32, device=dev)
-        deg.scatter_add_(0, uu, agg_w)
-        inv_sqrt = torch.rsqrt(torch.clamp(deg, min=1e-12))
-        P_sym = torch.sparse_coo_tensor(
-            torch.stack([uu, vv]), agg_w * inv_sqrt[uu] * inv_sqrt[vv], size=(N, N), device=dev
-        ).coalesce()
+        P_sym, deg = build_p_sym_sparse(self.ca3)
+        self.N = self.ca3.N
         return P_sym, deg
 
     # ------------------------------------------------------------------
@@ -248,10 +227,8 @@ class HPRFaithfulDynamics:
                 V_sub = self._local_oja_orthogonalize(V_sub, n_inh_steps=12)
 
         # Step B: Local recurrent mode selection on compact k_sub x k_sub H_sub (ZERO eigh!)
-        H_sub = V_sub.t() @ _apply_p_lazy(V_sub)
-        H_sub = 0.5 * (H_sub + H_sub.t())
+        H_sub = symmetrize(V_sub.t() @ _apply_p_lazy(V_sub))
         if k_sub > d:
-            # Square H_sub twice -> H_pow = H_sub^4 amplifies spectral gap exponentially in <2 ms!
             H2 = H_sub @ H_sub
             H4 = H2 @ H2
             W = torch.randn((k_sub, d), generator=gen, dtype=torch.float32, device=dev)
@@ -269,14 +246,12 @@ class HPRFaithfulDynamics:
         ortho_err = float((V.t() @ V - eye_d).abs().max().item())
 
         self.V_grid = V
-        H = V.t() @ _apply_p_lazy(V)
-        H = 0.5 * (H + H.t())
+        H = symmetrize(V.t() @ _apply_p_lazy(V))
         self.H_rec = H
 
         # Primary discounted grid coordinates via strictly local binomial recurrent series (ZERO eigh!)
         S_half = self._recurrent_inv_sqrt_series(H, float(cfg.grid_gamma), n_steps=64)
-        phi_raw = V @ S_half
-        self.Phi_grid = phi_raw / torch.clamp(phi_raw.norm(dim=1, keepdim=True), min=1e-12)
+        self.Phi_grid = row_l2_normalize(V @ S_half)
 
         # Multi-Scale Dorsal -> Ventral SR via local Bellman recurrence + Denman-Beavers sqrt (ZERO eigh!)
         M_avg = torch.zeros_like(H)
@@ -295,8 +270,7 @@ class HPRFaithfulDynamics:
             Y = Y @ T_m
             Z = T_m @ Z
         M_sqrt = Y * math.sqrt(c_scale)
-        phi_sr_raw = V @ M_sqrt
-        self.Phi_sr = phi_sr_raw / torch.clamp(phi_sr_raw.norm(dim=1, keepdim=True), min=1e-12)
+        self.Phi_sr = row_l2_normalize(V @ M_sqrt)
 
         self.dynamics_log["grid_k_sub"] = k_sub
         self.dynamics_log["grid_final_ortho_err"] = round(ortho_err, 8)
@@ -409,7 +383,7 @@ class HPRFaithfulDynamics:
         ue, ur = uniq_er // K, uniq_er % K
         S0 = torch.zeros((N, K), dtype=torch.float32, device=dev)
         S0[ue, ur] = torch.log1p(cnt_er.to(torch.float32))
-        S0 = S0 / torch.clamp(S0.norm(dim=1, keepdim=True), min=1e-12)
+        S0 = row_l2_normalize(S0)
 
         blocks = []
         for g in gammas:
@@ -419,7 +393,7 @@ class HPRFaithfulDynamics:
                 psi_g = S0.clone()
                 for _ in range(int(cfg.ca1_role_iters)):
                     psi_g = (1.0 - g) * S0 + g * torch.sparse.mm(P_sym, psi_g)
-                psi_g = psi_g / torch.clamp(psi_g.norm(dim=1, keepdim=True), min=1e-12)
+                psi_g = row_l2_normalize(psi_g)
             blocks.append(psi_g)
 
         Psi = torch.cat(blocks, dim=1) / math.sqrt(float(S))
@@ -433,8 +407,8 @@ class HPRFaithfulDynamics:
             rc = er[c0:c1]
             mu_tail.index_add_(0, rc, Psi[et[c0:c1]])
             mu_head.index_add_(0, rc, Psi[eh[c0:c1]])
-        self.mu_tail_role = mu_tail / torch.clamp(mu_tail.norm(dim=1, keepdim=True), min=1e-12)
-        self.mu_head_role = mu_head / torch.clamp(mu_head.norm(dim=1, keepdim=True), min=1e-12)
+        self.mu_tail_role = row_l2_normalize(mu_tail)
+        self.mu_head_role = row_l2_normalize(mu_head)
 
         rng = np.random.default_rng(42)
         bg_ids = torch.from_numpy(rng.choice(N, size=min(N, 4096), replace=False).astype(np.int64)).to(dev)
@@ -516,15 +490,12 @@ class HPRFaithfulDynamics:
         er_tip, er_tg = self.ca3.d_ent_rel_tgt_indptr, self.ca3.d_ent_rel_tgts
 
         lo_z = er_ip[act_ents].to(torch.int64)
-        hi_z = er_ip[act_ents + 1].to(torch.int64)
-        cnt_z = hi_z - lo_z
+        cnt_z = er_ip[act_ents + 1].to(torch.int64) - lo_z
         tot_z = int(cnt_z.sum().item())
         if tot_z == 0:
             return z_i, z_i, z_i, z_f
 
-        rep_a = torch.repeat_interleave(torch.arange(len(act_ents), device=dev), cnt_z)
-        seg_z = torch.cumsum(cnt_z, dim=0) - cnt_z
-        z_idx = lo_z[rep_a] + (torch.arange(tot_z, device=dev) - seg_z[rep_a])
+        rep_a, z_idx = expand_csr_ranges(lo_z, cnt_z, tot_z)
 
         r_edge = er_id[z_idx].to(torch.int64)
         r_state = act_rels[rep_a]
@@ -556,11 +527,7 @@ class HPRFaithfulDynamics:
             u_cur[ok_d], u_prev[ok_d], v_prev[ok_d], c_lo[ok_d], c_cnt[ok_d], t_lo[ok_d], deg[ok_d]
         )
 
-        tot_c = int(c_cnt.sum().item())
-        rep_c = torch.repeat_interleave(torch.arange(len(c_lo), device=dev), c_cnt)
-        seg_c = torch.cumsum(c_cnt, dim=0) - c_cnt
-        c_pos = c_lo[rep_c] + (torch.arange(tot_c, device=dev) - seg_c[rep_c])
-
+        rep_c, c_pos = expand_csr_ranges(c_lo, c_cnt)
         r_new = self.d_c_r3[c_pos]
         w_new = v_prev[rep_c] * self.d_c_conf[c_pos] * float(self.cfg.ripple_hop_decay)
         t_lo_c, deg_c, u_cur_c, u_prev_c = t_lo[rep_c], deg[rep_c], u_cur[rep_c], u_prev[rep_c]
@@ -568,13 +535,10 @@ class HPRFaithfulDynamics:
         tot_t = int(deg_c.sum().item())
         if tot_t == 0:
             return z_i, z_i, z_i, z_f
-        rep_t = torch.repeat_interleave(torch.arange(len(r_new), device=dev), deg_c)
-        seg_t = torch.cumsum(deg_c, dim=0) - deg_c
-        v_dst = er_tg[t_lo_c[rep_t] + (torch.arange(tot_t, device=dev) - seg_t[rep_t])].to(torch.int64)
-        r_dst = r_new[rep_t]
-        w_dst = w_new[rep_t]
-        src_ent = u_cur_c[rep_t]
-        prev_ent = u_prev_c[rep_t]
+        rep_t, tg_idx = expand_csr_ranges(t_lo_c, deg_c, tot_t)
+        v_dst = er_tg[tg_idx].to(torch.int64)
+        r_dst, w_dst = r_new[rep_t], w_new[rep_t]
+        src_ent, prev_ent = u_cur_c[rep_t], u_prev_c[rep_t]
 
         # Strict non-backtracking: forbid self-loop, returning to immediate prev_ent, and returning to origin!
         valid = (v_dst != src_ent) & (v_dst != prev_ent) & (w_dst > 1e-8)
@@ -585,16 +549,8 @@ class HPRFaithfulDynamics:
         v_dst, src_ent, r_dst, w_dst = v_dst[valid], src_ent[valid], r_dst[valid], w_dst[valid]
 
         # Keep strongest (v_dst, r_dst) firing neuron along with its predecessor src_ent
-        nr_key = (v_dst << 20) | r_dst
-        ord_w = torch.argsort(w_dst, descending=True)
-        nr_w, v_w, s_w, r_w, val_w = nr_key[ord_w], v_dst[ord_w], src_ent[ord_w], r_dst[ord_w], w_dst[ord_w]
-        ord_k = torch.argsort(nr_w, stable=True)
-        k_s = nr_w[ord_k]
-        keep = torch.ones(len(k_s), dtype=torch.bool, device=dev)
-        if len(k_s) > 1:
-            keep[1:] = k_s[1:] != k_s[:-1]
-        idx = ord_k[keep]
-        v_out, prev_out, r_out, w_out = v_w[idx], s_w[idx], r_w[idx], val_w[idx]
+        sel = dedup_top_indices((v_dst << 20) | r_dst, w_dst)
+        v_out, prev_out, r_out, w_out = v_dst[sel], src_ent[sel], r_dst[sel], w_dst[sel]
 
         if len(w_out) > max_active_neurons:
             top_v, top_i = torch.topk(w_out, k=max_active_neurons)
@@ -635,32 +591,22 @@ class HPRFaithfulDynamics:
             if tot == 0:
                 z = torch.zeros(0, dtype=torch.int64, device=dev)
                 return z, z, z, torch.zeros(0, dtype=torch.float32, device=dev)
-            rep = torch.repeat_interleave(torch.arange(len(z_idx), device=dev), deg)
-            seg = torch.cumsum(deg, dim=0) - deg
-            dst = self.ca3.d_ent_rel_tgts[t_lo[rep] + (torch.arange(tot, device=dev) - seg[rep])].to(torch.int64)
+            rep, t_idx = expand_csr_ranges(t_lo, deg, tot)
+            dst = self.ca3.d_ent_rel_tgts[t_idx].to(torch.int64)
             rels = r_st[rep]
             valid = dst != src
             if exclude_direct_edge and forbid >= 0:
                 valid = valid & (dst != forbid)
             dst, rels = dst[valid], rels[valid]
-            prev = torch.full_like(dst, src)
-            return dst, prev, rels, torch.ones(len(dst), dtype=torch.float32, device=dev)
+            return dst, torch.full_like(dst, src), rels, torch.ones(len(dst), dtype=torch.float32, device=dev)
 
         def _merge_states(e_all, r_all, v_all, d_all, e_n, r_n, v_n, depth_val):
             if e_n.numel() == 0:
                 return e_all, r_all, v_all, d_all
             e_c, r_c, v_c = torch.cat([e_all, e_n]), torch.cat([r_all, r_n]), torch.cat([v_all, v_n])
             d_c = torch.cat([d_all, torch.full_like(e_n, depth_val)])
-            k = (e_c << 20) | r_c
-            ord_v = torch.argsort(v_c, descending=True)
-            k_v, e_v, r_v, v_v, d_v = k[ord_v], e_c[ord_v], r_c[ord_v], v_c[ord_v], d_c[ord_v]
-            ord_k = torch.argsort(k_v, stable=True)
-            k_s = k_v[ord_k]
-            keep = torch.ones(len(k_s), dtype=torch.bool, device=dev)
-            if len(k_s) > 1:
-                keep[1:] = k_s[1:] != k_s[:-1]
-            idx = ord_k[keep]
-            return e_v[idx], r_v[idx], v_v[idx], d_v[idx]
+            sel = dedup_top_indices((e_c << 20) | r_c, v_c)
+            return e_c[sel], r_c[sel], v_c[sel], d_c[sel]
 
         fe, fp, fr, fv = _init_1hop(h, t, reverse=False)
         f_all_e, f_all_r, f_all_v, f_all_d = fe, fr, fv, torch.ones_like(fe)
@@ -732,11 +678,8 @@ class HPRFaithfulDynamics:
                         has_c = c_cnt > 0
                         if bool(has_c.any().item()):
                             va, vb, c_lo, c_cnt = va[has_c], vb[has_c], c_lo[has_c], c_cnt[has_c]
-                            tot_c = int(c_cnt.sum().item())
-                            rep_c = torch.repeat_interleave(torch.arange(len(c_lo), device=dev), c_cnt)
-                            seg_c = torch.cumsum(c_cnt, dim=0) - c_cnt
-                            c_pos = c_lo[rep_c] + (torch.arange(tot_c, device=dev) - seg_c[rep_c])
-                            n_collisions = tot_c
+                            rep_c, c_pos = expand_csr_ranges(c_lo, c_cnt)
+                            n_collisions = int(c_pos.numel())
                             _noisy_or_accum(self.d_c_r3[c_pos], va[rep_c] * vb[rep_c] * self.d_c_conf[c_pos] * decay)
 
         probs = 1.0 - torch.exp(-rel_scores)
@@ -806,9 +749,7 @@ class HPRFaithfulDynamics:
         if tot_z == 0:
             return s_rip2, s_rip3
 
-        b_z = torch.repeat_interleave(torch.arange(B, dtype=torch.int64, device=dev), cnt_z)
-        seg_z = torch.cumsum(cnt_z, dim=0) - cnt_z
-        z_idx = lo_z[b_z] + (torch.arange(tot_z, device=dev) - seg_z[b_z])
+        b_z, z_idx = expand_csr_ranges(lo_z, cnt_z, tot_z)
         r_z = er_id[z_idx].to(torch.int64)
 
         keep1 = go_masks[1][b_z, r_z]
@@ -824,14 +765,10 @@ class HPRFaithfulDynamics:
         b_z, r_z, t_lo, deg1 = b_z[ok1], r_z[ok1], t_lo[ok1], deg1[ok1]
         div1 = torch.pow(deg1.to(torch.float32), -rho) if rho > 0.0 else torch.ones(len(deg1), dtype=torch.float32, device=dev)
 
-        tot1 = int(deg1.sum().item())
-        rep1 = torch.repeat_interleave(torch.arange(len(b_z), device=dev), deg1)
-        seg1 = torch.cumsum(deg1, dim=0) - deg1
+        rep1, t1_idx = expand_csr_ranges(t_lo, deg1)
         cur_b = b_z[rep1]
-        cur_ent = er_tg[t_lo[rep1] + (torch.arange(tot1, device=dev) - seg1[rep1])].to(torch.int64)
-        cur_prev = h64[cur_b]
-        cur_rel = r_z[rep1]
-        cur_val = div1[rep1]
+        cur_ent = er_tg[t1_idx].to(torch.int64)
+        cur_prev, cur_rel, cur_val = h64[cur_b], r_z[rep1], div1[rep1]
 
         v1 = cur_ent != cur_prev
         if exclude_direct_t is not None:
@@ -843,27 +780,11 @@ class HPRFaithfulDynamics:
         for tau in range(2, L + 1):
             if cur_b.numel() == 0:
                 break
-            # Per-query k-WTA competitive inhibition (constant per_q_cap -> strictly batch-size invariant!)
             per_q_cap = 512
             if len(cur_val) > per_q_cap:
-                # Deterministic tie-breaking by (cur_ent, cur_rel, cur_prev) before sorting by -cur_val
                 tie_k = (cur_ent << 32) | (cur_rel << 16) | (cur_prev & 0xFFFF)
-                ot = torch.argsort(tie_k)
-                ow = ot[torch.argsort(cur_val[ot], descending=True, stable=True)]
-                b_sorted = cur_b[ow]
-                ob = torch.argsort(b_sorted, stable=True)
-                sel_ord = ow[ob]
-                b_ord = cur_b[sel_ord]
-                # Compute 0-based rank within each query group b
-                n_all = len(b_ord)
-                is_new = torch.ones(n_all, dtype=torch.bool, device=dev)
-                is_new[1:] = b_ord[1:] != b_ord[:-1]
-                grp_starts = torch.nonzero(is_new, as_tuple=False).squeeze(1)
-                grp_ids = torch.cumsum(is_new.to(torch.int64), dim=0) - 1
-                rank_in_q = torch.arange(n_all, device=dev) - grp_starts[grp_ids]
-                keep_q = rank_in_q < per_q_cap
-                if not bool(keep_q.all().item()):
-                    sel_q = sel_ord[keep_q]
+                sel_q = select_top_per_query(cur_b, cur_val, per_q_cap, tie_key=tie_k)
+                if len(sel_q) < len(cur_val):
                     cur_b, cur_ent, cur_prev, cur_rel, cur_val = (
                         cur_b[sel_q], cur_ent[sel_q], cur_prev[sel_q], cur_rel[sel_q], cur_val[sel_q]
                     )
@@ -883,9 +804,7 @@ class HPRFaithfulDynamics:
                 tz = int(cz.sum().item())
                 if tz == 0:
                     continue
-                rep_n = torch.repeat_interleave(torch.arange(len(cb), device=dev), cz)
-                sz = torch.cumsum(cz, dim=0) - cz
-                zi = lz[rep_n] + (torch.arange(tz, device=dev) - sz[rep_n])
+                rep_n, zi = expand_csr_ranges(lz, cz, tz)
                 r_step = er_id[zi].to(torch.int64)
 
                 pk = cr[rep_n] * K + r_step
@@ -895,9 +814,7 @@ class HPRFaithfulDynamics:
                 if not bool(has_c.any().item()):
                     continue
 
-                zi = zi[has_c]
-                rep_n = rep_n[has_c]
-                c_lo, c_cnt = c_lo[has_c], c_cnt[has_c]
+                zi, rep_n, c_lo, c_cnt = zi[has_c], rep_n[has_c], c_lo[has_c], c_cnt[has_c]
 
                 tl = er_tip[zi].to(torch.int64)
                 dg = er_tip[zi + 1].to(torch.int64) - tl
@@ -907,10 +824,7 @@ class HPRFaithfulDynamics:
                 rep_n, c_lo, c_cnt, tl, dg = rep_n[ok_d], c_lo[ok_d], c_cnt[ok_d], tl[ok_d], dg[ok_d]
                 dv = torch.pow(dg.to(torch.float32), -rho) if rho > 0.0 else torch.ones(len(dg), dtype=torch.float32, device=dev)
 
-                tot_c = int(c_cnt.sum().item())
-                rep_c = torch.repeat_interleave(torch.arange(len(c_lo), device=dev), c_cnt)
-                sc = torch.cumsum(c_cnt, dim=0) - c_cnt
-                c_pos = c_lo[rep_c] + (torch.arange(tot_c, device=dev) - sc[rep_c])
+                rep_c, c_pos = expand_csr_ranges(c_lo, c_cnt)
 
                 b_c = cb[rep_n[rep_c]]
                 r_new = self.d_c_r3[c_pos]
@@ -920,10 +834,7 @@ class HPRFaithfulDynamics:
                 if not bool(useful.any().item()):
                     continue
 
-                b_c = b_c[useful]
-                r_new = r_new[useful]
-                is_goal = is_goal[useful]
-                can_cont = can_cont[useful]
+                b_c, r_new, is_goal, can_cont = b_c[useful], r_new[useful], is_goal[useful], can_cont[useful]
                 src_n = rep_n[rep_c[useful]]
                 hop_mul = 1.0 if tau == 2 else decay
                 w_new = cv[src_n] * self.d_c_conf[c_pos[useful]] * dv[rep_c[useful]] * hop_mul
@@ -933,9 +844,8 @@ class HPRFaithfulDynamics:
                 tot_t = int(dg_u.sum().item())
                 if tot_t == 0:
                     continue
-                rep_t = torch.repeat_interleave(torch.arange(len(b_c), device=dev), dg_u)
-                st = torch.cumsum(dg_u, dim=0) - dg_u
-                v_dst = er_tg[tl_u[rep_t] + (torch.arange(tot_t, device=dev) - st[rep_t])].to(torch.int64)
+                rep_t, tg_idx = expand_csr_ranges(tl_u, dg_u, tot_t)
+                v_dst = er_tg[tg_idx].to(torch.int64)
                 b_t = b_c[rep_t]
                 rn_t = r_new[rep_t]
                 w_t = w_new[rep_t]
@@ -976,15 +886,7 @@ class HPRFaithfulDynamics:
                 # Always deduplicate (b, cur_ent, cur_rel) keeping strongest activation & deterministic prev_ent
                 # (unconditional dedup + deterministic tie-break guarantees strict B=1 vs B=64 invariance!)
                 if len(cur_val) > 1 and K < (1 << 16) and N < (1 << 24):
-                    dk = (cur_b << 40) | (cur_ent << 16) | cur_rel
-                    op = torch.argsort(cur_prev)
-                    ow = op[torch.argsort(cur_val[op], descending=True, stable=True)]
-                    dk_w = dk[ow]
-                    ok_s = torch.argsort(dk_w, stable=True)
-                    ks = dk_w[ok_s]
-                    kp = torch.ones(len(ks), dtype=torch.bool, device=dev)
-                    kp[1:] = ks[1:] != ks[:-1]
-                    sel = ow[ok_s[kp]]
+                    sel = dedup_top_indices((cur_b << 40) | (cur_ent << 16) | cur_rel, cur_val, tie_key=cur_prev)
                     cur_b, cur_ent, cur_prev, cur_rel, cur_val = (
                         cur_b[sel], cur_ent[sel], cur_prev[sel], cur_rel[sel], cur_val[sel]
                     )
@@ -1014,7 +916,7 @@ class HPRFaithfulDynamics:
 
         # Region 1 (CA3): 1-hop E/I
         c_wrr_raw, c_inh_raw = self.ca3.score_1hop_batch_gpu(h_batch, r_batch, include_direct_self=False)
-        c_wrr = c_wrr_raw / (0.05 + c_wrr_raw.amax(dim=1, keepdim=True))
+        c_wrr = div_norm_row(c_wrr_raw, 0.05)
         c_inh = torch.tanh(c_inh_raw)
 
         # Region 3 (PFC-BG): Unified GPU Sparse-Tensor Arbitrary-Depth Tail Wave!
@@ -1022,8 +924,8 @@ class HPRFaithfulDynamics:
         c_rip2_raw, c_rip3_raw = self._swr_tail_wave_batch_gpu(
             h_batch, r_batch, max_hops=eff_hops, exclude_direct_t=t_loo_batch
         )
-        c_rip2 = c_rip2_raw / (0.50 + c_rip2_raw.amax(dim=1, keepdim=True))
-        c_rip3 = c_rip3_raw / (0.50 + c_rip3_raw.amax(dim=1, keepdim=True))
+        c_rip2 = div_norm_row(c_rip2_raw, 0.50)
+        c_rip3 = div_norm_row(c_rip3_raw, 0.50)
 
         # Region 2 (CA1-EC): Local Oja Grid + Local FORCE-RLS + Multi-Scale SR + Role Field
         xh = self.Phi_grid[h64]
@@ -1048,37 +950,18 @@ class HPRFaithfulDynamics:
         c_sr[b_idx, h64] = 0.0
         c_role[b_idx, h64] = 0.0
 
-        # Target-Column Hat-Matrix LOO strictly in float64 + Scale-0 LOO on c_role
         if t_loo_batch is not None:
-            t64 = t_loo_batch.to(torch.int64)
-            xh64 = xh.to(torch.float64)
-            yt64 = self.Phi_grid[t64].to(torch.float64)
-            Pi64 = self.P_inv[r64].to(torch.float64)
-            Tr64 = (
-                self._T_rel64[r64]
-                if getattr(self, "_T_rel64", None) is not None
-                else self.T_rel[r64].to(torch.float64)
+            apply_hat_and_role_loo(
+                c_grid, c_role, h_batch, r_batch, t_loo_batch,
+                ca3=self.ca3,
+                Phi_grid=self.Phi_grid,
+                T_rel=self.T_rel,
+                T_rel64=getattr(self, "_T_rel64", None),
+                inv_cov=self.P_inv,
+                Psi_role=self.Psi_role,
+                mu_tail_role=self.mu_tail_role,
+                role_spec=self.role_spec,
             )
-            u64 = torch.bmm(Pi64, xh64.unsqueeze(2)).squeeze(2)
-            lev = (xh64 * u64).sum(dim=1).clamp(0.0, 0.99)
-            yhat64 = torch.bmm(xh64.unsqueeze(1), Tr64).squeeze(1)
-            yhat_loo = (yhat64 - lev[:, None] * yt64) / (1.0 - lev[:, None])
-            yn_loo = yhat_loo.norm(dim=1, keepdim=True)
-            yhat_loo_n = yhat_loo / torch.clamp(yn_loo, min=1e-12)
-            c_grid[b_idx, t64] = torch.clamp(
-                (yhat_loo_n * yt64).sum(dim=1) * torch.clamp(yn_loo.squeeze(1), max=1.0), min=0.0
-            ).to(torch.float32)
-
-            if self.Psi_role is not None and self.mu_tail_role is not None:
-                r_inv = torch.where(r64 < self.M, r64 + self.M, r64 - self.M)
-                cnts = torch.tensor(
-                    [max(1, len(self.ca3.neighbors(ti, ri))) for ti, ri in zip(t64.cpu().tolist(), r_inv.cpu().tolist())],
-                    dtype=torch.float32,
-                    device=dev,
-                )
-                drop = (torch.log1p(cnts) - torch.log(cnts)) / torch.clamp(torch.log1p(cnts), min=1e-6)
-                self_c = self.role_spec[r64] * self.Psi_role[t64, r_inv].to(torch.float32) * self.mu_tail_role[r64, r_inv] * drop
-                c_role[b_idx, t64] = torch.clamp(c_role[b_idx, t64] - self_c, min=0.0)
 
         return c_wrr, c_rip2, c_rip3, c_grid, c_sr, c_role, c_inh
 
@@ -1137,33 +1020,28 @@ class HPRFaithfulDynamics:
         deg_s = S_raw.sum(dim=2).clamp(min=1e-6)
         inv_s = torch.rsqrt(deg_s)
         S_norm = S_raw * inv_s.unsqueeze(2) * inv_s.unsqueeze(1)
-        W_lat = float(beta_rec) * S_norm - (float(beta_inh) / max(1, K_a)) * (1.0 - eye_k)
-        # Explicit symmetrization eliminates float32 bmm rounding asymmetry!
-        W_lat = 0.5 * (W_lat + W_lat.transpose(1, 2))
+        W_lat = symmetrize(float(beta_rec) * S_norm - (float(beta_inh) / max(1, K_a)) * (1.0 - eye_k))
 
-        # Integrate nonlinear coupled attractor ODE from resting potential v(0) = 0
+        def _cg_energy(r_act: torch.Tensor, l_drv: torch.Tensor) -> float:
+            e = (0.5 * (r_act * r_act).sum(dim=1) - 0.5 * (r_act * l_drv).sum(dim=1) - (top_I * r_act).sum(dim=1)).mean()
+            return round(float(e.item()), 6)
+
         v_a = torch.zeros_like(top_I)
         energy_trace: List[float] = []
         delta_trace: List[float] = []
-        # Also compute exact discrete gradient energy at each tick
         for _step in range(int(n_ode_steps)):
             r_a = torch.relu(v_a)
             lat_drive = torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)
             if record_trajectory:
-                # True data-dependent Cohen-Grossberg Lyapunov Energy E_CG(r)
-                e_cg = (0.5 * (r_a * r_a).sum(dim=1) - 0.5 * (r_a * lat_drive).sum(dim=1) - (top_I * r_a).sum(dim=1)).mean()
-                energy_trace.append(round(float(e_cg.item()), 6))
-            dv = -v_a + top_I + lat_drive
-            v_next = v_a + dt * dv
+                energy_trace.append(_cg_energy(r_a, lat_drive))
+            v_next = v_a + dt * (-v_a + top_I + lat_drive)
             if record_trajectory:
                 delta_trace.append(round(float((v_next - v_a).norm(dim=1).mean().item()), 6))
             v_a = v_next
 
         if record_trajectory:
             r_a = torch.relu(v_a)
-            lat_drive = torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)
-            e_cg = (0.5 * (r_a * r_a).sum(dim=1) - 0.5 * (r_a * lat_drive).sum(dim=1) - (top_I * r_a).sum(dim=1)).mean()
-            energy_trace.append(round(float(e_cg.item()), 6))
+            energy_trace.append(_cg_energy(r_a, torch.bmm(W_lat, r_a.unsqueeze(2)).squeeze(2)))
 
         # Scatter settled attractor potentials back into full cortical field (keeping non-top-K baseline intact)
         v_full = I_tot.clone()
@@ -1201,24 +1079,9 @@ class HPRFaithfulDynamics:
         self.W_pc = self.prior_w.unsqueeze(0).expand(self.K, NUM_CHANNELS).clone()
         if cfg.pc_epochs <= 0 or self.ca3.d_triples_ext is None or self.ca3.d_triples_ext.numel() == 0:
             return
-        tri = self.ca3.d_triples_ext
-        n_tot = int(tri.shape[0])
-        rng = np.random.default_rng(seed)
-        max_s = int(cfg.pc_max_train_samples)
-        if n_tot > max_s:
-            er_cpu = tri[:, 1].cpu().numpy()
-            per_r = max(4, max_s // max(1, self.K))
-            picks = []
-            for r in range(self.K):
-                idx = np.flatnonzero(er_cpu == r)
-                if len(idx) > 0:
-                    picks.append(idx if len(idx) <= per_r else rng.choice(idx, size=per_r, replace=False))
-            sel = np.concatenate(picks)
-            if len(sel) > max_s:
-                sel = rng.choice(sel, size=max_s, replace=False)
-            sub_tri = tri[torch.from_numpy(sel).to(dev, dtype=torch.int64)]
-        else:
-            sub_tri = tri
+        sub_tri = stratified_subsample_triples(
+            self.ca3.d_triples_ext, self.K, int(cfg.pc_max_train_samples), np.random.default_rng(seed)
+        )
 
         n_s = int(sub_tri.shape[0])
         bs = int(cfg.pc_batch_size)
@@ -1320,22 +1183,8 @@ class HPRFaithfulDynamics:
             )
             if s0 == 0:
                 sample_traj = traj
-            bi = torch.arange(B, device=dev)
-            tgt = d_t[s0:s1]
-
             for sc_mat, out_ranks in ((v_ode, ranks_ode), (i_pre, ranks_pre)):
-                ts = sc_mat[bi, tgt].clone()
-                for j in range(B):
-                    known = all_true.get((int(te[s0 + j, 0]), int(te[s0 + j, 1])))
-                    if known:
-                        t_j = int(te[s0 + j, 2])
-                        mids = [int(x) for x in known if int(x) != t_j and int(x) < N]
-                        if mids:
-                            sc_mat[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
-                sc_mat[bi, tgt] = ts
-                gt = (sc_mat > ts[:, None]).sum(dim=1).to(torch.float64)
-                eq = ((sc_mat == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
-                out_ranks[s0:s1] = (1.0 + gt + 0.5 * eq).cpu().numpy()
+                out_ranks[s0:s1], _ = filtered_ranks_batch(sc_mat, te[s0:s1], d_t[s0:s1], all_true, N)
 
         self._sync()
         eval_sec = round(time.perf_counter() - t0, 3)

@@ -61,7 +61,7 @@ import time
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import torch
@@ -72,8 +72,8 @@ sys.path.insert(0, str(ROOT / "NSR" / "NSR_assistant"))
 
 from evaluate import build_filter_known, load_dataset  # noqa: E402
 from hpr import HPRConfig, HPRModel  # noqa: E402
+from hpr._ops import cuda_sync  # noqa: E402
 from hpr.bench_anyburl import (  # noqa: E402
-    _parse_and_eval_anyburl_predictions,
     _write_triples_tsv,
     ensure_anyburl_jar,
 )
@@ -170,6 +170,114 @@ def _hmean(x: float, y: float) -> float:
     return (2.0 * x * y / (x + y)) if (x + y) > 1e-12 else 0.0
 
 
+def _clear_cuda() -> None:
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _degree_vector(N: int, edges: Sequence[Tuple[int, int, int]]) -> np.ndarray:
+    deg = np.zeros(N, dtype=np.int64)
+    for h_e, _r_e, t_e in edges:
+        deg[h_e] += 1
+        deg[t_e] += 1
+    return deg
+
+
+def _sample_capped(items: Sequence[Any], cap: int, rng: np.random.Generator) -> List[Any]:
+    return [items[int(i)] for i in rng.choice(len(items), size=cap, replace=False)] if len(items) > cap else list(items)
+
+
+def _apply_wave_arrival(
+    model: HPRModel,
+    N: int,
+    ins: Sequence[Tuple[int, int, int]],
+    dels: Sequence[Tuple[int, int, int]],
+    seed_val: int,
+) -> None:
+    for h_e, r_e, t_e in dels:
+        model.stream_delete(h_e, r_e, t_e, update_grid_op=False)
+    model.inductive_project(N, ins, disjoint_graph=False, remap_velocity_ops=False, seed=seed_val)
+
+
+def _active_mask(N: int, active_ents: Iterable[int], device: torch.device) -> torch.Tensor:
+    mask = torch.zeros(N, dtype=torch.bool, device=device)
+    mask[list(active_ents)] = True
+    return mask
+
+
+def _summarize_wave_mrrs(
+    w_new: Sequence[float],
+    w_old: Sequence[float],
+    w_nq: Sequence[int],
+    w_oq: Sequence[int],
+    *,
+    decimals: int = 5,
+) -> Dict[str, float]:
+    nm, om = float(np.mean(w_new)), float(np.mean(w_old))
+    nmic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
+    omic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
+    return {
+        "new_macro": round(nm, decimals),
+        "old_macro": round(om, decimals),
+        "h_macro": round(_hmean(nm, om), decimals),
+        "new_micro": round(nmic, decimals),
+        "old_micro": round(omic, decimals),
+        "h_micro": round(_hmean(nmic, omic), decimals),
+    }
+
+
+def _build_8wave_eval_pack(
+    N: int,
+    sched: Dict[str, Any],
+    valid: Sequence[Tuple[int, int, int]],
+    test: Sequence[Tuple[int, int, int]],
+    seed_val: int,
+    *,
+    cap: int = 800,
+    include_deg0_stats: bool = False,
+    include_deg_live: bool = False,
+) -> Tuple[List[Tuple[int, int, int]], List[Dict[str, Any]]]:
+    """Build exact 8-wave arrived-entity, live-edge, filter-known, and capped-query evaluation pack."""
+    seen0 = sched["seen0_ents"]
+    deg0 = _degree_vector(N, sched["edges_by_wave"][0]) if include_deg0_stats else None
+    rng_q = np.random.default_rng(seed_val + 777)
+    ret_all = [e for e in test if e[0] in seen0 and e[2] in seen0]
+    ret_q = _sample_capped(ret_all, cap, rng_q)
+
+    active_run = set(seen0)
+    live_run = set(sched["edges_by_wave"][0])
+    vt_all = list(valid) + list(test)
+    pack: List[Dict[str, Any]] = []
+    for wi in range(1, 9):
+        ins = sched["edges_by_wave"][wi]
+        dels = sched["dels_by_wave"][wi]
+        w_ents = sched["waves_ents"][wi - 1]
+        active_run = active_run | w_ents
+        live_run = (live_run - set(dels)) | set(ins)
+        new_all = [e for e in test if (e[0] in active_run and e[2] in active_run) and (e[0] in w_ents or e[2] in w_ents)]
+        new_q = _sample_capped(new_all, cap, rng_q)
+        arrived_vt = [e for e in vt_all if e[0] in active_run and e[2] in active_run]
+        known_act = build_filter_known(list(live_run), arrived_vt, [])
+        rec: Dict[str, Any] = {
+            "wave": wi,
+            "is_shock": sched["wave_is_shock"][wi - 1],
+            "ins": ins,
+            "dels": dels,
+            "w_ents": w_ents,
+            "active_ents": set(active_run),
+            "new_q": new_q,
+            "n_new_q": len(new_q),
+            "n_old_q": len(ret_q),
+            "known_act": known_act,
+        }
+        if include_deg_live:
+            rec["deg_live"] = _degree_vector(N, list(live_run))
+        if include_deg0_stats and deg0 is not None:
+            rec.update(_wave_edge_stats(ins, deg0))
+        pack.append(rec)
+    return ret_q, pack
+
+
 def _wave_edge_stats(edges: Sequence[Tuple[int, int, int]], deg0: np.ndarray) -> Dict[str, float]:
     if not edges:
         return {"n_edges": 0, "mean_deg": 0.0, "mean_deg_mass": 0.0, "total_deg_mass": 0.0}
@@ -222,10 +330,7 @@ def _make_permuted_8wave_schedule(
 
     part_seed = seed if entity_partition_seed is None else entity_partition_seed
     rng_p = np.random.default_rng(part_seed)
-    deg = np.zeros(N, dtype=np.int64)
-    for h, _r, t in train_triples:
-        deg[h] += 1
-        deg[t] += 1
+    deg = _degree_vector(N, train_triples)
 
     all_ents = rng_p.permutation(N)
     n_base = int(0.55 * N)
@@ -334,8 +439,7 @@ def _eval_strict_online_per_query(
     d_h = torch.from_numpy(np.ascontiguousarray(arr[:, 0])).to(dev)
     d_r = torch.from_numpy(np.ascontiguousarray(arr[:, 1])).to(dev)
     rrs = np.empty(n_q, dtype=np.float64)
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
+    cuda_sync()
     t0 = time.perf_counter()
     for s0 in range(0, n_q, batch_size):
         s1 = min(n_q, s0 + batch_size)
@@ -343,8 +447,7 @@ def _eval_strict_online_per_query(
             d_h[s0:s1], d_r[s0:s1], use_learned_weights=True, ablation_mask=ablation_mask
         )
         rrs[s0:s1] = _score_matrix_to_rr(sc, arr[s0:s1], active_ents_mask, known_active)
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
+    cuda_sync()
     return rrs, time.perf_counter() - t0
 
 
@@ -572,10 +675,7 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
         cal_act = set(cal_sched["seen0_ents"])
         rng_c = np.random.default_rng(100 + 777)
         cal_ret_all = [e for e in valid if e[0] in cal_act and e[2] in cal_act]
-        if len(cal_ret_all) > 600:
-            cal_ret = [cal_ret_all[int(i)] for i in rng_c.choice(len(cal_ret_all), size=600, replace=False)]
-        else:
-            cal_ret = cal_ret_all
+        cal_ret = _sample_capped(cal_ret_all, 600, rng_c)
         # Track validation counterfactual (Slow - Fast) on valid queries to tune cost weight lambda out-of-sample
         val_cf_recs: List[Dict[str, Any]] = []
         for wi in range(1, 9):
@@ -586,18 +686,15 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
             cal_act |= w_ents
             cal_live.difference_update(dels)
             cal_live.update(ins)
-            for h, r, t in dels:
-                m_cal.stream_delete(h, r, t, update_grid_op=False)
-            m_cal.inductive_project(N, ins, disjoint_graph=False, remap_velocity_ops=False, seed=100 + wi)
+            _apply_wave_arrival(m_cal, N, ins, dels, 100 + wi)
             dk = m_cal.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"]
             (cal_s_dk if is_sh else cal_l_dk).append(dk)
 
             # Evaluate val counterfactual on validation queries (zero test labels!)
             v_new_all = [e for e in valid if (e[0] in cal_act and e[2] in cal_act) and (e[0] in w_ents or e[2] in w_ents)]
-            v_new = [v_new_all[int(i)] for i in rng_c.choice(len(v_new_all), size=600, replace=False)] if len(v_new_all) > 600 else v_new_all
+            v_new = _sample_capped(v_new_all, 600, rng_c)
             v_known = build_filter_known(list(cal_live), [e for e in valid if e[0] in cal_act and e[2] in cal_act], [])
-            v_mask = torch.zeros(N, dtype=torch.bool, device=m_cal.device)
-            v_mask[list(cal_act)] = True
+            v_mask = _active_mask(N, cal_act, m_cal.device)
             ca1_f = _clone_ca1_only(m_cal)
             ca1_s = _clone_ca1_only(m_cal)
             _attach_ca1(m_cal, ca1_f)
@@ -607,8 +704,7 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
             _attach_ca1(m_cal, ca1_s)
             t0_s = time.perf_counter()
             ca1_s.fit(seed=100 + wi, compute_velocity_ops=True)
-            if torch.cuda.is_available():
-                torch.cuda.synchronize()
+            cuda_sync()
             ts = time.perf_counter() - t0_s
             rr_sn, _ = _eval_strict_online_per_query(m_cal, v_new, v_mask, v_known)
             rr_so, _ = _eval_strict_online_per_query(m_cal, cal_ret, v_mask, v_known)
@@ -625,8 +721,7 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
             _attach_ca1(m_cal, ca1_s if is_sh else ca1_f)
         tau_dk, _ = _cal_thresh(cal_l_dk, cal_s_dk)
         del m_cal
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _clear_cuda()
 
         # Select cost penalty lambda on seed=100 validation counterfactuals
         lam_grid = (0.0, 0.002, 0.005, 0.01, 0.02)
@@ -650,36 +745,7 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
 
         for seed in seeds:
             sched = _make_8wave_heterogeneous_schedule(N, train, seed=seed)
-            seen0 = sched["seen0_ents"]
-            rng_q = np.random.default_rng(seed + 777)
-
-            # Prebuild exact per-wave arrived metadata, query sets & complete arrived filters
-            active_run = set(seen0)
-            live_run = set(sched["edges_by_wave"][0])
-            ret_all = [e for e in test if e[0] in seen0 and e[2] in seen0]
-            ret_q = [ret_all[int(i)] for i in rng_q.choice(len(ret_all), size=800, replace=False)] if len(ret_all) > 800 else ret_all
-
-            wave_pack: List[Dict[str, Any]] = []
-            for wi in range(1, 9):
-                ins = sched["edges_by_wave"][wi]
-                dels = sched["dels_by_wave"][wi]
-                w_ents = sched["waves_ents"][wi - 1]
-                active_run = active_run | w_ents
-                live_run = (live_run - set(dels)) | set(ins)
-                new_all = [e for e in test if (e[0] in active_run and e[2] in active_run) and (e[0] in w_ents or e[2] in w_ents)]
-                new_q = [new_all[int(i)] for i in rng_q.choice(len(new_all), size=800, replace=False)] if len(new_all) > 800 else new_all
-                arrived_vt = [e for e in (valid + test) if e[0] in active_run and e[2] in active_run]
-                known_act = build_filter_known(list(live_run), arrived_vt, [])
-                deg_live = np.zeros(N, dtype=np.int64)
-                for h_e, _r_e, t_e in live_run:
-                    deg_live[h_e] += 1
-                    deg_live[t_e] += 1
-                wave_pack.append({
-                    "wave": wi, "is_shock": sched["wave_is_shock"][wi - 1],
-                    "ins": ins, "dels": dels, "w_ents": w_ents,
-                    "active_ents": set(active_run), "new_q": new_q, "n_new_q": len(new_q),
-                    "known_act": known_act, "deg_live": deg_live,
-                })
+            ret_q, wave_pack = _build_8wave_eval_pack(N, sched, valid, test, seed, include_deg_live=True)
 
             m = HPRModel(N, M, cfg).fit(sched["edges_by_wave"][0], seed=seed, consolidate_pc=True)
             wave_recs: List[Dict[str, Any]] = []
@@ -687,32 +753,19 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
 
             for w_idx, wp in enumerate(wave_pack):
                 wi = wp["wave"]
-                mask_w = torch.zeros(N, dtype=torch.bool, device=m.device)
-                mask_w[list(wp["active_ents"])] = True
-
-                # Apply wave deletions + inductive projection on factual path
-                for h_e, r_e, t_e in wp["dels"]:
-                    m.stream_delete(h_e, r_e, t_e, update_grid_op=False)
-                m.inductive_project(N, wp["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + wi)
-                probe = m.ca1_ec.compute_spectral_drift_residual()
-                dk_r = float(probe["delta_subspace_residual_fro"])
+                mask_w = _active_mask(N, wp["active_ents"], m.device)
+                _apply_wave_arrival(m, N, wp["ins"], wp["dels"], seed + wi)
+                dk_r = float(m.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"])
                 take_slow = dk_r > tau_dk
-
-                # Save EXACT pre-action CPU snapshot for multi-horizon rollout
                 snap_pre = _snapshot_hpr_cpu(m)
 
                 # Build the 3 same-state arms (Fast Roles-Only, Slow Full Rebuild, Fast Roles+Vel)
-                ca1_fast = _clone_ca1_only(m)
-                ca1_slow = _clone_ca1_only(m)
-                ca1_fv = _clone_ca1_only(m)
-
+                ca1_fast, ca1_slow, ca1_fv = _clone_ca1_only(m), _clone_ca1_only(m), _clone_ca1_only(m)
                 t_fast = ca1_fast.refresh_fast_plasticity(update_roles=True, update_velocity=False)
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize()
+                cuda_sync()
                 t0_s = time.perf_counter()
                 ca1_slow.fit(seed=seed + wi, compute_velocity_ops=True)
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize()
+                cuda_sync()
                 t_slow = time.perf_counter() - t0_s
                 t_fv = ca1_fv.refresh_fast_plasticity(update_roles=True, update_velocity=True)
 
@@ -777,21 +830,16 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
                     for step in range(1, max_fut + 1):
                         wp_f = wave_pack[w_idx + step]
                         wf = wp_f["wave"]
-                        mask_f = torch.zeros(N, dtype=torch.bool, device=m.device)
-                        mask_f[list(wp_f["active_ents"])] = True
+                        mask_f = _active_mask(N, wp_f["active_ents"], m.device)
                         for m_arm, lst_n, lst_o, lst_c in (
                             (mf_roll, fut_fast_n, fut_fast_o, fut_cost_f),
                             (ms_roll, fut_slow_n, fut_slow_o, fut_cost_s),
                         ):
-                            if torch.cuda.is_available():
-                                torch.cuda.synchronize()
+                            cuda_sync()
                             tc0 = time.perf_counter()
-                            for h_e, r_e, t_e in wp_f["dels"]:
-                                m_arm.stream_delete(h_e, r_e, t_e, update_grid_op=False)
-                            m_arm.inductive_project(N, wp_f["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed + wf)
+                            _apply_wave_arrival(m_arm, N, wp_f["ins"], wp_f["dels"], seed + wf)
                             m_arm.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
-                            if torch.cuda.is_available():
-                                torch.cuda.synchronize()
+                            cuda_sync()
                             lst_c.append(time.perf_counter() - tc0)
                             rr_nf, _ = _eval_strict_online_per_query(m_arm, wp_f["new_q"], mask_f, wp_f["known_act"])
                             rr_of, _ = _eval_strict_online_per_query(m_arm, ret_q, mask_f, wp_f["known_act"])
@@ -852,38 +900,20 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
 
             seed_shock_h0.append(_seed_mean(sh_w, lambda x: x["mechanism"]["delta_hw_slow_fast"]))
             seed_light_h0.append(_seed_mean(lt_w, lambda x: x["mechanism"]["delta_hw_slow_fast"]))
+            h_keys = ("delta_new_macro", "delta_old_macro", "delta_h_macro", "delta_new_micro", "delta_h_micro", "delta_adapt_sec")
             for h_step in horizons:
                 hk = f"h{h_step}"
-                seed_shock_horizons[h_step].append({
-                    "delta_new_macro": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_new_macro"]),
-                    "delta_old_macro": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_old_macro"]),
-                    "delta_h_macro": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_h_macro"]),
-                    "delta_new_micro": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_new_micro"]),
-                    "delta_h_micro": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_h_micro"]),
-                    "delta_adapt_sec": _seed_mean(sh_w, lambda x, k=hk: x["horizons"][k]["delta_adapt_sec"]),
-                })
-                seed_light_horizons[h_step].append({
-                    "delta_new_macro": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_new_macro"]),
-                    "delta_old_macro": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_old_macro"]),
-                    "delta_h_macro": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_h_macro"]),
-                    "delta_new_micro": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_new_micro"]),
-                    "delta_h_micro": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_h_micro"]),
-                    "delta_adapt_sec": _seed_mean(lt_w, lambda x, k=hk: x["horizons"][k]["delta_adapt_sec"]),
-                })
+                for target_h, ws in ((seed_shock_horizons, sh_w), (seed_light_horizons, lt_w)):
+                    target_h[h_step].append({mk: _seed_mean(ws, lambda x, k=hk, m_k=mk: x["horizons"][k][m_k]) for mk in h_keys})
 
+            mech_keys = (
+                "new_delta_slow_fast", "new_delta_grid_swap", "new_delta_sr_swap",
+                "new_delta_interaction", "new_delta_fastvel_fast",
+                "old_delta_slow_fast", "old_delta_grid_swap", "old_delta_sr_swap",
+                "old_delta_fastvel_fast", "delta_hw_slow_fast",
+            )
             for target_list, ws in ((seed_shock_mech, sh_w), (seed_light_mech, lt_w)):
-                target_list.append({
-                    "new_delta_slow_fast": _seed_mean(ws, lambda x: x["mechanism"]["new_delta_slow_fast"]),
-                    "new_delta_grid_swap": _seed_mean(ws, lambda x: x["mechanism"]["new_delta_grid_swap"]),
-                    "new_delta_sr_swap": _seed_mean(ws, lambda x: x["mechanism"]["new_delta_sr_swap"]),
-                    "new_delta_interaction": _seed_mean(ws, lambda x: x["mechanism"]["new_delta_interaction"]),
-                    "new_delta_fastvel_fast": _seed_mean(ws, lambda x: x["mechanism"]["new_delta_fastvel_fast"]),
-                    "old_delta_slow_fast": _seed_mean(ws, lambda x: x["mechanism"]["old_delta_slow_fast"]),
-                    "old_delta_grid_swap": _seed_mean(ws, lambda x: x["mechanism"]["old_delta_grid_swap"]),
-                    "old_delta_sr_swap": _seed_mean(ws, lambda x: x["mechanism"]["old_delta_sr_swap"]),
-                    "old_delta_fastvel_fast": _seed_mean(ws, lambda x: x["mechanism"]["old_delta_fastvel_fast"]),
-                    "delta_hw_slow_fast": _seed_mean(ws, lambda x: x["mechanism"]["delta_hw_slow_fast"]),
-                })
+                target_list.append({mk: _seed_mean(ws, lambda x, m_k=mk: x["mechanism"][m_k]) for mk in mech_keys})
 
             all_shock_strats.extend(sh_strats_s)
             all_light_strats.extend(lt_strats_s)
@@ -913,8 +943,7 @@ def run_part_a_counterfactual_and_mechanism() -> Dict[str, Any]:
                 flush=True,
             )
             del m
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _clear_cuda()
 
         # Aggregate 5-seed paired statistics (1 observation per independent seed!)
         zeros5 = [0.0] * len(seeds)
@@ -1009,22 +1038,13 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
 
         # 1. Calibrate all thresholds + phase-tuned periodic spacing strictly on seed=100 ([3, 6, 8])
         cal_sched = _make_permuted_8wave_schedule(N, train, seed=100, shock_waves_1based=[3, 6, 8])
-        deg0_cal = np.zeros(N, dtype=np.int64)
-        for h_e, _r_e, t_e in cal_sched["edges_by_wave"][0]:
-            deg0_cal[h_e] += 1
-            deg0_cal[t_e] += 1
+        deg0_cal = _degree_vector(N, cal_sched["edges_by_wave"][0])
         m_cal = HPRModel(N, M, cfg).fit(cal_sched["edges_by_wave"][0], seed=100, consolidate_pc=False)
-        b_dk, s_dk = [], []
-        b_ec, s_ec = [], []
-        b_tmass, s_tmass = [], []
-        b_mmass, s_mmass = [], []
+        b_dk, s_dk, b_ec, s_ec, b_tmass, s_tmass, b_mmass, s_mmass = [], [], [], [], [], [], [], []
         for wi in range(1, 9):
             is_sh = cal_sched["wave_is_shock"][wi - 1]
-            ins = cal_sched["edges_by_wave"][wi]
-            dels = cal_sched["dels_by_wave"][wi]
-            for h_e, r_e, t_e in dels:
-                m_cal.stream_delete(h_e, r_e, t_e, update_grid_op=False)
-            m_cal.inductive_project(N, ins, disjoint_graph=False, remap_velocity_ops=False, seed=100 + wi)
+            ins, dels = cal_sched["edges_by_wave"][wi], cal_sched["dels_by_wave"][wi]
+            _apply_wave_arrival(m_cal, N, ins, dels, 100 + wi)
             dk = m_cal.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"]
             st = _wave_edge_stats(ins, deg0_cal)
             if is_sh:
@@ -1038,8 +1058,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
         tau_tmass, tmass_hi = _cal_thresh(b_tmass, s_tmass)
         tau_mmass, mmass_hi = _cal_thresh(b_mmass, s_mmass)
         del m_cal
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _clear_cuda()
 
         # Select best 3-wave periodic spacing on calibration [3,6,8] among uniform-stride candidates {[1,4,7],[2,5,8],[3,6,8]} -> [3,6,8] or [2,5,8]
         # To separate phase-tuned periodic from memorized template, allow stride-3 schedules {[1,4,7], [2,5,8]} vs template [3,6,8]
@@ -1058,36 +1077,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
             pol_list: Sequence[str],
             rot_idx: int = 0,
         ) -> Dict[str, Any]:
-            seen0 = sched["seen0_ents"]
-            deg0 = np.zeros(N, dtype=np.int64)
-            for h_e, _r_e, t_e in sched["edges_by_wave"][0]:
-                deg0[h_e] += 1
-                deg0[t_e] += 1
-
-            rng_q = np.random.default_rng(seed_val + 777)
-            ret_all = [e for e in test if e[0] in seen0 and e[2] in seen0]
-            ret_q = [ret_all[int(i)] for i in rng_q.choice(len(ret_all), size=800, replace=False)] if len(ret_all) > 800 else ret_all
-
-            active_run = set(seen0)
-            live_run = set(sched["edges_by_wave"][0])
-            w_meta: List[Dict[str, Any]] = []
-            for wi in range(1, 9):
-                ins = sched["edges_by_wave"][wi]
-                dels = sched["dels_by_wave"][wi]
-                w_ents = sched["waves_ents"][wi - 1]
-                active_run = active_run | w_ents
-                live_run = (live_run - set(dels)) | set(ins)
-                new_all = [e for e in test if (e[0] in active_run and e[2] in active_run) and (e[0] in w_ents or e[2] in w_ents)]
-                new_q = [new_all[int(i)] for i in rng_q.choice(len(new_all), size=800, replace=False)] if len(new_all) > 800 else new_all
-                arrived_vt = [e for e in (valid + test) if e[0] in active_run and e[2] in active_run]
-                known_act = build_filter_known(list(live_run), arrived_vt, [])
-                st = _wave_edge_stats(ins, deg0)
-                w_meta.append({
-                    "wave": wi, "is_shock": sched["wave_is_shock"][wi - 1],
-                    "ins": ins, "dels": dels, "active_ents": set(active_run),
-                    "new_q": new_q, "n_new_q": len(new_q), "n_old_q": len(ret_q),
-                    "known_act": known_act, **st,
-                })
+            ret_q, w_meta = _build_8wave_eval_pack(N, sched, valid, test, seed_val, include_deg0_stats=True)
 
             # Run dk & edge_count first so 2x2 rolesvel_* mirrors their EXACT refresh schedules; rotate remaining
             first_group = [p for p in ("roles_dk_residual_only", "roles_edge_count_thresh") if p in pol_list]
@@ -1102,21 +1092,15 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
 
             for pol in exec_order:
                 m = _restore_hpr_from_cpu(snap0_cpu)
-                adapt_s = 0.0
-                eval_s = 0.0
+                adapt_s, eval_s = 0.0, 0.0
                 w_new, w_old, w_nq, w_oq, w_adp = [], [], [], [], []
                 trigs: List[int] = []
                 for wm in w_meta:
                     wi = wm["wave"]
-                    mask_w = torch.zeros(N, dtype=torch.bool, device=m.device)
-                    mask_w[list(wm["active_ents"])] = True
-
-                    if torch.cuda.is_available():
-                        torch.cuda.synchronize()
+                    mask_w = _active_mask(N, wm["active_ents"], m.device)
+                    cuda_sync()
                     t0 = time.perf_counter()
-                    for h_e, r_e, t_e in wm["dels"]:
-                        m.stream_delete(h_e, r_e, t_e, update_grid_op=False)
-                    m.inductive_project(N, wm["ins"], disjoint_graph=False, remap_velocity_ops=False, seed=seed_val + wi)
+                    _apply_wave_arrival(m, N, wm["ins"], wm["dels"], seed_val + wi)
 
                     do_slow = False
                     fast_vel = pol.startswith("rolesvel_")
@@ -1152,8 +1136,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
                     if do_slow:
                         trigs.append(wi)
 
-                    if torch.cuda.is_available():
-                        torch.cuda.synchronize()
+                    cuda_sync()
                     dt_a = time.perf_counter() - t0
                     adapt_s += dt_a
                     w_adp.append(round(dt_a, 4))
@@ -1171,22 +1154,13 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
                 elif pol == "roles_edge_count_thresh":
                     ec_trigs_ref = set(trigs)
 
-                new_mac = float(np.mean(w_new))
-                old_mac = float(np.mean(w_old))
-                new_mic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
-                old_mic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
                 tp = len(set(trigs) & true_sh)
                 pr = tp / len(trigs) if trigs else 0.0
                 rc = tp / len(true_sh) if true_sh else 0.0
                 f1 = 2.0 * pr * rc / (pr + rc) if (pr + rc) > 0 else 0.0
 
                 pol_out[pol] = {
-                    "new_macro": round(new_mac, 5),
-                    "old_macro": round(old_mac, 5),
-                    "h_macro": round(_hmean(new_mac, old_mac), 5),
-                    "new_micro": round(new_mic, 5),
-                    "old_micro": round(old_mic, 5),
-                    "h_micro": round(_hmean(new_mic, old_mic), 5),
+                    **_summarize_wave_mrrs(w_new, w_old, w_nq, w_oq, decimals=5),
                     "final_old": round(w_old[-1], 5),
                     "n_triggers": len(trigs),
                     "triggered_waves": trigs,
@@ -1215,8 +1189,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
         m0_42 = HPRModel(N, M, cfg).fit(base_sched_42["edges_by_wave"][0], seed=42, consolidate_pc=True)
         snap0_42 = _snapshot_hpr_cpu(m0_42)
         del m0_42
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _clear_cuda()
 
         b1_pols = [
             "roles_dk_residual_only", "roles_edge_count_thresh", "roles_total_deg_mass_thresh",
@@ -1263,8 +1236,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
             m0_s = HPRModel(N, M, cfg).fit(sc_s["edges_by_wave"][0], seed=seed, consolidate_pc=True)
             snap0_s = _snapshot_hpr_cpu(m0_s)
             del m0_s
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _clear_cuda()
 
             res_s = _eval_policies_on_schedule(sc_s, snap0_s, seed, b2_pols, rot_idx=s_idx)
             b2_per_seed.append({"seed": seed, **res_s})
@@ -1284,8 +1256,7 @@ def run_part_b_permuted_budget_and_2x2() -> Dict[str, Any]:
                         "dk_wave_old": p_dk["wave_old_mrr"][wi - 1], "ec_wave_old": p_ec["wave_old_mrr"][wi - 1],
                     })
             del snap0_s
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _clear_cuda()
 
         agg_b2: Dict[str, Any] = {}
         print(f"  ==> [{name} Part B2 (5 Template-Free Permuted Seeds | Macro & Micro)]", flush=True)
@@ -1556,6 +1527,114 @@ def _run_anyburl_streaming_wave(
     }
 
 
+def _build_icews14_waves(
+    ice: Dict[str, Any],
+    *,
+    verbose: bool = True,
+) -> Tuple[List[Tuple[int, int, int]], Set[int], List[Dict[str, Any]]]:
+    """Build exact 8 chronological 23-day ICEWS14 waves (days 181..364) with zero future leakage."""
+    N = ice["N"]
+    first_seen = ice["first_seen"]
+    t0_full_edges = [k for k, d in first_seen.items() if d < 181]
+    t0_full_ents = {h for h, _r, t in t0_full_edges} | {t for h, _r, t in t0_full_edges}
+    test_items = [(k, d) for k, d in first_seen.items() if d >= 181]
+    deg_t0 = _degree_vector(N, t0_full_edges)
+
+    rng_ice = np.random.default_rng(42 + 2014)
+    live_edges = set(t0_full_edges)
+    active_ents = set(t0_full_ents)
+    prev_tail_edges: List[Tuple[int, int, int]] = []
+    waves_ice: List[Dict[str, Any]] = []
+
+    for wi in range(1, 9):
+        d0 = 181 + (wi - 1) * 23
+        d1 = 181 + wi * 23 if wi < 8 else 365
+        d_cut = d0 + int(0.8 * (d1 - d0))
+        sup_cur = prev_tail_edges + [k for k, d in test_items if d0 <= d < d_cut]
+        fut_cur = [k for k, d in test_items if d_cut <= d < d1]
+        prev_tail_edges = list(fut_cur)
+
+        new_ents_w = ({h for h, _r, t in sup_cur} | {t for h, _r, t in sup_cur}) - active_ents
+        active_ents = active_ents | new_ents_w
+        live_edges = live_edges | set(sup_cur)
+
+        q_new = [k for k in fut_cur if (k[0] in active_ents and k[2] in active_ents) and (k[0] not in t0_full_ents or k[2] not in t0_full_ents)]
+        q_old_all = [k for k in fut_cur if (k[0] in t0_full_ents and k[2] in t0_full_ents)]
+        q_old = _sample_capped(q_old_all, 800, rng_ice)
+        known_causal = build_filter_known(list(live_edges), fut_cur, [])
+
+        waves_ice.append({
+            "wave": wi, "day_start": d0, "day_cut": d_cut, "day_end": d1 - 1,
+            "sup_edges": sup_cur, "n_sup_edges": len(sup_cur), "n_new_ents": len(new_ents_w),
+            "new_ents_w": new_ents_w, "active_ents": set(active_ents),
+            "live_snapshot": list(live_edges),
+            "q_new": q_new, "q_old": q_old, "n_new_q": len(q_new), "n_old_q": len(q_old),
+            "q_new_sha256": _hash_edge_pool(q_new), "q_old_sha256": _hash_edge_pool(q_old),
+            "known_causal": known_causal, "deg_live": _degree_vector(N, list(live_edges)),
+            **_wave_edge_stats(sup_cur, deg_t0),
+        })
+        if verbose:
+            print(f"    Wave {wi} (days {d0}..{d1-1}): sup={len(sup_cur)}, new_ents={len(new_ents_w)}, q_new={len(q_new)}, q_old={len(q_old)}", flush=True)
+    return t0_full_edges, t0_full_ents, waves_ice
+
+
+def _run_anyburl_icews14_suite(
+    t0_full_edges: Sequence[Tuple[int, int, int]],
+    waves_ice: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Run official AnyBURL-23-1x (Frozen @ t=0 & Periodic Re-Mine @ waves 2,5,8) on ICEWS14 waves."""
+    jar_path = ensure_anyburl_jar()
+    ab_root = Path(tempfile.mkdtemp(prefix="icews14_anyburl_"))
+    base_rules = ab_root / "rules_t0.txt"
+    t0_mine = _run_anyburl_streaming_wave(
+        jar_path, ab_root / "mine_t0", t0_full_edges, waves_ice[0]["q_new"][:5],
+        waves_ice[0]["known_causal"], waves_ice[0]["active_ents"], rules_path=base_rules, remine_sec=30, workers=8,
+    )
+    ext_results: Dict[str, Any] = {
+        "q_new_sha256_per_wave": [w["q_new_sha256"] for w in waves_ice],
+        "q_old_sha256_per_wave": [w["q_old_sha256"] for w in waves_ice],
+    }
+    for ab_mode in ("anyburl_frozen_t0", "anyburl_periodic_remine_258"):
+        cur_rules = ab_root / f"rules_{ab_mode}.txt"
+        cur_rules.write_bytes(base_rules.read_bytes())
+        w_new, w_old, w_nq, w_oq = [], [], [], []
+        tot_learn, tot_apply = 0.0, 0.0
+        for wi_d in waves_ice:
+            wi = wi_d["wave"]
+            rem_s = 15 if (ab_mode == "anyburl_periodic_remine_258" and wi in (2, 5, 8)) else 0
+            wd = ab_root / f"{ab_mode}_w{wi}"
+            rn = _run_anyburl_streaming_wave(
+                jar_path, wd / "new", wi_d["live_snapshot"], wi_d["q_new"],
+                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=rem_s, workers=8,
+            )
+            ro = _run_anyburl_streaming_wave(
+                jar_path, wd / "old", wi_d["live_snapshot"], wi_d["q_old"],
+                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=0, workers=8,
+            )
+            tot_learn += rn["learn_sec"]
+            tot_apply += rn["apply_sec"] + ro["apply_sec"]
+            w_new.append(round(rn["tail_mrr"], 5))
+            w_old.append(round(ro["tail_mrr"], 5))
+            w_nq.append(wi_d["n_new_q"])
+            w_oq.append(wi_d["n_old_q"])
+        summ = _summarize_wave_mrrs(w_new, w_old, w_nq, w_oq, decimals=4)
+        ext_results[ab_mode] = {
+            **summ,
+            "stream_remine_sec": round(tot_learn, 2),
+            "stream_apply_sec": round(tot_apply, 2),
+            "total_stream_sec": round(tot_learn + tot_apply, 2),
+            "t0_mine_sec": round(t0_mine["learn_sec"], 2),
+            "wave_new_mrr": w_new,
+            "wave_old_mrr": w_old,
+        }
+        print(
+            f"    [ICEWS14 EXT {ab_mode:28s}] Mac(N={summ['new_macro']:.4f}, O={summ['old_macro']:.4f}, H={summ['h_macro']:.4f}) | "
+            f"Mic(N={summ['new_micro']:.4f}, O={summ['old_micro']:.4f}, H={summ['h_micro']:.4f}) | Remine={tot_learn:.1f}s Apply={tot_apply:.1f}s",
+            flush=True,
+        )
+    return ext_results
+
+
 def run_part_c_icews14_chronological() -> Dict[str, Any]:
     print("\n=== PART C: Real Chronologically Timestamped ICEWS14 + External Streaming Baselines ===", flush=True)
     ice = _load_pinned_icews14()
@@ -1564,18 +1643,14 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
 
     base_cal_edges = [k for k, d in first_seen.items() if d < 120]
     cal_items = [(k, d) for k, d in first_seen.items() if 120 <= d < 181]
-    test_items = [(k, d) for k, d in first_seen.items() if d >= 181]
 
     cfg = HPRConfig(grid_dim=192)
     print(f"  [ICEWS14] N={N}, M={M}, cal_base(days 0..119)={len(base_cal_edges)}, cal(120..180)={len(cal_items)}", flush=True)
 
-    # 1. Strictly causal chronological calibration on days 120..180 (3 natural ~20-day windows matching test 23-day scale!)
+    # 1. Strictly causal chronological calibration on days 120..180 (3 natural ~20-day windows)
     m_cal = HPRModel(N, M, cfg).fit(base_cal_edges, seed=42, consolidate_pc=False)
     cal_dk_vals, cal_ec_vals, cal_tmass_vals = [], [], []
-    deg0 = np.zeros(N, dtype=np.int64)
-    for h_e, _r_e, t_e in base_cal_edges:
-        deg0[h_e] += 1
-        deg0[t_e] += 1
+    deg0 = _degree_vector(N, base_cal_edges)
     for cw in range(3):
         d0 = 120 + cw * 20
         d1 = 181 if cw == 2 else (d0 + 20)
@@ -1588,17 +1663,13 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
         cal_dk_vals.append(dk)
         cal_ec_vals.append(st["n_edges"])
         cal_tmass_vals.append(st["total_deg_mass"])
-        # Consolidate on middle window to measure single-window fresh drift cleanly
         if cw == 1:
             m_cal.ca1_ec.fit(seed=100 + cw, compute_velocity_ops=True)
         else:
             m_cal.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
     del m_cal
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    _clear_cuda()
 
-    # Scale-matched chronological thresholds (ZERO test labels!):
-    # tau_dk = 1.15 * median single-window drift (triggers after ~2 natural waves of accumulated drift)
     tau_dk = float(np.median(cal_dk_vals)) * 1.15
     tau_cum_ec = int(round(float(np.mean(cal_ec_vals)) * 1.85))
     tau_cum_tmass = float(np.mean(cal_tmass_vals)) * 1.85
@@ -1608,76 +1679,17 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
         flush=True,
     )
 
-    # 3. Build the 8 natural 23-day chronological waves (days 181..364)
-    # Note: first ingest cal days 150..180 into live graph BEFORE day 181, or start directly at day 181 with days 0..180 as t=0!
-    # Even cleaner & 100% causally continuous: ingest cal days 150..180 cleanly into t=0 base BEFORE testing waves 1..8?
-    # Wait: if we keep t=0 = days 0..149 and treat days 150..180 as pre-test history absorbed before wave 1 (or keep t=0=0..149 and absorb 150..180 right at base),
-    # better: fit m_base on days 0..180 (using ONLY 0..149->150..180 for threshold calibration, zero test leakage!), then stream days 181..364 in 8 contiguous 23-day waves!
-    t0_full_edges = [k for k, d in first_seen.items() if d < 181]
-    t0_full_ents = set(h for h, _r, t in t0_full_edges) | set(t for h, _r, t in t0_full_edges)
-    deg_t0 = np.zeros(N, dtype=np.int64)
-    for h_e, _r_e, t_e in t0_full_edges:
-        deg_t0[h_e] += 1
-        deg_t0[t_e] += 1
-
+    # 2. Fit t=0 base on days 0..180 and build the 8 natural 23-day waves (days 181..364)
+    t0_full_edges, t0_full_ents, waves_ice = _build_icews14_waves(ice, verbose=True)
     m_base = HPRModel(N, M, cfg).fit(t0_full_edges, seed=42, consolidate_pc=True)
     snap_base = _snapshot_hpr_cpu(m_base)
     del m_base
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    _clear_cuda()
 
-    rng_ice = np.random.default_rng(42 + 2014)
-    live_edges = set(t0_full_edges)
-    active_ents = set(t0_full_ents)
-    prev_tail_edges: List[Tuple[int, int, int]] = []
-    waves_ice: List[Dict[str, Any]] = []
-
-    for wi in range(1, 9):
-        d0 = 181 + (wi - 1) * 23
-        d1 = 181 + wi * 23 if wi < 8 else 365
-        d_cut = d0 + int(0.8 * (d1 - d0))
-        # Causally absorb previous wave's held-out last-5-days edges + current wave's first 18 days
-        sup_cur = prev_tail_edges + [k for k, d in test_items if d0 <= d < d_cut]
-        fut_cur = [k for k, d in test_items if d_cut <= d < d1]
-        prev_tail_edges = list(fut_cur)
-
-        new_ents_w = (set(h for h, _r, t in sup_cur) | set(t for h, _r, t in sup_cur)) - active_ents
-        active_ents = active_ents | new_ents_w
-        live_edges = live_edges | set(sup_cur)
-
-        # Strictly future unseen queries in days [d_cut, d1)
-        q_new = [k for k in fut_cur if (k[0] in active_ents and k[2] in active_ents) and (k[0] not in t0_full_ents or k[2] not in t0_full_ents)]
-        q_old_all = [k for k in fut_cur if (k[0] in t0_full_ents and k[2] in t0_full_ents)]
-        q_old = [q_old_all[int(i)] for i in rng_ice.choice(len(q_old_all), size=800, replace=False)] if len(q_old_all) > 800 else q_old_all
-
-        # Strictly causal arrived truth filter (everything up to day d1 - 1)
-        known_causal = build_filter_known(list(live_edges), fut_cur, [])
-        deg_live = np.zeros(N, dtype=np.int64)
-        for h_e, _r_e, t_e in live_edges:
-            deg_live[h_e] += 1
-            deg_live[t_e] += 1
-        st = _wave_edge_stats(sup_cur, deg_t0)
-        waves_ice.append({
-            "wave": wi, "day_start": d0, "day_cut": d_cut, "day_end": d1 - 1,
-            "sup_edges": sup_cur, "n_sup_edges": len(sup_cur), "n_new_ents": len(new_ents_w),
-            "new_ents_w": new_ents_w, "active_ents": set(active_ents),
-            "live_snapshot": list(live_edges),
-            "q_new": q_new, "q_old": q_old, "n_new_q": len(q_new), "n_old_q": len(q_old),
-            "q_new_sha256": _hash_edge_pool(q_new), "q_old_sha256": _hash_edge_pool(q_old),
-            "known_causal": known_causal, "deg_live": deg_live, **st,
-        })
-        print(f"    Wave {wi} (days {d0}..{d1-1}): sup={len(sup_cur)}, new_ents={len(new_ents_w)}, q_new={len(q_new)}, q_old={len(q_old)}", flush=True)
-
-    # 4. Run ALL HPR Dual-Timescale policies + HPR-DiscreteOnly (NSR-equiv) on ICEWS14
+    # 3. Run ALL HPR Dual-Timescale policies + HPR-DiscreteOnly (NSR-equiv) on ICEWS14
     hpr_pols = [
-        "roles_always",
-        "roles_never",
-        "fast_both_fixed_basis",
-        "roles_periodic_3",
-        "roles_edge_count_cum",
-        "roles_deg_mass_cum",
-        "roles_dk_residual_only",
-        "hpr_discrete_only_nsr_equiv",
+        "roles_always", "roles_never", "fast_both_fixed_basis", "roles_periodic_3",
+        "roles_edge_count_cum", "roles_deg_mass_cum", "roles_dk_residual_only", "hpr_discrete_only_nsr_equiv",
     ]
     pol_results: Dict[str, Any] = {}
     for pol in hpr_pols:
@@ -1690,51 +1702,36 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
 
         for wi_d in waves_ice:
             wi = wi_d["wave"]
-            mask_w = torch.zeros(N, dtype=torch.bool, device=m.device)
-            mask_w[list(wi_d["active_ents"])] = True
-            if torch.cuda.is_available():
-                torch.cuda.synchronize()
+            mask_w = _active_mask(N, wi_d["active_ents"], m.device)
+            cuda_sync()
             t0 = time.perf_counter()
             m.inductive_project(N, wi_d["sup_edges"], disjoint_graph=False, remap_velocity_ops=False, seed=42 + wi)
             cum_e += wi_d["n_sup_edges"]
             cum_m += wi_d["total_deg_mass"]
 
             if pol == "hpr_discrete_only_nsr_equiv":
-                pass  # CA3 already updated by inductive_project; zero continuous map refresh
-            elif pol == "roles_always":
-                m.ca1_ec.fit(seed=42 + wi, compute_velocity_ops=True)
-                trigs.append(wi)
-            elif pol == "roles_never":
-                m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
-            elif pol == "fast_both_fixed_basis":
-                m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=True)
-            elif pol == "roles_periodic_3":
-                if wi in (2, 5, 8):
-                    m.ca1_ec.fit(seed=42 + wi, compute_velocity_ops=True)
-                    trigs.append(wi)
-                else:
-                    m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
-            elif pol == "roles_edge_count_cum":
-                if cum_e >= tau_cum_ec:
-                    m.ca1_ec.fit(seed=42 + wi, compute_velocity_ops=True)
-                    trigs.append(wi)
-                    cum_e = 0
-                else:
-                    m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
-            elif pol == "roles_deg_mass_cum":
-                if cum_m >= tau_cum_tmass:
-                    m.ca1_ec.fit(seed=42 + wi, compute_velocity_ops=True)
-                    trigs.append(wi)
-                    cum_m = 0.0
-                else:
-                    m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=False)
+                pass
             elif pol == "roles_dk_residual_only":
-                dt = m.ca1_ec.dual_timescale_step(residual_threshold=tau_dk, seed=42 + wi)
-                if dt["consolidated"]:
+                if m.ca1_ec.dual_timescale_step(residual_threshold=tau_dk, seed=42 + wi)["consolidated"]:
                     trigs.append(wi)
+            else:
+                do_slow = (
+                    pol == "roles_always"
+                    or (pol == "roles_periodic_3" and wi in (2, 5, 8))
+                    or (pol == "roles_edge_count_cum" and cum_e >= tau_cum_ec)
+                    or (pol == "roles_deg_mass_cum" and cum_m >= tau_cum_tmass)
+                )
+                if do_slow:
+                    m.ca1_ec.fit(seed=42 + wi, compute_velocity_ops=True)
+                    trigs.append(wi)
+                    if pol == "roles_edge_count_cum":
+                        cum_e = 0
+                    elif pol == "roles_deg_mass_cum":
+                        cum_m = 0.0
+                else:
+                    m.ca1_ec.refresh_fast_plasticity(update_roles=True, update_velocity=(pol == "fast_both_fixed_basis"))
 
-            if torch.cuda.is_available():
-                torch.cuda.synchronize()
+            cuda_sync()
             da = time.perf_counter() - t0
             adapt_s += da
             w_adp.append(round(da, 4))
@@ -1747,108 +1744,51 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
             w_nq.append(wi_d["n_new_q"])
             w_oq.append(wi_d["n_old_q"])
 
-        nm, om = float(np.mean(w_new)), float(np.mean(w_old))
-        nmic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
-        omic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
+        summ = _summarize_wave_mrrs(w_new, w_old, w_nq, w_oq, decimals=4)
         pol_results[pol] = {
-            "new_macro": round(nm, 4), "old_macro": round(om, 4), "h_macro": round(_hmean(nm, om), 4),
-            "new_micro": round(nmic, 4), "old_micro": round(omic, 4), "h_micro": round(_hmean(nmic, omic), 4),
+            **summ,
             "n_triggers": len(trigs), "triggered_waves": trigs,
             "adapt_sec": round(adapt_s, 3), "eval_sec": round(eval_s, 3), "total_sec": round(adapt_s + eval_s, 3),
             "wave_new_mrr": w_new, "wave_old_mrr": w_old, "wave_adapt_sec": w_adp,
         }
         print(
-            f"    [ICEWS14 {pol:28s}] Mac(N={nm:.4f}, O={om:.4f}, H={_hmean(nm,om):.4f}) | "
-            f"Mic(N={nmic:.4f}, O={omic:.4f}, H={_hmean(nmic,omic):.4f}) | Tr={len(trigs)} {trigs} | Adp={adapt_s:.2f}s Tot={adapt_s+eval_s:.2f}s",
+            f"    [ICEWS14 {pol:28s}] Mac(N={summ['new_macro']:.4f}, O={summ['old_macro']:.4f}, H={summ['h_macro']:.4f}) | "
+            f"Mic(N={summ['new_micro']:.4f}, O={summ['old_micro']:.4f}, H={summ['h_micro']:.4f}) | Tr={len(trigs)} {trigs} | Adp={adapt_s:.2f}s Tot={adapt_s+eval_s:.2f}s",
             flush=True,
         )
         del m
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _clear_cuda()
 
-    # 5. External Streaming Baselines: Official AnyBURL-23-1x (Frozen @ t=0 & Periodic-Remine @ waves 2,5,8)!
-    ext_results: Dict[str, Any] = {}
+    # 4. External Streaming Baselines: Official AnyBURL-23-1x
     try:
-        jar_path = ensure_anyburl_jar()
-        ab_root = Path(tempfile.mkdtemp(prefix="icews14_anyburl_"))
-        base_rules = ab_root / "rules_t0.txt"
-        # Mine t=0 rules once (30s) strictly on t0_full_edges (days 0..180)
-        _ = _run_anyburl_streaming_wave(
-            jar_path, ab_root / "mine_t0", t0_full_edges, waves_ice[0]["q_new"][:5],
-            waves_ice[0]["known_causal"], waves_ice[0]["active_ents"], rules_path=base_rules, remine_sec=30, workers=8,
-        )
-        for ab_mode in ("anyburl_frozen_t0", "anyburl_periodic_remine_258"):
-            cur_rules = ab_root / f"rules_{ab_mode}.txt"
-            cur_rules.write_bytes(base_rules.read_bytes())
-            w_new, w_old, w_nq, w_oq = [], [], [], []
-            tot_learn, tot_apply = 0.0, 0.0
-            for wi_d in waves_ice:
-                wi = wi_d["wave"]
-                rem_s = 15 if (ab_mode == "anyburl_periodic_remine_258" and wi in (2, 5, 8)) else 0
-                wd = ab_root / f"{ab_mode}_w{wi}"
-                rn = _run_anyburl_streaming_wave(
-                    jar_path, wd / "new", wi_d["live_snapshot"], wi_d["q_new"],
-                    wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=rem_s, workers=8,
-                )
-                ro = _run_anyburl_streaming_wave(
-                    jar_path, wd / "old", wi_d["live_snapshot"], wi_d["q_old"],
-                    wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=0, workers=8,
-                )
-                tot_learn += rn["learn_sec"]
-                tot_apply += rn["apply_sec"] + ro["apply_sec"]
-                w_new.append(round(rn["tail_mrr"], 5))
-                w_old.append(round(ro["tail_mrr"], 5))
-                w_nq.append(wi_d["n_new_q"])
-                w_oq.append(wi_d["n_old_q"])
-            nm, om = float(np.mean(w_new)), float(np.mean(w_old))
-            nmic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
-            omic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
-            ext_results[ab_mode] = {
-                "new_macro": round(nm, 4), "old_macro": round(om, 4), "h_macro": round(_hmean(nm, om), 4),
-                "new_micro": round(nmic, 4), "old_micro": round(omic, 4), "h_micro": round(_hmean(nmic, omic), 4),
-                "stream_remine_sec": round(tot_learn, 2), "stream_apply_sec": round(tot_apply, 2),
-                "total_stream_sec": round(tot_learn + tot_apply, 2),
-                "t0_mine_sec": 30.0,
-                "wave_new_mrr": w_new, "wave_old_mrr": w_old,
-            }
-            print(
-                f"    [ICEWS14 EXT {ab_mode:24s}] Mac(N={nm:.4f}, O={om:.4f}, H={_hmean(nm,om):.4f}) | "
-                f"Mic(N={nmic:.4f}, O={omic:.4f}, H={_hmean(nmic,omic):.4f}) | Remine={tot_learn:.1f}s Apply={tot_apply:.1f}s",
-                flush=True,
-            )
+        ext_results = _run_anyburl_icews14_suite(t0_full_edges, waves_ice)
     except Exception as exc:
         print(f"    [ICEWS14 WARN] AnyBURL external baseline failed: {exc}", flush=True)
-        ext_results["anyburl_error"] = str(exc)
+        ext_results = {"anyburl_error": str(exc)}
 
-    # 6. Same-State Counterfactual (Slow - Fast, horizons 0/+1/+2 + 2x2 channel & degree dissection) on ICEWS14!
+    # 5. Same-State Counterfactual & Mechanism Dissection across all 8 natural waves
     print("  [ICEWS14] Running Same-State Counterfactual & Mechanism Dissection across all 8 natural waves...", flush=True)
     m_cf = _restore_hpr_from_cpu(snap_base)
     ice_cf_waves: List[Dict[str, Any]] = []
     ice_strats: List[Dict[str, Any]] = []
-    for w_idx, wi_d in enumerate(waves_ice):
+    for wi_d in waves_ice:
         wi = wi_d["wave"]
-        mask_w = torch.zeros(N, dtype=torch.bool, device=m_cf.device)
-        mask_w[list(wi_d["active_ents"])] = True
+        mask_w = _active_mask(N, wi_d["active_ents"], m_cf.device)
         m_cf.inductive_project(N, wi_d["sup_edges"], disjoint_graph=False, remap_velocity_ops=False, seed=42 + wi)
         dk_r = float(m_cf.ca1_ec.compute_spectral_drift_residual()["delta_subspace_residual_fro"])
         take_slow = dk_r > tau_dk
-        snap_pre = _snapshot_hpr_cpu(m_cf)
 
-        ca1_f = _clone_ca1_only(m_cf)
-        ca1_s = _clone_ca1_only(m_cf)
-        ca1_fv = _clone_ca1_only(m_cf)
+        ca1_f, ca1_s, ca1_fv = _clone_ca1_only(m_cf), _clone_ca1_only(m_cf), _clone_ca1_only(m_cf)
         t_f = ca1_f.refresh_fast_plasticity(update_roles=True, update_velocity=False)
         t0_s = time.perf_counter()
         ca1_s.fit(seed=42 + wi, compute_velocity_ops=True)
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         t_s = time.perf_counter() - t0_s
         t_fv = ca1_fv.refresh_fast_plasticity(update_roles=True, update_velocity=True)
 
         dn = _eval_exact_2x2_mechanistic_dissection(m_cf, ca1_f, ca1_s, ca1_fv, wi_d["q_new"], mask_w, wi_d["known_causal"])
         do = _eval_exact_2x2_mechanistic_dissection(m_cf, ca1_f, ca1_s, ca1_fv, wi_d["q_old"], mask_w, wi_d["known_causal"])
-        st_n = _stratify_new_queries(wi_d["q_new"], dn, wi_d["deg_live"], wi_d["new_ents_w"])
-        ice_strats.append(st_n)
+        ice_strats.append(_stratify_new_queries(wi_d["q_new"], dn, wi_d["deg_live"], wi_d["new_ents_w"]))
         fn0, sn0 = float(np.mean(dn["rr_00"])), float(np.mean(dn["rr_11"]))
         fo0, so0 = float(np.mean(do["rr_00"])), float(np.mean(do["rr_11"]))
         ice_cf_waves.append({
@@ -1864,11 +1804,10 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
             "t_fast_sec": round(t_f, 4), "t_slow_sec": round(t_s, 4), "t_fastvel_sec": round(t_fv, 4),
         })
         _attach_ca1(m_cf, ca1_s if take_slow else ca1_f)
-        del snap_pre, ca1_fv
+        del ca1_fv
 
     del m_cf, snap_base
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    _clear_cuda()
 
     return {
         "dataset": "ICEWS14",
@@ -1889,12 +1828,10 @@ def run_part_c_icews14_chronological() -> Dict[str, Any]:
         "hpr_policies": pol_results,
         "external_baselines": ext_results,
         "counterfactual_8waves": {
-            "mean_delta_new_slow_fast": round(float(np.mean([r["delta_new_slow_fast"] for r in ice_cf_waves])), 5),
-            "mean_delta_old_slow_fast": round(float(np.mean([r["delta_old_slow_fast"] for r in ice_cf_waves])), 5),
-            "mean_delta_hw_slow_fast": round(float(np.mean([r["delta_hw_slow_fast"] for r in ice_cf_waves])), 5),
-            "mean_delta_new_grid_swap": round(float(np.mean([r["delta_new_grid_swap"] for r in ice_cf_waves])), 5),
-            "mean_delta_new_sr_swap": round(float(np.mean([r["delta_new_sr_swap"] for r in ice_cf_waves])), 5),
-            "mean_delta_new_fastvel_fast": round(float(np.mean([r["delta_new_fastvel_fast"] for r in ice_cf_waves])), 5),
+            **{f"mean_{mk}": round(float(np.mean([r[mk] for r in ice_cf_waves])), 5) for mk in (
+                "delta_new_slow_fast", "delta_old_slow_fast", "delta_hw_slow_fast",
+                "delta_new_grid_swap", "delta_new_sr_swap", "delta_new_fastvel_fast",
+            )},
             "stratification_new_queries": {
                 "by_deg_bucket": _agg_strat_across_waves(ice_strats, "by_deg_bucket"),
                 "by_query_type": _agg_strat_across_waves(ice_strats, "by_query_type"),
@@ -1913,48 +1850,28 @@ def run_part_d_deterministic_replay() -> Dict[str, Any]:
     data = load_dataset("FB15K-237", None)
     N, M = data["N"], data["M"]
     train = list(dict.fromkeys(data["train"]))
-    valid = list(data["valid"])
-    test = list(data["test"])
     cfg = HPRConfig(grid_dim=192)
     sched = _make_8wave_heterogeneous_schedule(N, train, seed=42)
-    seen0 = sched["seen0_ents"]
-    rng_q = np.random.default_rng(42 + 777)
-    ret_all = [e for e in test if e[0] in seen0 and e[2] in seen0]
-    ret_q = [ret_all[int(i)] for i in rng_q.choice(len(ret_all), size=800, replace=False)]
+    ret_q, wave_pack = _build_8wave_eval_pack(N, sched, data["valid"], data["test"], 42)
+    q_hashes = [{"wave": w["wave"], "n_new_q": w["n_new_q"], "new_q_sha256": _hash_edge_pool(w["new_q"])} for w in wave_pack]
 
     runs = []
-    q_hashes = []
-    for rep in range(2):
+    for _rep in range(2):
         m = HPRModel(N, M, cfg).fit(sched["edges_by_wave"][0], seed=42, consolidate_pc=True)
-        act = set(seen0)
-        live = set(sched["edges_by_wave"][0])
-        rng_r = np.random.default_rng(42 + 777)
-        _ = rng_r.choice(len(ret_all), size=800, replace=False)  # align RNG identically
         w_new, w_old, w_dk = [], [], []
-        for wi in range(1, 9):
-            ins, dels, we = sched["edges_by_wave"][wi], sched["dels_by_wave"][wi], sched["waves_ents"][wi - 1]
-            act = act | we
-            live = (live - set(dels)) | set(ins)
-            na = [e for e in test if (e[0] in act and e[2] in act) and (e[0] in we or e[2] in we)]
-            nq = [na[int(i)] for i in rng_r.choice(len(na), size=800, replace=False)] if len(na) > 800 else na
-            if rep == 0:
-                q_hashes.append({"wave": wi, "n_new_q": len(nq), "new_q_sha256": _hash_edge_pool(nq)})
-            ka = build_filter_known(list(live), [e for e in (valid + test) if e[0] in act and e[2] in act], [])
-            mask = torch.zeros(N, dtype=torch.bool, device=m.device)
-            mask[list(act)] = True
-            for h_e, r_e, t_e in dels:
-                m.stream_delete(h_e, r_e, t_e, update_grid_op=False)
-            m.inductive_project(N, ins, disjoint_graph=False, remap_velocity_ops=False, seed=42 + wi)
+        for wp in wave_pack:
+            wi = wp["wave"]
+            mask = _active_mask(N, wp["active_ents"], m.device)
+            _apply_wave_arrival(m, N, wp["ins"], wp["dels"], 42 + wi)
             dt = m.ca1_ec.dual_timescale_step(residual_threshold=0.02813, seed=42 + wi)
-            rr_n, _ = _eval_strict_online_per_query(m, nq, mask, ka)
-            rr_o, _ = _eval_strict_online_per_query(m, ret_q, mask, ka)
+            rr_n, _ = _eval_strict_online_per_query(m, wp["new_q"], mask, wp["known_act"])
+            rr_o, _ = _eval_strict_online_per_query(m, ret_q, mask, wp["known_act"])
             w_new.append(float(np.mean(rr_n)))
             w_old.append(float(np.mean(rr_o)))
             w_dk.append(float(dt["delta_subspace_residual_fro"]))
         runs.append({"wave_new": w_new, "wave_old": w_old, "wave_dk": w_dk})
         del m
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _clear_cuda()
 
     max_diff_new = float(np.max(np.abs(np.asarray(runs[0]["wave_new"]) - np.asarray(runs[1]["wave_new"]))))
     max_diff_old = float(np.max(np.abs(np.asarray(runs[0]["wave_old"]) - np.asarray(runs[1]["wave_old"]))))
@@ -1979,87 +1896,8 @@ def run_part_d_deterministic_replay() -> Dict[str, Any]:
 def run_part_c_anyburl_only() -> Dict[str, Any]:
     """Run ONLY the external AnyBURL-23-1x streaming baselines on identical ICEWS14 waves & queries."""
     print("\n=== PART C (External AnyBURL-23-1x Patch): Identical ICEWS14 Chronological Waves ===", flush=True)
-    ice = _load_pinned_icews14()
-    N = ice["N"]
-    first_seen = ice["first_seen"]
-    t0_full_edges = [k for k, d in first_seen.items() if d < 181]
-    t0_full_ents = set(h for h, _r, t in t0_full_edges) | set(t for h, _r, t in t0_full_edges)
-    test_items = [(k, d) for k, d in first_seen.items() if d >= 181]
-
-    rng_ice = np.random.default_rng(42 + 2014)
-    live_edges = set(t0_full_edges)
-    active_ents = set(t0_full_ents)
-    prev_tail_edges: List[Tuple[int, int, int]] = []
-    waves_ice: List[Dict[str, Any]] = []
-    for wi in range(1, 9):
-        d0 = 181 + (wi - 1) * 23
-        d1 = 181 + wi * 23 if wi < 8 else 365
-        d_cut = d0 + int(0.8 * (d1 - d0))
-        sup_cur = prev_tail_edges + [k for k, d in test_items if d0 <= d < d_cut]
-        fut_cur = [k for k, d in test_items if d_cut <= d < d1]
-        prev_tail_edges = list(fut_cur)
-        new_ents_w = (set(h for h, _r, t in sup_cur) | set(t for h, _r, t in sup_cur)) - active_ents
-        active_ents = active_ents | new_ents_w
-        live_edges = live_edges | set(sup_cur)
-        q_new = [k for k in fut_cur if (k[0] in active_ents and k[2] in active_ents) and (k[0] not in t0_full_ents or k[2] not in t0_full_ents)]
-        q_old_all = [k for k in fut_cur if (k[0] in t0_full_ents and k[2] in t0_full_ents)]
-        q_old = [q_old_all[int(i)] for i in rng_ice.choice(len(q_old_all), size=800, replace=False)] if len(q_old_all) > 800 else q_old_all
-        known_causal = build_filter_known(list(live_edges), fut_cur, [])
-        waves_ice.append({
-            "wave": wi, "active_ents": set(active_ents), "live_snapshot": list(live_edges),
-            "q_new": q_new, "q_old": q_old, "n_new_q": len(q_new), "n_old_q": len(q_old),
-            "q_new_sha256": _hash_edge_pool(q_new), "q_old_sha256": _hash_edge_pool(q_old),
-            "known_causal": known_causal,
-        })
-
-    jar_path = ensure_anyburl_jar()
-    ab_root = Path(tempfile.mkdtemp(prefix="icews14_anyburl_"))
-    base_rules = ab_root / "rules_t0.txt"
-    t0_mine = _run_anyburl_streaming_wave(
-        jar_path, ab_root / "mine_t0", t0_full_edges, waves_ice[0]["q_new"][:5],
-        waves_ice[0]["known_causal"], waves_ice[0]["active_ents"], rules_path=base_rules, remine_sec=30, workers=8,
-    )
-    ext_results: Dict[str, Any] = {"q_new_sha256_per_wave": [w["q_new_sha256"] for w in waves_ice], "q_old_sha256_per_wave": [w["q_old_sha256"] for w in waves_ice]}
-    for ab_mode in ("anyburl_frozen_t0", "anyburl_periodic_remine_258"):
-        cur_rules = ab_root / f"rules_{ab_mode}.txt"
-        cur_rules.write_bytes(base_rules.read_bytes())
-        w_new, w_old, w_nq, w_oq = [], [], [], []
-        tot_learn, tot_apply = 0.0, 0.0
-        for wi_d in waves_ice:
-            wi = wi_d["wave"]
-            rem_s = 15 if (ab_mode == "anyburl_periodic_remine_258" and wi in (2, 5, 8)) else 0
-            wd = ab_root / f"{ab_mode}_w{wi}"
-            rn = _run_anyburl_streaming_wave(
-                jar_path, wd / "new", wi_d["live_snapshot"], wi_d["q_new"],
-                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=rem_s, workers=8,
-            )
-            ro = _run_anyburl_streaming_wave(
-                jar_path, wd / "old", wi_d["live_snapshot"], wi_d["q_old"],
-                wi_d["known_causal"], wi_d["active_ents"], rules_path=cur_rules, remine_sec=0, workers=8,
-            )
-            tot_learn += rn["learn_sec"]
-            tot_apply += rn["apply_sec"] + ro["apply_sec"]
-            w_new.append(round(rn["tail_mrr"], 5))
-            w_old.append(round(ro["tail_mrr"], 5))
-            w_nq.append(wi_d["n_new_q"])
-            w_oq.append(wi_d["n_old_q"])
-        nm, om = float(np.mean(w_new)), float(np.mean(w_old))
-        nmic = float(np.sum(np.asarray(w_new) * np.asarray(w_nq)) / max(1, sum(w_nq)))
-        omic = float(np.sum(np.asarray(w_old) * np.asarray(w_oq)) / max(1, sum(w_oq)))
-        ext_results[ab_mode] = {
-            "new_macro": round(nm, 4), "old_macro": round(om, 4), "h_macro": round(_hmean(nm, om), 4),
-            "new_micro": round(nmic, 4), "old_micro": round(omic, 4), "h_micro": round(_hmean(nmic, omic), 4),
-            "stream_remine_sec": round(tot_learn, 2), "stream_apply_sec": round(tot_apply, 2),
-            "total_stream_sec": round(tot_learn + tot_apply, 2),
-            "t0_mine_sec": round(t0_mine["learn_sec"], 2),
-            "wave_new_mrr": w_new, "wave_old_mrr": w_old,
-        }
-        print(
-            f"    [ICEWS14 EXT {ab_mode:28s}] Mac(N={nm:.4f}, O={om:.4f}, H={_hmean(nm,om):.4f}) | "
-            f"Mic(N={nmic:.4f}, O={omic:.4f}, H={_hmean(nmic,omic):.4f}) | Remine={tot_learn:.1f}s Apply={tot_apply:.1f}s",
-            flush=True,
-        )
-    return ext_results
+    t0_full_edges, _, waves_ice = _build_icews14_waves(_load_pinned_icews14(), verbose=False)
+    return _run_anyburl_icews14_suite(t0_full_edges, waves_ice)
 
 
 def main() -> None:

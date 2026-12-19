@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 import numpy as np
 import torch
 
+from ._ops import cuda_sync, filtered_ranks_batch
 from .ca1_ec_map import CA1ECPredictiveMap
 from .ca3_memory import CA3AssociativeMemory, Triple
 from .config import HPRConfig
@@ -37,8 +38,7 @@ class HPRModel:
         self.timing: Dict[str, float] = {}
 
     def _sync(self) -> None:
-        if self.device.type == "cuda":
-            torch.cuda.synchronize(self.device)
+        cuda_sync(self.device)
 
     # ------------------------------------------------------------------
     # 1. End-to-End Zero-Backprop Local Training Pipeline
@@ -281,26 +281,8 @@ class HPRModel:
                 uncertainty_gate=uncertainty_gate,
                 gate_strength=gate_strength,
             )  # [B, N]
-            bi = torch.arange(B, device=dev)
-            tgt = d_t[s0:s1]
-            t_scores = scores[bi, tgt].clone()
+            ranks[s0:s1], t_scores = filtered_ranks_batch(scores, te[s0:s1], d_t[s0:s1], all_true, N)
             covs[s0:s1] = (t_scores > 0.0).to(torch.float64).cpu().numpy()
-
-            # Mask all other known true tails for exact filtered evaluation
-            for j in range(B):
-                h_j = int(te[s0 + j, 0])
-                r_j = int(te[s0 + j, 1])
-                t_j = int(te[s0 + j, 2])
-                known = all_true.get((h_j, r_j))
-                if known:
-                    mask_ids = [int(x) for x in known if int(x) != t_j and int(x) < N]
-                    if mask_ids:
-                        scores[j, torch.tensor(mask_ids, dtype=torch.int64, device=dev)] = -1e9
-            scores[bi, tgt] = t_scores
-
-            gt = (scores > t_scores[:, None]).sum(dim=1).to(torch.float64)
-            eq = ((scores == t_scores[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
-            ranks[s0:s1] = (1.0 + gt + 0.5 * eq).cpu().numpy()
 
         self._sync()
         eval_sec = time.perf_counter() - t0

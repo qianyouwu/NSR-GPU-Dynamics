@@ -18,6 +18,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import torch
 
+from ._ops import expand_csr_ranges
 from .config import HPRConfig
 
 Triple = Tuple[int, int, int]
@@ -130,18 +131,13 @@ class CA3AssociativeMemory:
         if key not in self._triples_set:
             return False
         self._triples_set.remove(key)
-        s1 = self._out[h].get(r)
-        if s1 is not None:
-            s1.discard(t)
-            if not s1:
-                del self._out[h][r]
-        s2 = self._out[t].get(r + self.M)
-        if s2 is not None:
-            s2.discard(h)
-            if not s2:
-                del self._out[t][r + self.M]
-        self._rel_counts[r] = max(0, self._rel_counts[r] - 1)
-        self._rel_counts[r + self.M] = max(0, self._rel_counts[r + self.M] - 1)
+        for u, rel, v in ((h, r, t), (t, r + self.M, h)):
+            s = self._out[u].get(rel)
+            if s is not None:
+                s.discard(v)
+                if not s:
+                    del self._out[u][rel]
+            self._rel_counts[rel] = max(0, self._rel_counts[rel] - 1)
         if key in self._pending_ins:
             self._pending_ins.remove(key)
         else:
@@ -181,6 +177,19 @@ class CA3AssociativeMemory:
     # ------------------------------------------------------------------
     # GPU CSR Synchronization & Local Pair-Cooccurrence Statistics
     # ------------------------------------------------------------------
+    @staticmethod
+    @torch.no_grad()
+    def _group_starts_and_indptr(sorted_keys: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        n = len(sorted_keys)
+        is_new = torch.ones(n, dtype=torch.bool, device=sorted_keys.device)
+        if n > 1:
+            is_new[1:] = sorted_keys[1:] != sorted_keys[:-1]
+        starts = torch.nonzero(is_new).squeeze(1)
+        indptr = torch.empty(len(starts) + 1, dtype=torch.int32, device=sorted_keys.device)
+        indptr[:-1] = starts.to(torch.int32)
+        indptr[-1] = n
+        return starts, indptr
+
     @torch.no_grad()
     def _build_pair_index_gpu(self, sh: torch.Tensor, sr: torch.Tensor, st: torch.Tensor) -> None:
         dev = self.device
@@ -198,13 +207,7 @@ class CA3AssociativeMemory:
             ord_p = torch.argsort(sr)
             ord_p = ord_p[torch.argsort(pair_key[ord_p], stable=True)]
         pk_s, pr_s = pair_key[ord_p], sr[ord_p]
-        is_new_p = torch.ones(len(pk_s), dtype=torch.bool, device=dev)
-        if len(pk_s) > 1:
-            is_new_p[1:] = pk_s[1:] != pk_s[:-1]
-        p_starts = torch.nonzero(is_new_p).squeeze(1)
-        p_indptr = torch.empty(len(p_starts) + 1, dtype=torch.int32, device=dev)
-        p_indptr[:-1] = p_starts.to(torch.int32)
-        p_indptr[-1] = len(pr_s)
+        p_starts, p_indptr = self._group_starts_and_indptr(pk_s)
 
         self.d_pair_keys = pk_s[p_starts].contiguous()
         self.d_pair_indptr = p_indptr
@@ -308,20 +311,10 @@ class CA3AssociativeMemory:
         sh, sr, st = sh[keep_e], sr[keep_e], st[keep_e]
         self.d_triples_ext = torch.stack([sh.to(torch.int32), sr.to(torch.int32), st.to(torch.int32)], dim=1).contiguous()
 
-        hr_key = sh * K + sr
-        is_new_hr = torch.ones(len(hr_key), dtype=torch.bool, device=dev)
-        if len(hr_key) > 1:
-            is_new_hr[1:] = hr_key[1:] != hr_key[:-1]
-        hr_starts = torch.nonzero(is_new_hr).squeeze(1)
-        uniq_h = sh[hr_starts]
-        uniq_r = sr[hr_starts]
-        n_z = int(hr_starts.numel())
-
+        hr_starts, tgt_indptr = self._group_starts_and_indptr(sh * K + sr)
+        uniq_h, uniq_r = sh[hr_starts], sr[hr_starts]
         ent_rel_indptr = torch.zeros(N + 1, dtype=torch.int32, device=dev)
         torch.cumsum(torch.bincount(uniq_h, minlength=N).to(torch.int32), dim=0, out=ent_rel_indptr[1:])
-        tgt_indptr = torch.empty(n_z + 1, dtype=torch.int32, device=dev)
-        tgt_indptr[:-1] = hr_starts.to(torch.int32)
-        tgt_indptr[-1] = len(st)
 
         self.d_ent_rel_indptr = ent_rel_indptr
         self.d_ent_rel_ids = uniq_r.to(torch.int32).contiguous()
@@ -509,15 +502,12 @@ class CA3AssociativeMemory:
 
         h64 = h_batch.to(torch.int64)
         z_lo = er_ip[h64].to(torch.int64)
-        z_hi = er_ip[h64 + 1].to(torch.int64)
-        z_cnt = z_hi - z_lo
+        z_cnt = er_ip[h64 + 1].to(torch.int64) - z_lo
         tot_z = int(z_cnt.sum().item())
         if tot_z == 0:
             return pos_mat, neg_mat
 
-        z_b = torch.repeat_interleave(torch.arange(B, dtype=torch.int64, device=dev), z_cnt)
-        z_seg0 = torch.cumsum(z_cnt, dim=0) - z_cnt
-        z_idx = z_lo[z_b] + (torch.arange(tot_z, device=dev) - z_seg0[z_b])
+        z_b, z_idx = expand_csr_ranges(z_lo, z_cnt, tot_z)
         z_rel = er_id[z_idx].to(torch.int64)
         z_rk = r_batch[z_b].to(torch.int64)
 
@@ -530,24 +520,16 @@ class CA3AssociativeMemory:
         if not bool(active_z.any().item()):
             return pos_mat, neg_mat
 
-        z_b = z_b[active_z]
-        z_idx = z_idx[active_z]
-        w_pos_z = w_pos_z[active_z]
-        w_neg_z = w_neg_z[active_z]
+        z_b, z_idx, w_pos_z, w_neg_z = z_b[active_z], z_idx[active_z], w_pos_z[active_z], w_neg_z[active_z]
 
-        # Expand targets for active (b, z) entries
         t_lo = er_tip[z_idx].to(torch.int64)
-        t_hi = er_tip[z_idx + 1].to(torch.int64)
-        t_cnt = t_hi - t_lo
+        t_cnt = er_tip[z_idx + 1].to(torch.int64) - t_lo
         tot_t = int(t_cnt.sum().item())
         if tot_t == 0:
             return pos_mat, neg_mat
 
-        # Vectorized segment offset expansion on GPU
-        rep_idx = torch.repeat_interleave(torch.arange(len(z_idx), device=dev), t_cnt)
-        seg_start = torch.cumsum(t_cnt, dim=0) - t_cnt
-        within = torch.arange(tot_t, device=dev) - seg_start[rep_idx]
-        tgts = er_tg[t_lo[rep_idx] + within].to(torch.int64)
+        rep_idx, tg_idx = expand_csr_ranges(t_lo, t_cnt, tot_t)
+        tgts = er_tg[tg_idx].to(torch.int64)
         b_exp = z_b[rep_idx]
         h_exp = h_batch[b_exp].to(torch.int64)
         not_self = tgts != h_exp

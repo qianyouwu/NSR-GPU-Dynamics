@@ -28,6 +28,7 @@ import torch
 if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
     torch.sparse.check_sparse_tensor_invariants.disable()
 
+from ._ops import build_p_sym_sparse, cuda_sync, row_l2_normalize, symmetrize
 from .ca3_memory import CA3AssociativeMemory
 from .config import HPRConfig
 
@@ -75,48 +76,8 @@ class CA1ECPredictiveMap:
     @torch.no_grad()
     def _build_p_sym_sparse(self) -> Tuple[torch.Tensor, torch.Tensor]:
         """Build symmetric normalized sparse matrix P_sym = D^{-1/2} W_sym D^{-1/2} on GPU."""
-        self.ca3.sync_gpu()
-        dev = self.device
-        N = self.ca3.N
-        self.N = N
-        tri = self.ca3.d_triples_ext
-        if tri is None or tri.numel() == 0:
-            idx = torch.arange(N, dtype=torch.int64, device=dev)
-            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
-            return eye, torch.ones(N, dtype=torch.float32, device=dev)
-
-        u = tri[:, 0].to(torch.int64)
-        r = tri[:, 1].to(torch.int64)
-        v = tri[:, 2].to(torch.int64)
-        w = self.ca3.d_rel_idf[r]
-
-        # Symmetrize & coalesce duplicate (u, v) pairs across multiple relations
-        # Note: tri already contains both (h, r, t) and (t, r+M, h) with identical IDF weight!
-        not_self = u != v
-        u, v, w = u[not_self], v[not_self], w[not_self]
-        if u.numel() == 0:
-            idx = torch.arange(N, dtype=torch.int64, device=dev)
-            eye = torch.sparse_coo_tensor(torch.stack([idx, idx]), torch.ones(N, device=dev), (N, N)).coalesce()
-            return eye, torch.ones(N, dtype=torch.float32, device=dev)
-
-        key = u * N + v
-        ord_k = torch.argsort(key)
-        sk = key[ord_k]
-        sw = w[ord_k]
-        uk, inv = torch.unique_consecutive(sk, return_inverse=True)
-        agg_w = torch.zeros(uk.numel(), dtype=torch.float32, device=dev)
-        agg_w.scatter_add_(0, inv, sw)
-        uu = uk // N
-        vv = uk % N
-
-        deg = torch.zeros(N, dtype=torch.float32, device=dev)
-        deg.scatter_add_(0, uu, agg_w)
-        inv_sqrt = torch.rsqrt(torch.clamp(deg, min=1e-12))
-        norm_w = agg_w * inv_sqrt[uu] * inv_sqrt[vv]
-
-        P_sym = torch.sparse_coo_tensor(
-            torch.stack([uu, vv]), norm_w, size=(N, N), device=dev
-        ).coalesce()
+        P_sym, deg = build_p_sym_sparse(self.ca3)
+        self.N = self.ca3.N
         return P_sym, deg
 
     # ------------------------------------------------------------------
@@ -147,8 +108,7 @@ class CA1ECPredictiveMap:
             # Exact symmetric eigendecomposition for small graphs (Nations, Kinship, etc.)
             P_dense = 0.5 * P_sym.to_dense()
             P_dense.diagonal().add_(0.5)
-            P_dense = 0.5 * (P_dense + P_dense.t())
-            evals_all, evecs_all = torch.linalg.eigh(P_dense)
+            evals_all, evecs_all = torch.linalg.eigh(symmetrize(P_dense))
             evals_all = evals_all.flip(0).clamp(0.0, 1.0)
             evecs_all = evecs_all.flip(1)
             evals = evals_all[:d].contiguous()
@@ -167,9 +127,7 @@ class CA1ECPredictiveMap:
             for _ in range(int(cfg.grid_power_iters)):
                 Q = _apply_p_lazy(Q)
                 Q, _ = torch.linalg.qr(Q, mode="reduced")
-            PQ = _apply_p_lazy(Q)
-            B_small = Q.t() @ PQ
-            B_small = 0.5 * (B_small + B_small.t())
+            B_small = symmetrize(Q.t() @ _apply_p_lazy(Q))
             evals_s, U_s = torch.linalg.eigh(B_small)
             evals_s = evals_s.flip(0).clamp(0.0, 1.0)
             U_s = U_s.flip(1)
@@ -184,19 +142,16 @@ class CA1ECPredictiveMap:
         self.eigvals_guard = evals_g
         self.V_guard = evecs_g
 
-        # Primary discounted Successor Grid Coordinates Phi_grid:
-        # Phi_grid[u, j] = V[u, j] / sqrt(1 - gamma * lambda_j), L2-normalized per entity!
+        # Primary discounted Successor Grid Coordinates Phi_grid (L2-normalized per entity)
         scale_primary = torch.rsqrt(torch.clamp(1.0 - float(cfg.grid_gamma) * evals, min=1e-4))
-        phi_raw = evecs * scale_primary[None, :]
-        self.Phi_grid = phi_raw / torch.clamp(phi_raw.norm(dim=1, keepdim=True), min=1e-12)
+        self.Phi_grid = row_l2_normalize(evecs * scale_primary[None, :])
 
         # Multi-Scale Dorsal -> Ventral Successor Representation coordinates Phi_sr
         sr_scale = torch.zeros_like(evals)
         for g in cfg.sr_gammas:
             sr_scale += 1.0 / torch.clamp(1.0 - float(g) * evals, min=1e-4)
         sr_scale = torch.sqrt(sr_scale / max(1, len(cfg.sr_gammas)))
-        phi_sr_raw = evecs * sr_scale[None, :]
-        self.Phi_sr = phi_sr_raw / torch.clamp(phi_sr_raw.norm(dim=1, keepdim=True), min=1e-12)
+        self.Phi_sr = row_l2_normalize(evecs * sr_scale[None, :])
 
         # Learn Closed-Form Local Entorhinal Velocity Operators T_r [K, d, d]
         if compute_velocity_ops:
@@ -262,7 +217,7 @@ class CA1ECPredictiveMap:
                 lo = hi
 
         # Exact symmetrized float64 Cholesky inverse (keep A_inv in float64 for exact long-horizon streaming!)
-        A_all64 = 0.5 * (A_all64 + A_all64.transpose(1, 2))
+        A_all64 = symmetrize(A_all64)
         L_cpu64 = torch.linalg.cholesky(A_all64)
         A_inv64 = torch.cholesky_inverse(L_cpu64)
         T_rel64 = torch.bmm(A_inv64, B_all64)
@@ -295,17 +250,12 @@ class CA1ECPredictiveMap:
             u = Ai @ x                                 # [d]
             x_u = float(torch.dot(x, u).item())
             err = y - (x @ Tr)                         # [d]
-            if sign > 0:
-                denom = 1.0 + x_u
-                Ai.sub_(torch.outer(u, u) / denom)
-                Tr.add_(torch.outer(u, err) / denom)
+            s = 1.0 if sign > 0 else -1.0
+            denom = 1.0 + s * x_u
+            if denom > 1e-8:
+                Ai.sub_(s * torch.outer(u, u) / denom)
+                Tr.add_(s * torch.outer(u, err) / denom)
                 self.T_rel[rel].copy_(Tr.to(torch.float32))
-            else:
-                denom = 1.0 - x_u
-                if denom > 1e-8:
-                    Ai.add_(torch.outer(u, u) / denom)
-                    Tr.sub_(torch.outer(u, err) / denom)
-                    self.T_rel[rel].copy_(Tr.to(torch.float32))
 
     # ------------------------------------------------------------------
     # 4. Multi-Scale Entity-ID-Invariant CA1 Relational Role Field
@@ -353,7 +303,7 @@ class CA1ECPredictiveMap:
         if N * K <= 120_000_000:
             S0 = torch.zeros((N, K), dtype=torch.float32, device=dev)
             S0[ue, ur] = log_v
-            S0 = S0 / torch.clamp(S0.norm(dim=1, keepdim=True), min=1e-12)
+            S0 = row_l2_normalize(S0)
 
             # Multi-scale Bellman/TD propagation: psi^(g) = (1-g) S0 + g P_sym psi^(g)
             scale_blocks: List[torch.Tensor] = []
@@ -364,7 +314,7 @@ class CA1ECPredictiveMap:
                     psi_g = S0.clone()
                     for _ in range(int(cfg.ca1_role_iters)):
                         psi_g = (1.0 - g) * S0 + g * torch.sparse.mm(P_sym, psi_g)
-                    psi_g = psi_g / torch.clamp(psi_g.norm(dim=1, keepdim=True), min=1e-12)
+                    psi_g = row_l2_normalize(psi_g)
                 scale_blocks.append(psi_g)
 
             # Concatenate scales and normalize so cosine similarity lives cleanly in [0, 1]
@@ -381,8 +331,8 @@ class CA1ECPredictiveMap:
                 rc = er[c0:c1]
                 mu_tail.index_add_(0, rc, Psi[et[c0:c1]])
                 mu_head.index_add_(0, rc, Psi[eh[c0:c1]])
-            mu_tail = mu_tail / torch.clamp(mu_tail.norm(dim=1, keepdim=True), min=1e-12)
-            mu_head = mu_head / torch.clamp(mu_head.norm(dim=1, keepdim=True), min=1e-12)
+            mu_tail = row_l2_normalize(mu_tail)
+            mu_head = row_l2_normalize(mu_head)
             self.mu_tail_role = mu_tail
             self.mu_head_role = mu_head
 
@@ -600,6 +550,22 @@ class CA1ECPredictiveMap:
     # ------------------------------------------------------------------
     # 7. Theorem 1 Dual-Criterion Spectral Probe & Dual-Timescale Controller
     # ------------------------------------------------------------------
+    @staticmethod
+    def _empty_probe_result(base_gap: float = 0.0) -> Dict[str, Any]:
+        return {
+            "subspace_residual_fro": 0.0,
+            "baseline_residual_fro": 0.0,
+            "delta_subspace_residual_fro": 0.0,
+            "rayleigh_eig_drift_rms": 0.0,
+            "ritz_top_min": 0.0,
+            "ritz_guard_max": 0.0,
+            "ritz_gap": 0.0,
+            "baseline_ritz_gap": float(base_gap),
+            "guard_orth_max_err": 0.0,
+            "guard_swap_detected": False,
+            "probe_ms": 0.0,
+        }
+
     @torch.no_grad()
     def compute_spectral_drift_residual(self) -> Dict[str, Any]:
         """Compute Theorem 1 dual-criterion spectral instability probe of frozen V_grid under live CA3 graph.
@@ -610,28 +576,13 @@ class CA1ECPredictiveMap:
                Q_g = qr((I - Q_v Q_v^T) V_guard),
                ritz_gap = lambda_min(Q_v^T P'_lazy Q_v) - lambda_max(Q_g^T P'_lazy Q_g)
                guard_swap_detected = (base_gap > 1e-3) and (ritz_gap <= 1e-7)
-           (On general perturbations, ritz_gap < 0 certifies Q_v is NOT an exact top-d eigenspace;
-            when R_DK == 0, it additionally certifies loss of strict top-d spectral separation.)
         Uses ONE single stacked sparse SpMM on [Q_v, Q_g] (~3-10 ms GPU, zero full SVD).
         """
         self.ca3.sync_gpu()
         if self.V_grid is None or self.V_grid.numel() == 0:
-            return {
-                "subspace_residual_fro": 0.0,
-                "baseline_residual_fro": 0.0,
-                "delta_subspace_residual_fro": 0.0,
-                "rayleigh_eig_drift_rms": 0.0,
-                "ritz_top_min": 0.0,
-                "ritz_guard_max": 0.0,
-                "ritz_gap": 0.0,
-                "baseline_ritz_gap": 0.0,
-                "guard_orth_max_err": 0.0,
-                "guard_swap_detected": False,
-                "probe_ms": 0.0,
-            }
+            return self._empty_probe_result()
         dev = self.device
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         t0 = time.perf_counter()
         P_sym, _ = self._build_p_sym_sparse()
         N_cur = int(self.ca3.N)
@@ -641,41 +592,22 @@ class CA1ECPredictiveMap:
                 M_pad = torch.zeros((N_cur, M_in.shape[1]), dtype=M_in.dtype, device=dev)
                 M_pad[: M_in.shape[0]] = M_in
                 return M_pad
-            if M_in.shape[0] > N_cur:
-                return M_in[:N_cur]
-            return M_in
+            return M_in[:N_cur] if M_in.shape[0] > N_cur else M_in
 
-        V = _align_rows(self.V_grid)
-        # Exact reduced QR orthonormalization of V handles non-orthonormal / zero-padded bases rigorously
-        Qv_raw, Rv = torch.linalg.qr(V, mode="reduced")
+        Qv_raw, Rv = torch.linalg.qr(_align_rows(self.V_grid), mode="reduced")
         keep_v = Rv.diagonal().abs() > 1e-6
         if not bool(keep_v.any().item()):
-            return {
-                "subspace_residual_fro": 0.0,
-                "baseline_residual_fro": 0.0,
-                "delta_subspace_residual_fro": 0.0,
-                "rayleigh_eig_drift_rms": 0.0,
-                "ritz_top_min": 0.0,
-                "ritz_guard_max": 0.0,
-                "ritz_gap": 0.0,
-                "baseline_ritz_gap": float(getattr(self, "_baseline_ritz_gap", 0.0)),
-                "guard_orth_max_err": 0.0,
-                "guard_swap_detected": False,
-                "probe_ms": 0.0,
-            }
+            return self._empty_probe_result(float(getattr(self, "_baseline_ritz_gap", 0.0)))
         Qv = Qv_raw[:, keep_v]
         d_eff = int(Qv.shape[1])
 
-        # Exact orthogonal-complement projection of V_guard via orthonormal Qv (V_g^perp = (I - Qv Qv^T) V_g)
         Vg_q: Optional[torch.Tensor] = None
         guard_orth_err = 0.0
         if self.V_guard is not None and self.V_guard.numel() > 0:
             Vg = _align_rows(self.V_guard)
             Vg_perp = Vg - Qv @ (Qv.t() @ Vg)
-            # Second pass classical Gram-Schmidt for machine-precision orthogonality
             Vg_perp = Vg_perp - Qv @ (Qv.t() @ Vg_perp)
-            col_n = Vg_perp.norm(dim=0)
-            keep_g = col_n > 1e-5
+            keep_g = Vg_perp.norm(dim=0) > 1e-5
             if bool(keep_g.any().item()):
                 Qg_raw, Rg = torch.linalg.qr(Vg_perp[:, keep_g], mode="reduced")
                 keep_g2 = Rg.diagonal().abs() > 1e-6
@@ -683,49 +615,39 @@ class CA1ECPredictiveMap:
                     Vg_q = Qg_raw[:, keep_g2]
                     guard_orth_err = float((Qv.t() @ Vg_q).abs().max().item())
 
-        # ONE single stacked sparse-dense SpMM on [Qv, Vg_q]
         if Vg_q is not None:
             Q_all = torch.cat([Qv, Vg_q], dim=1)
             PQ_all = 0.5 * Q_all + 0.5 * torch.sparse.mm(P_sym, Q_all)
-            PQ_v = PQ_all[:, :d_eff]
-            PQ_g = PQ_all[:, d_eff:]
+            PQ_v, PQ_g = PQ_all[:, :d_eff], PQ_all[:, d_eff:]
         else:
             PQ_v = 0.5 * Qv + 0.5 * torch.sparse.mm(P_sym, Qv)
             PQ_g = None
 
-        H_v = Qv.t() @ PQ_v
-        H_v = 0.5 * (H_v + H_v.t())
-        resid = PQ_v - Qv @ H_v
-        res_fro = float(resid.norm().item()) / math.sqrt(float(d_eff))
+        H_v = symmetrize(Qv.t() @ PQ_v)
+        res_fro = float((PQ_v - Qv @ H_v).norm().item()) / math.sqrt(float(d_eff))
 
         ritz_top_vals = torch.linalg.eigvalsh(H_v)
         ritz_top_min = float(ritz_top_vals[0].item())
-        if self.eigvals is not None and self.eigvals.numel() == ritz_top_vals.numel():
-            eig_rms = float((ritz_top_vals.flip(0) - self.eigvals).pow(2).mean().sqrt().item())
-        else:
-            eig_rms = 0.0
+        eig_rms = (
+            float((ritz_top_vals.flip(0) - self.eigvals).pow(2).mean().sqrt().item())
+            if (self.eigvals is not None and self.eigvals.numel() == ritz_top_vals.numel())
+            else 0.0
+        )
 
-        ritz_guard_max = 0.0
-        ritz_gap = ritz_top_min
-        guard_swap = False
+        ritz_guard_max, ritz_gap, guard_swap = 0.0, ritz_top_min, False
         base_gap = float(getattr(self, "_baseline_ritz_gap", 0.0))
         if Vg_q is not None and PQ_g is not None:
-            H_g = Vg_q.t() @ PQ_g
-            H_g = 0.5 * (H_g + H_g.t())
-            ritz_guard_max = float(torch.linalg.eigvalsh(H_g)[-1].item())
+            ritz_guard_max = float(torch.linalg.eigvalsh(symmetrize(Vg_q.t() @ PQ_g))[-1].item())
             ritz_gap = ritz_top_min - ritz_guard_max
-            # Require baseline gap > 1e-3 to avoid spurious alerts on multi-component graphs (lambda_d == lambda_{d+1} == 1.0)
             guard_swap = bool((base_gap > 1e-3) and (ritz_gap <= 1e-7))
 
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         probe_ms = (time.perf_counter() - t0) * 1000.0
         base_r = float(getattr(self, "_baseline_subspace_residual", 0.0))
-        delta_r = max(0.0, res_fro - base_r)
         return {
             "subspace_residual_fro": round(res_fro, 6),
             "baseline_residual_fro": round(base_r, 6),
-            "delta_subspace_residual_fro": round(delta_r, 6),
+            "delta_subspace_residual_fro": round(max(0.0, res_fro - base_r), 6),
             "rayleigh_eig_drift_rms": round(eig_rms, 6),
             "ritz_top_min": round(ritz_top_min, 6),
             "ritz_guard_max": round(ritz_guard_max, 6),
@@ -745,16 +667,14 @@ class CA1ECPredictiveMap:
     ) -> float:
         """Tier 1 (Fast Relational & Role Plasticity): update role prototypes and/or velocity operators
         strictly on the FROZEN spectral basis (ZERO eigendecomposition!). Returns wall-clock seconds."""
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         t0 = time.perf_counter()
         if update_roles:
             P_sym, _ = self._build_p_sym_sparse()
             self._fit_ca1_role_fields(P_sym)
         if update_velocity and self.Phi_grid is not None:
             self._fit_velocity_operators()
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         return time.perf_counter() - t0
 
     @torch.no_grad()
@@ -772,12 +692,10 @@ class CA1ECPredictiveMap:
         )
         refresh_sec = 0.0
         if triggered:
-            if torch.cuda.is_available():
-                torch.cuda.synchronize()
+            cuda_sync()
             t0 = time.perf_counter()
             self.fit(seed=seed, compute_velocity_ops=True)
-            if torch.cuda.is_available():
-                torch.cuda.synchronize()
+            cuda_sync()
             refresh_sec = time.perf_counter() - t0
         return {
             **probe,
@@ -797,45 +715,29 @@ class CA1ECPredictiveMap:
         fast_update_velocity: bool = False,
         seed: int = 42,
     ) -> Dict[str, Any]:
-        """Dual-Timescale Stability-Plasticity Controller (Default: Roles-Only Tier-1 + Residual-Only Monitor):
-          - If Theorem 1 probe detects spectral instability (Delta R_DK > tau, or optional Ritz guard crossing
-            when ``check_guard_swap=True``):
-              Execute Tier 2 (Slow Structural Consolidation): re-orthogonalize full spectral basis + SR +
-              roles + velocity operators to protect old-knowledge stability (cortical C / W_RR / W_pc frozen!).
-          - Otherwise (spectral geometry remains stable):
-              Execute Tier 1 (Fast Relational & Role Plasticity; default Roles-Only, ``fast_update_velocity=False``)
-              strictly on the frozen spectral basis for rapid new-entity adaptation without eigendecomposition noise!
-        """
+        """Dual-Timescale Stability-Plasticity Controller (Default: Roles-Only Tier-1 + Residual-Only Monitor)."""
         probe = self.compute_spectral_drift_residual()
         trig_resid = probe["delta_subspace_residual_fro"] > float(residual_threshold)
         trig_guard = (bool(check_guard_swap) and bool(probe["guard_swap_detected"])) or (
             (ritz_gap_min is not None) and (probe["ritz_gap"] < float(ritz_gap_min))
         )
         consolidated = bool(trig_resid or trig_guard)
-        if trig_resid and trig_guard:
-            trigger_source = "both"
-        elif trig_resid:
-            trigger_source = "residual_only"
-        elif trig_guard:
-            trigger_source = "guard_only"
-        else:
-            trigger_source = "none"
+        trigger_source = (
+            "both" if (trig_resid and trig_guard)
+            else "residual_only" if trig_resid
+            else "guard_only" if trig_guard
+            else "none"
+        )
 
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        cuda_sync()
         t0 = time.perf_counter()
         if consolidated:
             self.fit(seed=seed, compute_velocity_ops=True)
             action = "slow_consolidation"
         else:
-            self.refresh_fast_plasticity(
-                update_roles=fast_update_roles,
-                update_velocity=fast_update_velocity,
-            )
+            self.refresh_fast_plasticity(update_roles=fast_update_roles, update_velocity=fast_update_velocity)
             action = "fast_plasticity"
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
-        action_sec = time.perf_counter() - t0
+        cuda_sync()
         return {
             **probe,
             "threshold": float(residual_threshold),
@@ -843,5 +745,5 @@ class CA1ECPredictiveMap:
             "consolidated": consolidated,
             "trigger_source": trigger_source,
             "trigger_reason": trigger_source,
-            "action_sec": round(action_sec, 4),
+            "action_sec": round(time.perf_counter() - t0, 4),
         }

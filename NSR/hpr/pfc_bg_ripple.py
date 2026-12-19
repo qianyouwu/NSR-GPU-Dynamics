@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import torch
 
+from ._ops import dedup_top_indices, expand_csr_ranges, row_l2_normalize, select_top_per_query
 from .ca3_memory import CA3AssociativeMemory
 from .config import HPRConfig
 
@@ -131,10 +132,7 @@ class PFCBasalGangliaRipple:
                 continue
 
             # Vectorized segment expansion of x1 -> (r2, t2) on GPU
-            rep = torch.repeat_interleave(torch.arange(len(h1), device=dev), dx)
-            seg0 = torch.cumsum(dx, dim=0) - dx
-            within = torch.arange(tot_p, device=dev) - seg0[rep]
-            e2_idx = indptr[x1[rep]] + within
+            rep, e2_idx = expand_csr_ranges(indptr[x1], dx, tot_p)
 
             h_p = h1[rep]
             r1_p = r1[rep]
@@ -163,16 +161,13 @@ class PFCBasalGangliaRipple:
             m_r1 = r1_p[matched]
             m_r2 = r2_p[matched]
             p_lo = pair_indptr[m_pos].to(torch.int64)
-            p_hi = pair_indptr[m_pos + 1].to(torch.int64)
-            p_cnt = p_hi - p_lo
+            p_cnt = pair_indptr[m_pos + 1].to(torch.int64) - p_lo
             tot_h = int(p_cnt.sum().item())
             if tot_h == 0:
                 continue
 
-            h_rep = torch.repeat_interleave(torch.arange(len(m_pos), device=dev), p_cnt)
-            h_seg0 = torch.cumsum(p_cnt, dim=0) - p_cnt
-            h_within = torch.arange(tot_h, device=dev) - h_seg0[h_rep]
-            r3_hit = pair_rels[p_lo[h_rep] + h_within].to(torch.int64)
+            h_rep, pr_idx = expand_csr_ranges(p_lo, p_cnt, tot_h)
+            r3_hit = pair_rels[pr_idx].to(torch.int64)
             r1_hit = m_r1[h_rep]
             r2_hit = m_r2[h_rep]
 
@@ -294,221 +289,20 @@ class PFCBasalGangliaRipple:
     ) -> Tuple[Dict[int, float], Dict[int, Dict[str, Any]]]:
         """Arbitrary-depth L=1..max_hops Bidirectional Forward<->Reverse SWR relation inference.
 
-        Runs on live CA3 memory (reflects O(1) streaming inserts/deletes/detours with 0 ms delay!)
-        using ONLY the compact O(K^2) binary algebra ``comp_fwd`` — ZERO L-hop rule mining!
-
-        Returns:
-          * ``scores``: dict mapping inferred relation ``r_k`` -> confidence score
-          * ``traces``: dict mapping ``r_k`` -> auditable step-by-step replay trajectory dict
+        Runs on live CA3 memory using ONLY the compact O(K^2) binary algebra ``comp_fwd``.
         """
-        h, t = int(h), int(t)
-        decay = float(self.cfg.ripple_hop_decay)
-        half_fwd = max(1, (int(max_hops) + 1) // 2)
-        half_rev = max(0, int(max_hops) - half_fwd)
-
-        # Forward wave: fwd_best[ent][rel] = (score, depth, trace_tuple)
-        # trace_tuple = ("edge", prev_ent, step_rel) OR ("comp", prev_ent, prev_rel, step_rel, rule_conf)
-        fwd_best: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = {}
-        fwd_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
-
-        # Step 1 forward from h
-        for r_step, tgts in self.ca3.outgoing_items(h):
-            for x in tgts:
-                if x == h:
-                    continue
-                if exclude_direct_edge and x == t:
-                    continue
-                fwd_layer[x][r_step] = (1.0, 1, ("edge", h, r_step))
-                # Also allow 1-hop W_RR+ equivalence
-                if self.ca3.W_RR_pos is not None:
-                    row = self.ca3.W_RR_pos[r_step]
-                    nz = np.flatnonzero(row > 0.0)
-                    for r_eq in nz.tolist():
-                        sc_eq = float(row[r_eq])
-                        prev = fwd_layer[x].get(r_eq)
-                        if prev is None or sc_eq > prev[0]:
-                            fwd_layer[x][r_eq] = (sc_eq, 1, ("wrr", h, r_step, r_eq, sc_eq))
-
-        for x, rdict in fwd_layer.items():
-            fwd_best[x] = dict(rdict)
-
-        # Recursive forward composition steps 2 .. half_fwd
-        for depth in range(2, half_fwd + 1):
-            if not fwd_layer:
-                break
-            # Prune frontier by top entity score (PFC working-memory capacity)
-            if len(fwd_layer) > beam_entities:
-                ranked_e = sorted(fwd_layer.items(), key=lambda kv: -max(v[0] for v in kv[1].values()))[:beam_entities]
-                fwd_layer = dict(ranked_e)
-
-            next_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
-            for x, rdict in fwd_layer.items():
-                if x == t:
-                    continue
-                top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-                for r_step, tgts in self.ca3.outgoing_items(x):
-                    for r_prev, (sc_prev, _d_prev, tr_prev) in top_r:
-                        prev_src = tr_prev[1]
-                        outs = self.comp_fwd.get((r_prev, r_step))
-                        if not outs:
-                            continue
-                        for y in tgts:
-                            if y == h or y == x or y == prev_src:
-                                continue
-                            for r_new, r_conf in outs:
-                                sc_new = sc_prev * r_conf * decay
-                                if sc_new < 1e-8:
-                                    continue
-                                cur_best = fwd_best.get(y, {}).get(r_new)
-                                if cur_best is not None and cur_best[0] >= sc_new:
-                                    continue
-                                prev_nl = next_layer[y].get(r_new)
-                                if prev_nl is None or sc_new > prev_nl[0]:
-                                    next_layer[y][r_new] = (sc_new, depth, ("comp", x, r_prev, r_step, r_conf))
-            for y, rdict in next_layer.items():
-                fb = fwd_best.setdefault(y, {})
-                for r_new, pack in rdict.items():
-                    if r_new not in fb or pack[0] > fb[r_new][0]:
-                        fb[r_new] = pack
-            fwd_layer = next_layer
-
-        # Reverse wave from t: rev_best[ent][rel] represents inferred relation (ent --rel--> t)!
-        rev_best: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = {}
-        rev_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
-        if half_rev >= 1:
-            # An outgoing edge (t, r_inv, x) means CA3 has edge (x, inv(r_inv), t)!
-            for r_inv, tgts in self.ca3.outgoing_items(t):
-                r_fwd = self.inv(r_inv)
-                for x in tgts:
-                    if x == t:
-                        continue
-                    if exclude_direct_edge and x == h:
-                        continue
-                    rev_layer[x][r_fwd] = (1.0, 1, ("edge_rev", t, r_fwd))
-            for x, rdict in rev_layer.items():
-                rev_best[x] = dict(rdict)
-
-            for depth in range(2, half_rev + 1):
-                if not rev_layer:
-                    break
-                if len(rev_layer) > beam_entities:
-                    ranked_e = sorted(rev_layer.items(), key=lambda kv: -max(v[0] for v in kv[1].values()))[:beam_entities]
-                    rev_layer = dict(ranked_e)
-                next_rev: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
-                for x, rdict in rev_layer.items():
-                    if x == h:
-                        continue
-                    top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-                    # Step backward from x to y: edge (y, r_step, x) <=> (x, inv(r_step), y)
-                    for r_back, tgts in self.ca3.outgoing_items(x):
-                        r_step = self.inv(r_back)
-                        for r_after, (sc_after, _, tr_after) in top_r:
-                            next_dst = tr_after[1]
-                            # Composing (y --r_step--> x) o (x --r_after--> t) => (y --r_new--> t)
-                            outs = self.comp_fwd.get((r_step, r_after))
-                            if not outs:
-                                continue
-                            for y in tgts:
-                                if y == t or y == x or y == next_dst:
-                                    continue
-                                for r_new, r_conf in outs:
-                                    sc_new = sc_after * r_conf * decay
-                                    if sc_new < 1e-8:
-                                        continue
-                                    cur_best = rev_best.get(y, {}).get(r_new)
-                                    if cur_best is not None and cur_best[0] >= sc_new:
-                                        continue
-                                    prev_nr = next_rev[y].get(r_new)
-                                    if prev_nr is None or sc_new > prev_nr[0]:
-                                        next_rev[y][r_new] = (sc_new, depth, ("comp_rev", x, r_step, r_after, r_conf))
-                for y, rdict in next_rev.items():
-                    rb = rev_best.setdefault(y, {})
-                    for r_new, pack in rdict.items():
-                        if r_new not in rb or pack[0] > rb[r_new][0]:
-                            rb[r_new] = pack
-                rev_layer = next_rev
-
-        # Helper to unwind exact auditable forward/reverse replay traces
-        def _unwind_fwd(ent: int, rel: int, guard: int = 16) -> List[Dict[str, Any]]:
-            if guard <= 0 or ent not in fwd_best or rel not in fwd_best[ent]:
-                return []
-            sc, d, tr = fwd_best[ent][rel]
-            if tr[0] == "edge":
-                return [{"from": tr[1], "step_rel": tr[2], "to": ent, "inferred_rel": rel, "score": round(sc, 4)}]
-            if tr[0] == "wrr":
-                return [{"from": tr[1], "step_rel": tr[2], "to": ent, "inferred_rel": rel, "wrr_equiv": True, "score": round(sc, 4)}]
-            _, px, pr, sr, rcf = tr
-            return _unwind_fwd(px, pr, guard - 1) + [
-                {"from": px, "step_rel": sr, "to": ent, "composed_from": (pr, sr), "inferred_rel": rel, "rule_conf": round(rcf, 4), "score": round(sc, 4)}
-            ]
-
-        def _unwind_rev(ent: int, rel: int, guard: int = 16) -> List[Dict[str, Any]]:
-            if guard <= 0 or ent not in rev_best or rel not in rev_best[ent]:
-                return []
-            sc, d, tr = rev_best[ent][rel]
-            if tr[0] == "edge_rev":
-                return [{"from": ent, "step_rel": tr[2], "to": tr[1], "inferred_rel": rel, "score": round(sc, 4)}]
-            _, nx, sr, ar, rcf = tr
-            return [
-                {"from": ent, "step_rel": sr, "to": nx, "composed_to_tail": (sr, ar), "inferred_rel": rel, "rule_conf": round(rcf, 4), "score": round(sc, 4)}
-            ] + _unwind_rev(nx, ar, guard - 1)
-
-        # Collect final relation scores from BOTH direct forward arrival at t AND midpoint SWR collisions!
-        scores: Dict[int, float] = {}
-        best_trace_meta: Dict[int, Tuple[float, Dict[str, Any]]] = {}
-
-        def _consider(r_out: int, sc: float, meta: Dict[str, Any]) -> None:
-            if allowed_relations is not None and r_out not in allowed_relations:
-                return
-            # Noisy-OR accumulation across distinct proofs; keep strongest proof for audit trace
-            prev_s = scores.get(r_out, 0.0)
-            scores[r_out] = 1.0 - (1.0 - min(0.999999, prev_s)) * (1.0 - min(0.999999, sc))
-            prev_m = best_trace_meta.get(r_out)
-            if prev_m is None or sc > prev_m[0]:
-                best_trace_meta[r_out] = (sc, meta)
-
-        # Direct forward hits at target t
-        if t in fwd_best:
-            for r_out, (sc, d, _) in fwd_best[t].items():
-                _consider(r_out, sc, {"mode": "forward_sweep", "hops": d, "steps": _unwind_fwd(t, r_out)})
-
-        # Direct reverse hits at source h
-        if h in rev_best:
-            for r_out, (sc, d, _) in rev_best[h].items():
-                _consider(r_out, sc, {"mode": "reverse_sweep", "hops": d, "steps": _unwind_rev(h, r_out)})
-
-        # Bidirectional Meet-in-the-Middle Collisions at shared midpoint entity m!
-        shared_mids = set(fwd_best.keys()) & set(rev_best.keys())
-        for m in shared_mids:
-            if m == h or m == t:
-                continue
-            f_items = sorted(fwd_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-            r_items = sorted(rev_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-            for r_a, (sc_a, d_a, _) in f_items:
-                for r_b, (sc_b, d_b, _) in r_items:
-                    if d_a + d_b > max_hops:
-                        continue
-                    outs = self.comp_fwd.get((r_a, r_b))
-                    if not outs:
-                        continue
-                    for r_out, r_conf in outs:
-                        sc = sc_a * sc_b * r_conf * decay
-                        if sc < 1e-8:
-                            continue
-                        _consider(
-                            r_out,
-                            sc,
-                            {
-                                "mode": "bidirectional_swr_collision",
-                                "midpoint": m,
-                                "hops": d_a + d_b,
-                                "collision_rule": (r_a, r_b, r_out, round(r_conf, 4)),
-                                "forward_steps": _unwind_fwd(m, r_a),
-                                "reverse_steps": _unwind_rev(m, r_b),
-                            },
-                        )
-
-        traces = {rk: meta for rk, (_, meta) in best_trace_meta.items()}
+        scores, traces, _ = self.query_relation_ripple_guided(
+            h, t,
+            max_hops=max_hops,
+            beam_entities=beam_entities,
+            beam_rels_per_ent=beam_rels_per_ent,
+            cut_mode="balanced",
+            guide_mode="blind",
+            total_expansion_budget=None,
+            exclude_direct_edge=exclude_direct_edge,
+            allowed_relations=allowed_relations,
+            early_stop_conf=0.0,
+        )
         return scores, traces
 
     # ------------------------------------------------------------------
@@ -661,49 +455,56 @@ class PFCBasalGangliaRipple:
             for x, rdict in rev_layer.items():
                 rev_best[x] = dict(rdict)
 
-        def _step_fwd(corridor_set: Optional[Set[int]] = None) -> int:
-            nonlocal fwd_layer, nodes_expanded, budget_rem, fwd_depth, fwd_survival
-            src_layer = fwd_layer
+        def _step_wave(is_rev: bool, corridor_set: Optional[Set[int]] = None) -> int:
+            nonlocal fwd_layer, rev_layer, nodes_expanded, budget_rem, fwd_depth, rev_depth, fwd_survival, rev_survival
+            layer = rev_layer if is_rev else fwd_layer
+            best = rev_best if is_rev else fwd_best
+            stop_ent, forbid_orig = (h, t) if is_rev else (t, h)
+            goal_sr = sr_h if is_rev else sr_t
+
+            src_layer = layer
             if corridor_set is not None:
-                c_src = {x: rd for x, rd in fwd_layer.items() if x in corridor_set}
+                c_src = {x: rd for x, rd in layer.items() if x in corridor_set}
                 if not c_src:
-                    # Seed from physical bridge intersections in fwd_best if frontier already moved past them
-                    c_src = {x: fwd_best[x] for x in (set(fwd_best.keys()) & corridor_set) if x != t}
+                    c_src = {x: best[x] for x in (set(best.keys()) & corridor_set) if x != stop_ent}
                 if c_src:
                     src_layer = c_src
             if not src_layer or budget_rem <= 0:
                 return 0
             cap = min(int(beam_entities), budget_rem)
             if len(src_layer) > cap:
-                ranked_e = sorted(
-                    src_layer.items(),
-                    key=lambda kv: -_score_frontier_node(kv[0], kv[1], sr_t, corridor_set),
-                )[:cap]
-                cur_layer = dict(ranked_e)
+                cur_layer = dict(
+                    sorted(src_layer.items(), key=lambda kv: -_score_frontier_node(kv[0], kv[1], goal_sr, corridor_set))[:cap]
+                )
             else:
                 cur_layer = src_layer
-            fwd_depth += 1
+
+            if is_rev:
+                rev_depth += 1
+            else:
+                fwd_depth += 1
             next_layer: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
             n_exp = 0
             n_rule_hits = 0
             for x, rdict in cur_layer.items():
-                if x == t or budget_rem <= 0:
+                if x == stop_ent or budget_rem <= 0:
                     continue
                 n_exp += 1
                 nodes_expanded += 1
                 budget_rem -= 1
                 top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
                 hit_x = False
-                for r_step, tgts in self.ca3.outgoing_items(x):
+                for r_edge, tgts in self.ca3.outgoing_items(x):
+                    r_step = self.inv(r_edge) if is_rev else r_edge
                     for r_prev, (sc_prev, d_prev, tr_prev) in top_r:
                         if d_prev >= L:
                             continue
                         prev_src = tr_prev[1]
-                        outs = self.comp_fwd.get((r_prev, r_step))
+                        outs = self.comp_fwd.get((r_step, r_prev) if is_rev else (r_prev, r_step))
                         if not outs:
                             continue
                         for y in tgts:
-                            if y == h or y == x or y == prev_src:
+                            if y == forbid_orig or y == x or y == prev_src:
                                 continue
                             if corridor_set is not None and y not in corridor_set:
                                 continue
@@ -711,112 +512,35 @@ class PFCBasalGangliaRipple:
                                 sc_new = sc_prev * r_conf * decay
                                 if sc_new < 1e-8:
                                     continue
-                                cur_best = fwd_best.get(y, {}).get(r_new)
+                                cur_best = best.get(y, {}).get(r_new)
                                 if cur_best is not None and cur_best[0] >= sc_new:
                                     continue
                                 prev_nl = next_layer[y].get(r_new)
                                 if prev_nl is None or sc_new > prev_nl[0]:
-                                    next_layer[y][r_new] = (sc_new, d_prev + 1, ("comp", x, r_prev, r_step, r_conf))
+                                    tr_new = ("comp_rev", x, r_step, r_prev, r_conf) if is_rev else ("comp", x, r_prev, r_step, r_conf)
+                                    next_layer[y][r_new] = (sc_new, d_prev + 1, tr_new)
                                     hit_x = True
                 if hit_x:
                     n_rule_hits += 1
-            fwd_survival = n_rule_hits / max(1, n_exp)
+            surv = n_rule_hits / max(1, n_exp)
             for y, rdict in next_layer.items():
-                fb = fwd_best.setdefault(y, {})
+                dst_b = best.setdefault(y, {})
                 for r_new, pack in rdict.items():
-                    if r_new not in fb or pack[0] > fb[r_new][0]:
-                        fb[r_new] = pack
-            fwd_layer = next_layer
+                    if r_new not in dst_b or pack[0] > dst_b[r_new][0]:
+                        dst_b[r_new] = pack
+            if is_rev:
+                rev_survival, rev_layer = surv, next_layer
+            else:
+                fwd_survival, fwd_layer = surv, next_layer
             return len(next_layer)
 
+        def _step_fwd(corridor_set: Optional[Set[int]] = None) -> int:
+            return _step_wave(False, corridor_set)
+
         def _step_rev(corridor_set: Optional[Set[int]] = None) -> int:
-            nonlocal rev_layer, nodes_expanded, budget_rem, rev_depth, rev_survival
-            src_layer = rev_layer
-            if corridor_set is not None:
-                c_src = {x: rd for x, rd in rev_layer.items() if x in corridor_set}
-                if not c_src:
-                    c_src = {x: rev_best[x] for x in (set(rev_best.keys()) & corridor_set) if x != h}
-                if c_src:
-                    src_layer = c_src
-            if not src_layer or budget_rem <= 0:
-                return 0
-            cap = min(int(beam_entities), budget_rem)
-            if len(src_layer) > cap:
-                ranked_e = sorted(
-                    src_layer.items(),
-                    key=lambda kv: -_score_frontier_node(kv[0], kv[1], sr_h, corridor_set),
-                )[:cap]
-                cur_layer = dict(ranked_e)
-            else:
-                cur_layer = src_layer
-            rev_depth += 1
-            next_rev: Dict[int, Dict[int, Tuple[float, int, Tuple[Any, ...]]]] = defaultdict(dict)
-            n_exp = 0
-            n_rule_hits = 0
-            for x, rdict in cur_layer.items():
-                if x == h or budget_rem <= 0:
-                    continue
-                n_exp += 1
-                nodes_expanded += 1
-                budget_rem -= 1
-                top_r = sorted(rdict.items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-                hit_x = False
-                for r_back, tgts in self.ca3.outgoing_items(x):
-                    r_step = self.inv(r_back)
-                    for r_after, (sc_after, d_after, tr_after) in top_r:
-                        if d_after >= L:
-                            continue
-                        next_dst = tr_after[1]
-                        outs = self.comp_fwd.get((r_step, r_after))
-                        if not outs:
-                            continue
-                        for y in tgts:
-                            if y == t or y == x or y == next_dst:
-                                continue
-                            if corridor_set is not None and y not in corridor_set:
-                                continue
-                            for r_new, r_conf in outs:
-                                sc_new = sc_after * r_conf * decay
-                                if sc_new < 1e-8:
-                                    continue
-                                cur_best = rev_best.get(y, {}).get(r_new)
-                                if cur_best is not None and cur_best[0] >= sc_new:
-                                    continue
-                                prev_nr = next_rev[y].get(r_new)
-                                if prev_nr is None or sc_new > prev_nr[0]:
-                                    next_rev[y][r_new] = (sc_new, d_after + 1, ("comp_rev", x, r_step, r_after, r_conf))
-                                    hit_x = True
-                if hit_x:
-                    n_rule_hits += 1
-            rev_survival = n_rule_hits / max(1, n_exp)
-            for y, rdict in next_rev.items():
-                rb = rev_best.setdefault(y, {})
-                for r_new, pack in rdict.items():
-                    if r_new not in rb or pack[0] > rb[r_new][0]:
-                        rb[r_new] = pack
-            rev_layer = next_rev
-            return len(next_rev)
+            return _step_wave(True, corridor_set)
 
-        def _best_observed_proof() -> Tuple[float, bool, bool]:
-            """Strictly observable proof quality using ONLY rule confidence & disagreement (ZERO label peeking!)."""
-            # Direct arrival at t (fwd) or h (rev) is always a complete step-by-step generator proof
-            direct_best = 0.0
-            if t in fwd_best:
-                for rk, (sc, d, _) in fwd_best[t].items():
-                    if d <= L and (allowed_relations is None or rk in allowed_relations):
-                        if sc > direct_best:
-                            direct_best = sc
-            if h in rev_best:
-                for rk, (sc, d, _) in rev_best[h].items():
-                    if d <= L and (allowed_relations is None or rk in allowed_relations):
-                        if sc > direct_best:
-                            direct_best = sc
-
-            shared = (set(fwd_best.keys()) & set(rev_best.keys())) - {h, t}
-            has_phys = len(shared) > 0
-            # Check observed midpoint binary-collision rule confidence & top1-vs-top2 agreement
-            mid_rel_scores: Dict[int, float] = {}
-            best_mid_rconf = 0.0
+        def _iter_mid_collisions(shared: Set[int]):
             for m in shared:
                 f_it = sorted(fwd_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
                 r_it = sorted(rev_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
@@ -828,21 +552,34 @@ class PFCBasalGangliaRipple:
                         if not outs:
                             continue
                         for r_out, r_conf in outs:
-                            if allowed_relations is not None and r_out not in allowed_relations:
-                                continue
-                            sc = sc_a * sc_b * r_conf * decay
-                            if sc > mid_rel_scores.get(r_out, 0.0):
-                                mid_rel_scores[r_out] = sc
-                            if r_conf > best_mid_rconf:
-                                best_mid_rconf = r_conf
+                            yield m, r_a, r_b, d_a + d_b, r_out, r_conf, sc_a * sc_b * r_conf * decay
+
+        def _best_observed_proof() -> Tuple[float, bool, bool]:
+            """Strictly observable proof quality using ONLY rule confidence & disagreement (ZERO label peeking!)."""
+            direct_best = 0.0
+            for ent_d, best_map in ((t, fwd_best), (h, rev_best)):
+                if ent_d in best_map:
+                    for rk, (sc, d, _) in best_map[ent_d].items():
+                        if d <= L and (allowed_relations is None or rk in allowed_relations) and sc > direct_best:
+                            direct_best = sc
+
+            shared = (set(fwd_best.keys()) & set(rev_best.keys())) - {h, t}
+            has_phys = len(shared) > 0
+            mid_rel_scores: Dict[int, float] = {}
+            best_mid_rconf = 0.0
+            for _m, _ra, _rb, _dh, r_out, r_conf, sc in _iter_mid_collisions(shared):
+                if allowed_relations is not None and r_out not in allowed_relations:
+                    continue
+                if sc > mid_rel_scores.get(r_out, 0.0):
+                    mid_rel_scores[r_out] = sc
+                if r_conf > best_mid_rconf:
+                    best_mid_rconf = r_conf
 
             if direct_best >= 1e-6:
                 return direct_best, True, has_phys
             if mid_rel_scores:
                 vals = sorted(mid_rel_scores.values(), reverse=True)
-                top1 = vals[0]
-                top2 = vals[1] if len(vals) > 1 else 0.0
-                # Accept midpoint collision as confident ONLY when observed collision rule is sharp & unambiguous!
+                top1, top2 = vals[0], (vals[1] if len(vals) > 1 else 0.0)
                 unambiguous = (best_mid_rconf >= 0.80) and (top1 > 1.35 * top2)
                 return top1, (top1 >= 1e-6 and unambiguous), has_phys
             return 0.0, False, has_phys
@@ -971,32 +708,21 @@ class PFCBasalGangliaRipple:
                     _consider(r_out, sc, {"mode": "reverse_sweep", "hops": d, "steps": _unwind_rev(h, r_out)})
 
         shared_mids = (set(fwd_best.keys()) & set(rev_best.keys())) - {h, t}
-        for m in shared_mids:
-            f_items = sorted(fwd_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-            r_items = sorted(rev_best[m].items(), key=lambda kv: -kv[1][0])[:beam_rels_per_ent]
-            for r_a, (sc_a, d_a, _) in f_items:
-                for r_b, (sc_b, d_b, _) in r_items:
-                    if d_a + d_b > L:
-                        continue
-                    outs = self.comp_fwd.get((r_a, r_b))
-                    if not outs:
-                        continue
-                    for r_out, r_conf in outs:
-                        sc = sc_a * sc_b * r_conf * decay
-                        if sc < 1e-8:
-                            continue
-                        _consider(
-                            r_out,
-                            sc,
-                            {
-                                "mode": "bidirectional_swr_collision",
-                                "midpoint": m,
-                                "hops": d_a + d_b,
-                                "collision_rule": (r_a, r_b, r_out, round(r_conf, 4)),
-                                "forward_steps": _unwind_fwd(m, r_a),
-                                "reverse_steps": _unwind_rev(m, r_b),
-                            },
-                        )
+        for m, r_a, r_b, d_tot, r_out, r_conf, sc in _iter_mid_collisions(shared_mids):
+            if sc < 1e-8:
+                continue
+            _consider(
+                r_out,
+                sc,
+                {
+                    "mode": "bidirectional_swr_collision",
+                    "midpoint": m,
+                    "hops": d_tot,
+                    "collision_rule": (r_a, r_b, r_out, round(r_conf, 4)),
+                    "forward_steps": _unwind_fwd(m, r_a),
+                    "reverse_steps": _unwind_rev(m, r_b),
+                },
+            )
 
         traces = {rk: meta for rk, (_, meta) in best_trace_meta.items()}
         stats = {
@@ -1241,10 +967,8 @@ class PFCBasalGangliaRipple:
             z = torch.zeros(0, dtype=torch.int64, device=dev)
             return z, z, torch.zeros(0, dtype=torch.float32, device=dev)
 
-        rep = torch.repeat_interleave(torch.arange(len(b_f), device=dev), deg)
-        seg0 = torch.cumsum(deg, dim=0) - deg
-        within = torch.arange(tot, device=dev) - seg0[rep]
-        dst = self.ca3.d_ent_rel_tgts[lo_f[rep] + within].to(torch.int64)
+        rep, t_idx = expand_csr_ranges(lo_f, deg, tot)
+        dst = self.ca3.d_ent_rel_tgts[t_idx].to(torch.int64)
         b_out, w_out = b_f[rep], w_eff[rep]
         if prev_f is not None:
             keep = dst != prev_f[rep]
@@ -1255,20 +979,7 @@ class PFCBasalGangliaRipple:
     @torch.no_grad()
     def _select_top_per_query(b_idx: torch.Tensor, prio: torch.Tensor, k_cap: int) -> torch.Tensor:
         """Vectorized per-query top-k index selector (strictly batch-size invariant!)."""
-        n = int(b_idx.numel())
-        if n <= k_cap:
-            return torch.arange(n, dtype=torch.int64, device=b_idx.device)
-        ow = torch.argsort(prio, descending=True)
-        b_s = b_idx[ow]
-        ob = torch.argsort(b_s, stable=True)
-        sel_ord = ow[ob]
-        b_ord = b_idx[sel_ord]
-        is_new = torch.ones(n, dtype=torch.bool, device=b_idx.device)
-        is_new[1:] = b_ord[1:] != b_ord[:-1]
-        grp_starts = torch.nonzero(is_new, as_tuple=False).squeeze(1)
-        grp_ids = torch.cumsum(is_new.to(torch.int64), dim=0) - 1
-        rank_in_q = torch.arange(n, device=b_idx.device) - grp_starts[grp_ids]
-        return sel_ord[rank_in_q < int(k_cap)]
+        return select_top_per_query(b_idx, prio, k_cap)
 
     @torch.no_grad()
     def _compute_step_guidance_prio(
@@ -1322,7 +1033,7 @@ class PFCBasalGangliaRipple:
                     # q_back[u] = g_{u_b} @ T_{u_r2}^T @ T_{u_r1}^T
                     tmp = torch.bmm(T_rel[u_r2], goal_grid_vec[u_b].unsqueeze(2))  # [U, d, 1]
                     q_back = torch.bmm(T_rel[u_r1], tmp).squeeze(2)
-                q_back = q_back / torch.clamp(q_back.norm(dim=1, keepdim=True), min=1e-12)
+                q_back = row_l2_normalize(q_back)
                 ec_sim = (phi_grid[x_ents] * q_back[inv_idx]).sum(dim=1).clamp(min=0.0)
                 bonus = bonus + float(alpha_ec) * ec_sim
             # 2. CA1 Multi-Scale SR Goal-Region Proximity: Phi_sr[x] . bar_s_q[b]
@@ -1331,6 +1042,66 @@ class PFCBasalGangliaRipple:
                 bonus = bonus + float(alpha_sr) * h_sr
             return base * bonus
         return w_path
+
+    @torch.no_grad()
+    def _beam_prune_step1(
+        self,
+        b_idx: torch.Tensor,
+        x_ents: torch.Tensor,
+        r_next: torch.Tensor,
+        w_path: torch.Tensor,
+        *extras: torch.Tensor,
+        beam_step1: int,
+        deg_cap: int,
+        r_next2: Optional[torch.Tensor] = None,
+        guide_kw: Dict[str, Any],
+    ) -> Tuple[torch.Tensor, ...]:
+        """Filter to live expandable (x, r_next) states and select top-beam_step1 per query."""
+        f_e, lo_e, hi_e = self._gpu_lookup_er_slices(x_ents, r_next)
+        d_e = hi_e - lo_e
+        live = f_e & (d_e > 0) & (d_e <= deg_cap)
+        if not bool(live.any().item()):
+            return (b_idx[:0], x_ents[:0], r_next[:0], w_path[:0], *(e[:0] for e in extras))
+        b_idx, x_ents, r_next, w_path = b_idx[live], x_ents[live], r_next[live], w_path[live]
+        extras_l = tuple(e[live] for e in extras)
+        rn2 = r_next2[live] if r_next2 is not None else None
+        prio = self._compute_step_guidance_prio(
+            b_idx, x_ents, r_next, w_path, d_e[live].to(torch.float32), r_next2=rn2, **guide_kw
+        )
+        keep = self._select_top_per_query(b_idx, prio, int(beam_step1))
+        return (b_idx[keep], x_ents[keep], r_next[keep], w_path[keep], *(e[keep] for e in extras_l))
+
+    @torch.no_grad()
+    def _scatter_noisy_or_1hop(
+        self,
+        out_buf: torch.Tensor,
+        h64: torch.Tensor,
+        b_src: torch.Tensor,
+        x_src: torch.Tensor,
+        r_step: torch.Tensor,
+        w_src: torch.Tensor,
+        *,
+        beta: float,
+        deg_rho: float,
+        max_deg_cap: int,
+        exclude_prev: Optional[torch.Tensor] = None,
+        chunk_size: int = 200_000,
+    ) -> None:
+        """Chunked 1-hop GPU expansion + Noisy-OR log-survival scatter into out_buf [B, N]."""
+        N = out_buf.shape[1]
+        for c0 in range(0, len(x_src), chunk_size):
+            c1 = min(len(x_src), c0 + chunk_size)
+            b_out, t_out, w_out = self._expand_1hop_gpu(
+                b_src[c0:c1], x_src[c0:c1], r_step[c0:c1], w_src[c0:c1],
+                deg_rho=deg_rho, max_deg_cap=max_deg_cap,
+                exclude_prev=exclude_prev[c0:c1] if exclude_prev is not None else None,
+            )
+            if b_out.numel() == 0:
+                continue
+            valid = t_out != h64[b_out]
+            b_out, t_out, w_out = b_out[valid], t_out[valid], w_out[valid]
+            delta = -torch.log1p(-torch.clamp(beta * w_out, max=0.999))
+            out_buf.view(-1).scatter_add_(0, b_out * N + t_out, delta)
 
     @torch.no_grad()
     def score_tail_ripple_batch_gpu(
@@ -1375,6 +1146,13 @@ class PFCBasalGangliaRipple:
         beta = float(self.cfg.ripple_beta)
         rho = float(self.cfg.ripple_deg_rho)
         decay = float(self.cfg.ripple_hop_decay)
+        guide_kw = dict(
+            guide_mode=guide_mode, deg_rho=rho,
+            goal_sr_vec=goal_sr_vec, phi_sr=phi_sr,
+            goal_grid_vec=goal_grid_vec, phi_grid=phi_grid, T_rel=T_rel,
+            psi_role=psi_role, mu_head_role=mu_head_role,
+            alpha_ec=alpha_ec, alpha_sr=alpha_sr,
+        )
 
         # ---- Depth-2: Direct Binary Rules (r1, r2 -> r_q) ----
         r_lo = self.d_out_indptr[r64].to(torch.int64)
@@ -1382,177 +1160,93 @@ class PFCBasalGangliaRipple:
         r_cnt = r_hi - r_lo
         tot_r = int(r_cnt.sum().item())
         if tot_r > 0 and not skip_depth2:
-            b_r = torch.repeat_interleave(torch.arange(B, dtype=torch.int64, device=dev), r_cnt)
-            seg0 = torch.cumsum(r_cnt, dim=0) - r_cnt
-            idx_r = r_lo[b_r] + (torch.arange(tot_r, device=dev) - seg0[b_r])
+            b_r, idx_r = expand_csr_ranges(r_lo, r_cnt, tot_r)
             r1 = self.d_out_r1[idx_r].to(torch.int64)
             r2 = self.d_out_r2[idx_r].to(torch.int64)
             cf = self.d_out_conf[idx_r]
 
-            # Step 1: (h_b, r1) -> x (only keep rules whose r1 exists on h_b!)
             found1, lo1, hi1 = self._gpu_lookup_er_slices(h64[b_r], r1)
             if bool(found1.any().item()):
-                b1 = b_r[found1]
-                r1_1 = r1[found1]
-                r2_1 = r2[found1]
-                cf_1 = cf[found1]
-                lo1_f, hi1_f = lo1[found1], hi1[found1]
-                deg1 = hi1_f - lo1_f
+                b1, r1_1, r2_1, cf_1 = b_r[found1], r1[found1], r2[found1], cf[found1]
+                lo1_f, deg1 = lo1[found1], hi1[found1] - lo1[found1]
                 ok1 = deg1 <= 256
                 if bool(ok1.any().item()):
                     b1, r1_1, r2_1, cf_1, lo1_f, deg1 = b1[ok1], r1_1[ok1], r2_1[ok1], cf_1[ok1], lo1_f[ok1], deg1[ok1]
                     div1 = torch.pow(deg1.to(torch.float32), -rho) if rho > 0.0 else torch.ones_like(cf_1)
-                    tot1 = int(deg1.sum().item())
-                    # Chunk step-2 expansion if tot1 is large (> 250k)
-                    rep1 = torch.repeat_interleave(torch.arange(len(b1), device=dev), deg1)
-                    s1_0 = torch.cumsum(deg1, dim=0) - deg1
-                    x_all = self.ca3.d_ent_rel_tgts[lo1_f[rep1] + (torch.arange(tot1, device=dev) - s1_0[rep1])].to(torch.int64)
-                    b_x = b1[rep1]
-                    r1_x = r1_1[rep1]
-                    r2_x = r2_1[rep1]
+                    rep1, t1_idx = expand_csr_ranges(lo1_f, deg1)
+                    x_all = self.ca3.d_ent_rel_tgts[t1_idx].to(torch.int64)
+                    b_x, r1_x, r2_x = b1[rep1], r1_1[rep1], r2_1[rep1]
                     w_x = cf_1[rep1] * div1[rep1]
-                    # Exclude self-loops h->h and strict Depth-2 LOO direct-edge guard (h, r_q, t_loo)
                     ok_x = x_all != h64[b_x]
                     if exclude_direct_t is not None:
                         ok_x = ok_x & ~((r1_x == r64[b_x]) & (x_all == exclude_direct_t[b_x]))
                     x_all, b_x, r2_x, w_x = x_all[ok_x], b_x[ok_x], r2_x[ok_x], w_x[ok_x]
                     if beam_step1 > 0 and x_all.numel() > 0:
-                        # Strictly restrict ALL modes (Blind, Degree, MapGuided) to LIVE expandable (x, r2) edges!
-                        f_exp, lo_exp, hi_exp = self._gpu_lookup_er_slices(x_all, r2_x)
-                        d_exp = hi_exp - lo_exp
-                        live = f_exp & (d_exp > 0) & (d_exp <= 256)
-                        if bool(live.any().item()):
-                            x_all, b_x, r2_x, w_x, d_live = x_all[live], b_x[live], r2_x[live], w_x[live], d_exp[live].to(torch.float32)
-                            prio2 = self._compute_step_guidance_prio(
-                                b_x, x_all, r2_x, w_x, d_live,
-                                guide_mode=guide_mode, deg_rho=rho,
-                                goal_sr_vec=goal_sr_vec, phi_sr=phi_sr,
-                                goal_grid_vec=goal_grid_vec, phi_grid=phi_grid, T_rel=T_rel,
-                                psi_role=psi_role, mu_head_role=mu_head_role,
-                                alpha_ec=alpha_ec, alpha_sr=alpha_sr,
-                            )
-                            keep2 = self._select_top_per_query(b_x, prio2, int(beam_step1))
-                            x_all, b_x, r2_x, w_x = x_all[keep2], b_x[keep2], r2_x[keep2], w_x[keep2]
-                        else:
-                            x_all = x_all[:0]
-
-                    chunk2 = 200_000
-                    for c0 in range(0, len(x_all), chunk2):
-                        c1 = min(len(x_all), c0 + chunk2)
-                        b2, t2, w2 = self._expand_1hop_gpu(
-                            b_x[c0:c1], x_all[c0:c1], r2_x[c0:c1], w_x[c0:c1], deg_rho=rho, max_deg_cap=256
+                        b_x, x_all, r2_x, w_x = self._beam_prune_step1(
+                            b_x, x_all, r2_x, w_x, beam_step1=beam_step1, deg_cap=256, guide_kw=guide_kw
                         )
-                        if b2.numel() == 0:
-                            continue
-                        valid2 = t2 != h64[b2]
-                        b2, t2, w2 = b2[valid2], t2[valid2], w2[valid2]
-                        delta2 = -torch.log1p(-torch.clamp(beta * w2, max=0.999))
-                        s_rip2.view(-1).scatter_add_(0, b2 * N + t2, delta2)
+                    self._scatter_noisy_or_1hop(
+                        s_rip2, h64, b_x, x_all, r2_x, w_x, beta=beta, deg_rho=rho, max_deg_cap=256
+                    )
 
         # ---- Depth-3+: Striatal Go/NoGo Recursive Chaining (r1 o r2 -> r_mid) o r3 -> r_q ----
-        # Uses ONLY compact binary algebra C (ZERO 3-hop rule mining!)
         if eff_hops >= 3 and tot_r > 0:
-            # Top Striatal Go-Gate outer compositions (r_mid, r3 -> r_q) per query!
             bg_cap = min(int(self.cfg.ripple_bg_top_rels), 32)
-            b_o_list, rmid_list, r3_list, cfo_list = [], [], [], []
-            r_cpu = r_batch.cpu().tolist()
-            for bi, rk in enumerate(r_cpu):
-                pack = self.comp_by_out.get(rk)
-                if pack is None:
-                    continue
-                rm_a, r3_a, cf_a = pack
-                take = min(len(rm_a), bg_cap)
-                if take > 0:
-                    b_o_list.append(np.full(take, bi, dtype=np.int64))
-                    rmid_list.append(rm_a[:take].astype(np.int64))
-                    r3_list.append(r3_a[:take].astype(np.int64))
-                    cfo_list.append(cf_a[:take])
-            if b_o_list:
-                b_o = torch.from_numpy(np.concatenate(b_o_list)).to(dev)
-                rmid_o = torch.from_numpy(np.concatenate(rmid_list)).to(dev)
-                r3_o = torch.from_numpy(np.concatenate(r3_list)).to(dev)
-                cfo_o = torch.from_numpy(np.concatenate(cfo_list)).to(dev)
+            o_cnt = torch.minimum(r_hi, r_lo + bg_cap) - r_lo
+            tot_o = int(o_cnt.sum().item())
+            if tot_o > 0:
+                b_o, idx_o = expand_csr_ranges(r_lo, o_cnt, tot_o)
+                rmid_o = self.d_out_r1[idx_o].to(torch.int64)
+                r3_o = self.d_out_r2[idx_o].to(torch.int64)
+                cfo_o = self.d_out_conf[idx_o]
 
-                # Expand inner binary rules (r1, r2 -> r_mid) for top-16 rules per r_mid
                 in_lo = self.d_out_indptr[rmid_o].to(torch.int64)
-                in_hi = torch.minimum(self.d_out_indptr[rmid_o + 1].to(torch.int64), in_lo + 16)
-                in_cnt = in_hi - in_lo
+                in_cnt = torch.minimum(self.d_out_indptr[rmid_o + 1].to(torch.int64), in_lo + 16) - in_lo
                 tot_in = int(in_cnt.sum().item())
                 if tot_in > 0:
-                    rep_o = torch.repeat_interleave(torch.arange(len(b_o), device=dev), in_cnt)
-                    seg_in = torch.cumsum(in_cnt, dim=0) - in_cnt
-                    idx_in = in_lo[rep_o] + (torch.arange(tot_in, device=dev) - seg_in[rep_o])
-
+                    rep_o, idx_in = expand_csr_ranges(in_lo, in_cnt, tot_in)
                     b_i = b_o[rep_o]
                     r1_i = self.d_out_r1[idx_in].to(torch.int64)
                     r2_i = self.d_out_r2[idx_in].to(torch.int64)
                     r3_i = r3_o[rep_o]
                     w_i = self.d_out_conf[idx_in] * cfo_o[rep_o] * decay
 
-                    # Prune immediately by (h_b, r1_i) existence in CA3!
                     f1, lo1, hi1 = self._gpu_lookup_er_slices(h64[b_i], r1_i)
                     if bool(f1.any().item()):
                         b_i, r2_i, r3_i, w_i = b_i[f1], r2_i[f1], r3_i[f1], w_i[f1]
-                        lo1, hi1 = lo1[f1], hi1[f1]
-                        deg1 = hi1 - lo1
-                        # Keep tractable high-signal rules (deg1 <= 64) for crisp depth-3 chaining
+                        lo1, deg1 = lo1[f1], hi1[f1] - lo1[f1]
                         ok1 = (deg1 > 0) & (deg1 <= 64)
                         if bool(ok1.any().item()):
                             b_i, r2_i, r3_i, w_i, lo1, deg1 = b_i[ok1], r2_i[ok1], r3_i[ok1], w_i[ok1], lo1[ok1], deg1[ok1]
                             div1 = torch.pow(deg1.to(torch.float32), -rho) if rho > 0.0 else torch.ones_like(w_i)
                             tot1 = int(deg1.sum().item())
-                            # Cap total step-1 expansions per batch cleanly if ultra-dense
                             if tot1 <= 600_000:
-                                rep1 = torch.repeat_interleave(torch.arange(len(b_i), device=dev), deg1)
-                                s1_0 = torch.cumsum(deg1, dim=0) - deg1
-                                x1 = self.ca3.d_ent_rel_tgts[lo1[rep1] + (torch.arange(tot1, device=dev) - s1_0[rep1])].to(torch.int64)
+                                rep1, t1_idx = expand_csr_ranges(lo1, deg1, tot1)
+                                x1 = self.ca3.d_ent_rel_tgts[t1_idx].to(torch.int64)
                                 bx1, r2_x1, r3_x1, wx1 = b_i[rep1], r2_i[rep1], r3_i[rep1], w_i[rep1] * div1[rep1]
-                                # Exclude self-loop h->h + LOO self-edge guard (h, r_q, t_loo)
                                 ok_x1 = x1 != h64[bx1]
                                 if exclude_direct_t is not None:
                                     r1_rep = r1_i[f1][ok1][rep1]
                                     ok_x1 = ok_x1 & ~((r1_rep == r64[bx1]) & (x1 == exclude_direct_t[bx1]))
-                                x1, bx1, r2_x1, r3_x1, wx1 = (
-                                    x1[ok_x1], bx1[ok_x1], r2_x1[ok_x1], r3_x1[ok_x1], wx1[ok_x1]
-                                )
+                                x1, bx1, r2_x1, r3_x1, wx1 = x1[ok_x1], bx1[ok_x1], r2_x1[ok_x1], r3_x1[ok_x1], wx1[ok_x1]
                                 if x1.numel() == 0:
                                     return s_rip2, s_rip3
-                                if beam_step1 > 0 and x1.numel() > 0:
-                                    f_e3, lo_e3, hi_e3 = self._gpu_lookup_er_slices(x1, r2_x1)
-                                    d_e3 = hi_e3 - lo_e3
-                                    live3 = f_e3 & (d_e3 > 0) & (d_e3 <= 64)
-                                    if bool(live3.any().item()):
-                                        x1, bx1, r2_x1, r3_x1, wx1, dl3 = (
-                                            x1[live3], bx1[live3], r2_x1[live3], r3_x1[live3], wx1[live3], d_e3[live3].to(torch.float32)
-                                        )
-                                        prio3 = self._compute_step_guidance_prio(
-                                            bx1, x1, r2_x1, wx1, dl3,
-                                            r_next2=r3_x1,
-                                            guide_mode=guide_mode, deg_rho=rho,
-                                            goal_sr_vec=goal_sr_vec, phi_sr=phi_sr,
-                                            goal_grid_vec=goal_grid_vec, phi_grid=phi_grid, T_rel=T_rel,
-                                            psi_role=psi_role, mu_head_role=mu_head_role,
-                                            alpha_ec=alpha_ec, alpha_sr=alpha_sr,
-                                        )
-                                        keep3 = self._select_top_per_query(bx1, prio3, int(beam_step1))
-                                        x1, bx1, r2_x1, r3_x1, wx1 = (
-                                            x1[keep3], bx1[keep3], r2_x1[keep3], r3_x1[keep3], wx1[keep3]
-                                        )
-                                    else:
-                                        x1 = x1[:0]
+                                if beam_step1 > 0:
+                                    bx1, x1, r2_x1, wx1, r3_x1 = self._beam_prune_step1(
+                                        bx1, x1, r2_x1, wx1, r3_x1,
+                                        beam_step1=beam_step1, deg_cap=64, r_next2=r3_x1, guide_kw=guide_kw,
+                                    )
 
-                                # Step 2: (x1, r2) -> y (carrying r3 & x1 along so step 3 never backtracks to x1!)
                                 f2, lo2, hi2 = self._gpu_lookup_er_slices(x1, r2_x1)
                                 if bool(f2.any().item()):
-                                    x1_f, bx1, r3_x1, wx1, lo2, hi2 = x1[f2], bx1[f2], r3_x1[f2], wx1[f2], lo2[f2], hi2[f2]
-                                    deg2 = hi2 - lo2
+                                    x1_f, bx1, r3_x1, wx1 = x1[f2], bx1[f2], r3_x1[f2], wx1[f2]
+                                    lo2, deg2 = lo2[f2], hi2[f2] - lo2[f2]
                                     ok2 = (deg2 > 0) & (deg2 <= 64)
                                     if bool(ok2.any().item()):
                                         x1_f, bx1, r3_x1, wx1, lo2, deg2 = x1_f[ok2], bx1[ok2], r3_x1[ok2], wx1[ok2], lo2[ok2], deg2[ok2]
                                         div2 = torch.pow(deg2.to(torch.float32), -rho) if rho > 0.0 else torch.ones_like(wx1)
                                         tot2 = int(deg2.sum().item())
                                         if tot2 > 0:
-                                            # Stream step-2 -> step-3 in memory-bounded slices of bx1 so VRAM stays <150MB even on Hetionet!
                                             avg_d2 = max(1.0, tot2 / max(1, len(bx1)))
                                             s2_step = max(256, min(len(bx1), int(300_000 / avg_d2)))
                                             for p0 in range(0, len(bx1), s2_step):
@@ -1561,46 +1255,22 @@ class PFCBasalGangliaRipple:
                                                 t2_c = int(d2_c.sum().item())
                                                 if t2_c == 0:
                                                     continue
-                                                rep2 = torch.repeat_interleave(torch.arange(p1 - p0, device=dev), d2_c)
-                                                s2_0 = torch.cumsum(d2_c, dim=0) - d2_c
-                                                y2 = self.ca3.d_ent_rel_tgts[lo2[p0:p1][rep2] + (torch.arange(t2_c, device=dev) - s2_0[rep2])].to(torch.int64)
+                                                rep2, t2_idx = expand_csr_ranges(lo2[p0:p1], d2_c, t2_c)
+                                                y2 = self.ca3.d_ent_rel_tgts[t2_idx].to(torch.int64)
                                                 x1_y2 = x1_f[p0:p1][rep2]
                                                 by2 = bx1[p0:p1][rep2]
                                                 r3_y2 = r3_x1[p0:p1][rep2]
                                                 wy2 = wx1[p0:p1][rep2] * div2[p0:p1][rep2]
-                                                # Exclude step-2 return to head h and self-loop y2 == x1
                                                 ok_y2 = (y2 != h64[by2]) & (y2 != x1_y2)
                                                 y2, x1_y2, by2, r3_y2, wy2 = y2[ok_y2], x1_y2[ok_y2], by2[ok_y2], r3_y2[ok_y2], wy2[ok_y2]
                                                 if y2.numel() == 0:
                                                     continue
-
-                                                # Deduplicate (b, y2, r3) while preserving x1_y2 of strongest path!
                                                 if len(y2) > 20_000 and self.K < (1 << 16) and N < (1 << 24):
-                                                    k3 = (by2 << 40) | (y2 << 16) | r3_y2
-                                                    ow3 = torch.argsort(wy2, descending=True)
-                                                    k3_w = k3[ow3]
-                                                    ok3 = torch.argsort(k3_w, stable=True)
-                                                    ks3 = k3_w[ok3]
-                                                    kp3 = torch.ones(len(ks3), dtype=torch.bool, device=dev)
-                                                    kp3[1:] = ks3[1:] != ks3[:-1]
-                                                    sel3 = ow3[ok3[kp3]]
-                                                    by2, y2, x1_y2, r3_y2, wy2 = (
-                                                        by2[sel3], y2[sel3], x1_y2[sel3], r3_y2[sel3], wy2[sel3]
-                                                    )
-
-                                                chunk3 = 200_000
-                                                for c0 in range(0, len(y2), chunk3):
-                                                    c1 = min(len(y2), c0 + chunk3)
-                                                    b3, t3, w3 = self._expand_1hop_gpu(
-                                                        by2[c0:c1], y2[c0:c1], r3_y2[c0:c1], wy2[c0:c1],
-                                                        deg_rho=rho, max_deg_cap=128,
-                                                        exclude_prev=x1_y2[c0:c1],
-                                                    )
-                                                    if b3.numel() == 0:
-                                                        continue
-                                                    valid3 = t3 != h64[b3]
-                                                    b3, t3, w3 = b3[valid3], t3[valid3], w3[valid3]
-                                                    delta3 = -torch.log1p(-torch.clamp(beta * w3, max=0.999))
-                                                    s_rip3.view(-1).scatter_add_(0, b3 * N + t3, delta3)
+                                                    sel3 = dedup_top_indices((by2 << 40) | (y2 << 16) | r3_y2, wy2)
+                                                    by2, y2, x1_y2, r3_y2, wy2 = by2[sel3], y2[sel3], x1_y2[sel3], r3_y2[sel3], wy2[sel3]
+                                                self._scatter_noisy_or_1hop(
+                                                    s_rip3, h64, by2, y2, r3_y2, wy2,
+                                                    beta=beta, deg_rho=rho, max_deg_cap=128, exclude_prev=x1_y2,
+                                                )
 
         return s_rip2, s_rip3
