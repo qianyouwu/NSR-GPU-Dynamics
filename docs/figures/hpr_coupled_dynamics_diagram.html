@@ -334,6 +334,29 @@
     };
 
     const TABS = {
+      mech: {
+        label: "机制解剖 & ICEWS14",
+        subtitle: "5-Seed 多视野反事实 (+0/+1/+2/+4 波) · 2×2 精确通道/度数拆解 · 去模板 5-Seed Macro/Micro · 真实时间 ICEWS14 + AnyBURL",
+        html: `
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
+                <th class="py-1.5 pr-1.5 font-semibold">机制 / 真实时间流验证 (A100, allow_tf32=False)</th>
+                <th class="py-1.5 px-1 font-semibold">核心 Δ / 指标</th>
+                <th class="py-1.5 px-1 font-semibold">通道 / 度数归因</th>
+                <th class="py-1.5 pl-1 font-semibold">多视野 / 耗时结论</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold text-[var(--success)]">FB 5-Seed 冲击波重建 (14/15+)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">ΔH_w +0.0143</td><td class="py-1.5 px-1">Old +0.0226 · newH→oldT +0.0346</td><td class="py-1.5 pl-1">h1→h4 持久 +.0147→+.0143</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold text-[var(--error)]">FB 5-Seed 轻量波重建 (22/25−)</td><td class="py-1.5 px-1 font-bold text-[var(--error)]">ΔH_w −0.0084</td><td class="py-1.5 px-1">New −.0145 (Grid 68%, oldH→newT −.0292)</td><td class="py-1.5 pl-1">FastVel 反为 +.0062 (谱基元凶)</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold text-[var(--error)]">WN 5-Seed 轻量波重建 (20/25−)</td><td class="py-1.5 px-1 font-bold text-[var(--error)]">ΔH_w −0.0057</td><td class="py-1.5 px-1">deg 1–2 −.0074 (Grid 99.9%); deg≥16 冲击 +.0220</td><td class="py-1.5 pl-1">Shock−Light +.0052 (5/5+)</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold">FB 去模板5-Seed (2×2 归因)</td><td class="py-1.5 px-1">Roles-DK .3624/.3767</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">Roles+Vel-DK .3646/.3777</td><td class="py-1.5 pl-1">Tmpl368 跌至 .3715; EC=DK</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans font-semibold">ICEWS14 真实日历 (8×23天)</td><td class="py-1.5 px-1 font-bold text-[var(--success)]">Never .0953 vs Alw .0853</td><td class="py-1.5 px-1">7/8波重建负; deg1–2 −.0152 (−30.8%)</td><td class="py-1.5 pl-1">9.49s = AnyBURL(.0987,128s) 13×快</td></tr>
+              <tr><td class="py-1.5 pr-1.5 font-sans text-[var(--muted-foreground)]" colspan="4">Part D 确定性重放 (CPU-RNG + FP32): max_diff New=3.86e-8, Old=1.73e-9, DK=0.00e+00 [PASS]。</td></tr>
+            </tbody>
+          </table>`
+      },
       dual: {
         label: "5-Seed 9策略公平归因",
         subtitle: "FB15K-237 5-Seed [42..46] · 完整已到达真值过滤 · 含 Edge-Count & Endpoint-Degree · Adapt+Eval 口径",
