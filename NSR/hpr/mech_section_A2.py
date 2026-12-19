@@ -531,26 +531,29 @@ def run_section_A2(base_meta_fn) -> Dict[str, Any]:
             ("existing_relations_conflict_Ts_neq_0", _build_existing_rel_conflict_split),
         ):
             reg_out: Dict[str, Any] = {"by_retention": {}, "attribution_2x2x2": {}}
-            for ret_f in PREREG_A2["retention_fracs"]:
-                rkey = f"retain_{int(round(ret_f * 100))}pct"
-                per_seed_records = []
-                for sd in PREREG_A2["seeds"]:
-                    sp = builder(train, valid, test, M, sd)
-                    base_set = set(sp["base_core"])
-                    m_t0 = HPRCLSDynamics(N, M, CLSDynamicsConfig()).fit(sp["base_core"], seed=sd, consolidate_pc=True)
-                    if reg_name == "existing_relations_conflict_Ts_neq_0":
-                        # Verify slow weights are genuinely NON-ZERO before Wake!
-                        nz_norms = [float(m_t0.T_slow[r].norm().item()) for r in sp["target_rels"]]
-                        assert min(nz_norms) > 1e-4, f"Expected T_slow != 0 for existing relations, got {nz_norms}"
+            per_ret_records: Dict[str, List[Dict[str, Any]]] = {
+                f"retain_{int(round(rf * 100))}pct": [] for rf in PREREG_A2["retention_fracs"]
+            }
+            # Fit m_t0 and m_wake ONCE per seed so 0% ⊂ 10% ⊂ 100% branch from the EXACT SAME checkpoint!
+            for sd in PREREG_A2["seeds"]:
+                sp = builder(train, valid, test, M, sd)
+                base_set = set(sp["base_core"])
+                m_t0 = HPRCLSDynamics(N, M, CLSDynamicsConfig()).fit(sp["base_core"], seed=sd, consolidate_pc=True)
+                if reg_name == "existing_relations_conflict_Ts_neq_0":
+                    nz_norms = [float(m_t0.T_slow[r].norm().item()) for r in sp["target_rels"]]
+                    assert min(nz_norms) > 1e-4, f"Expected T_slow != 0 for existing relations, got {nz_norms}"
 
-                    m_wake = copy.deepcopy(m_t0)
-                    m_wake.wake_ingest(N, sp["wake_new"], [], seed=sd)
+                m_wake_shared = copy.deepcopy(m_t0)
+                m_wake_shared.wake_ingest(N, sp["wake_new"], [], seed=sd)
+                ext_tgt = [int(r) for r in sp["target_rels"]] + [int(r) + M for r in sp["target_rels"]]
+                wmask_tgt = torch.zeros(m_wake_shared.K, dtype=torch.bool, device=m_wake_shared.device)
+                wmask_tgt[torch.tensor(ext_tgt, dtype=torch.int64, device=m_wake_shared.device)] = True
+
+                for ret_f in PREREG_A2["retention_fracs"]:
+                    rkey = f"retain_{int(round(ret_f * 100))}pct"
+                    m_wake = copy.deepcopy(m_wake_shared)
                     keep_e, drop_e = _nested_retain_edges_by_rel(sp["wake_new"], ret_f, sd)
                     ret_audit = _apply_retention_erasure_strict(m_wake, keep_e, drop_e, base_set)
-
-                    ext_tgt = [int(r) for r in sp["target_rels"]] + [int(r) + M for r in sp["target_rels"]]
-                    wmask_tgt = torch.zeros(m_wake.K, dtype=torch.bool, device=m_wake.device)
-                    wmask_tgt[torch.tensor(ext_tgt, dtype=torch.int64, device=m_wake.device)] = True
 
                     best_a = _select_best_alpha_val(
                         m_wake, sp["val_old"], sp["val_new"], known_val, wmask_tgt, PREREG_A2["alpha_grid"], bs
@@ -572,13 +575,12 @@ def run_section_A2(base_meta_fn) -> Dict[str, Any]:
                             batch_size=bs,
                         )
 
-                    # Run 2x2x2 attribution on seed 42 for replayable retention levels (10% and 100%)
                     if sd == PREREG_A2["seeds"][0] and ret_f > 0.0:
                         reg_out["attribution_2x2x2"][rkey] = _run_a2_2x2x2_attribution(
                             m_wake, sp["int_waves"], sp["test_old"], sp["test_new"], known_test, N=N, seed=sd, batch_size=bs
                         )
 
-                    per_seed_records.append({
+                    per_ret_records[rkey].append({
                         "seed": sd,
                         "n_target_rels": len(sp["target_rels"]),
                         "n_test_old": len(sp["test_old"]),
@@ -587,9 +589,14 @@ def run_section_A2(base_meta_fn) -> Dict[str, Any]:
                         "val_best_alpha": best_a,
                         "arms": arm_res,
                     })
-                    del m_wake, m_t0
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
+                    del m_wake
+                del m_wake_shared, m_t0
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            for ret_f in PREREG_A2["retention_fracs"]:
+                rkey = f"retain_{int(round(ret_f * 100))}pct"
+                per_seed_records = per_ret_records[rkey]
 
                 # Aggregate across seeds with paired CIs & 3-way verdicts!
                 sum_arms: Dict[str, Any] = {}
