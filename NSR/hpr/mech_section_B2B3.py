@@ -229,33 +229,41 @@ def _eval_b2_blind_stream_gpu(
     struct_coupling_idx = np.zeros(Q, dtype=np.float64)
     init_margin_a = np.zeros(Q, dtype=np.float64)
 
+    def _build_batch_filter_mask(s0: int, s1: int, q_arr: np.ndarray, filt_map: Mapping[Tuple[int, int], Set[int]]) -> torch.Tensor:
+        B = s1 - s0
+        mask = torch.zeros((B, N), dtype=torch.bool, device=dev)
+        rows, cols = [], []
+        for j in range(B):
+            rows.append(j)
+            cols.append(int(q_arr[s0 + j, 0]))  # self-loop head mask
+            kn = filt_map.get((int(q_arr[s0 + j, 0]), int(q_arr[s0 + j, 1])))
+            if kn:
+                t_j = int(q_arr[s0 + j, 2])
+                for x in kn:
+                    ix = int(x)
+                    if ix != t_j and 0 <= ix < N:
+                        rows.append(j)
+                        cols.append(ix)
+        if rows:
+            mask[torch.tensor(rows, dtype=torch.int64, device=dev), torch.tensor(cols, dtype=torch.int64, device=dev)] = True
+        return mask
+
     def _filtered_rr_hit1_intr(
         vals_k: torch.Tensor,
         tids: torch.Tensor,
-        s0: int,
-        s1: int,
-        q_arr: np.ndarray,
-        filt_map: Mapping[Tuple[int, int], Set[int]],
+        tgt: torch.Tensor,
+        filt_mask: torch.Tensor,
         stale_t: Optional[torch.Tensor] = None,
     ) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
-        B = s1 - s0
+        B = vals_k.shape[0]
         bi = torch.arange(B, device=dev)
-        tgt = torch.from_numpy(q_arr[s0:s1, 2]).to(dev, dtype=torch.int64)
-        qhd = torch.from_numpy(q_arr[s0:s1, 0]).to(dev, dtype=torch.int64)
         sc = torch.full((B, N), -1e3, dtype=torch.float32, device=dev)
         sc.scatter_(1, tids, vals_k)
-        sc[bi, qhd] = -1e9
         ts = sc[bi, tgt].clone()
         intr = None
         if stale_t is not None:
             intr = (sc[bi, stale_t] > ts).to(torch.float64).cpu().numpy()
-        for j in range(B):
-            kn = filt_map.get((int(q_arr[s0 + j, 0]), int(q_arr[s0 + j, 1])))
-            if kn:
-                t_j = int(q_arr[s0 + j, 2])
-                mids = [int(x) for x in kn if int(x) != t_j and int(x) < N]
-                if mids:
-                    sc[j, torch.tensor(mids, dtype=torch.int64, device=dev)] = -1e9
+        sc.masked_fill_(filt_mask, -1e9)
         sc[bi, tgt] = ts
         gt = (sc > ts[:, None]).sum(dim=1).to(torch.float64)
         eq = ((sc == ts[:, None]).sum(dim=1) - 1).clamp(min=0).to(torch.float64)
@@ -274,6 +282,8 @@ def _eval_b2_blind_stream_gpu(
         hb = torch.from_numpy(pairs_b[s0:s1, 0]).to(dev, dtype=torch.int64)
         ta = torch.from_numpy(pairs_a[s0:s1, 2]).to(dev, dtype=torch.int64)
         tb = torch.from_numpy(pairs_b[s0:s1, 2]).to(dev, dtype=torch.int64)
+        fmask_a = _build_batch_filter_mask(s0, s1, pairs_a, filter_a)
+        fmask_b = _build_batch_filter_mask(s0, s1, pairs_b, filter_b)
 
         gn_p = torch.Generator(device=dev).manual_seed(noise_seed * 300007 + b_i * 1013)
         I_sel_a = I_a + pool_sig * torch.randn(I_a.shape, generator=gn_p, device=dev)
@@ -501,9 +511,9 @@ def _eval_b2_blind_stream_gpu(
 
             for mk in methods:
                 mv = all_preds[mk]
-                rr_a, h1_a, _ = _filtered_rr_hit1_intr(mv, tids_cur, s0, s1, pairs_a, filter_a, stale_t=None)
+                rr_a, h1_a, _ = _filtered_rr_hit1_intr(mv, tids_cur, ta, fmask_a, stale_t=None)
                 if np.any(is_b_np):
-                    rr_b, h1_b, intr_b = _filtered_rr_hit1_intr(mv, tids_cur, s0, s1, pairs_b, filter_b, stale_t=ta)
+                    rr_b, h1_b, intr_b = _filtered_rr_hit1_intr(mv, tids_cur, tb, fmask_b, stale_t=ta)
                     rr_cur = np.where(is_b_np, rr_b, rr_a)
                     h1_cur = np.where(is_b_np, h1_b, h1_a)
                 else:
